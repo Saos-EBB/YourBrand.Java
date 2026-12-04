@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — fix(module): unbekannte Namen in requires/uses
+**Was:** `resolve` bricht ab, wenn `requires` oder `uses` eines gefundenen Moduls einen Namen enthält, den kein Modul trägt. Bisher wurde ein Tippfehler in `uses` still ignoriert. Dazu zwei Tests.
+**Nicht gebaut:** keine „meintest du …“-Vorschläge.
+
 ## 2026-12-04 — docs(module): Ressourcen gehören dem Kernel
 **Was:** Entscheidung festgehalten: kein `stop()` am Modul, der Kernel räumt ab Schritt 3 in umgekehrter Reihenfolge auf.
 **Nicht gebaut:** kein Aufräum-Code (kommt ab Schritt 3).

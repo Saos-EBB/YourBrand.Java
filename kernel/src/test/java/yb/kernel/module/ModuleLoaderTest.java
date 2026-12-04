@@ -56,6 +56,18 @@ class ModuleLoaderTest {
     }
 
     @Test
+    void unknownNameInUsesFails() {
+        assertFails("audit nennt mial in uses, mial existiert nicht", List.of("audit"),
+                new M("audit", Set.of(), Set.of("mial")), new M("mail"));
+    }
+
+    @Test
+    void unknownNameInRequiresFails() {
+        assertFails("shop nennt auht in requires, auht existiert nicht", List.of("shop"),
+                new M("shop", Set.of("auht"), Set.of()), new M("auth"));
+    }
+
+    @Test
     void activeButNotFoundFails() {
         assertFails("Modul shop steht in tenant.json, ist aber nicht im JAR", List.of("shop"), new M("auth"));
     }

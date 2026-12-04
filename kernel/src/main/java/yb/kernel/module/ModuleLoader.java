@@ -38,6 +38,12 @@ public final class ModuleLoader {
             }
         }
 
+        // Ein JAR enthält alle Module: ein unbekannter Name in requires/uses ist ein Tippfehler.
+        for (Module m : byName.values()) {
+            checkKnown(m, "requires", m.requires(), byName);
+            checkKnown(m, "uses", m.uses(), byName);
+        }
+
         Set<String> activeSet = new HashSet<>(active);
         Map<String, Set<String>> deps = new HashMap<>();
         for (String name : active) {
@@ -60,6 +66,14 @@ public final class ModuleLoader {
         }
 
         return sort(deps).stream().map(byName::get).toList();
+    }
+
+    private static void checkKnown(Module m, String field, Set<String> names, Map<String, Module> byName) {
+        for (String name : new TreeSet<>(names)) {
+            if (!byName.containsKey(name)) {
+                throw new ModuleException(m.name() + " nennt " + name + " in " + field + ", " + name + " existiert nicht");
+            }
+        }
     }
 
     /** Kahn-Algorithmus; von allen startbereiten Modulen kommt das alphabetisch erste zuerst. */
