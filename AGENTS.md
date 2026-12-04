@@ -9,7 +9,8 @@ kernel/                yb.kernel – Bibliothek
   config/              TenantConfig (record), ConfigLoader, ConfigException
   module/              SPI: Module, ModuleContext, Ports, ModuleLoader (Startreihenfolge), ModuleException
   db/                  Migrator, Db (Pool + tx), ModuleDb, SqlFn, DbException
-  http/                HttpServer (Security-Header, Request-Größe, Fehler-Mapping), ApiError
+  http/                HttpServer (Security-Header, Request-Größe, Fehler-Mapping), ApiError,
+                       ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
@@ -43,6 +44,22 @@ Vorlage ist `mod-demo`.
 
 Abhängigkeiten: `requires()` = muss aktiv sein, `uses()` = optional, startet vorher wenn aktiv.
 
+## Routen anlegen
+
+Module registrieren Routen in `start(ctx)`, Javalins `Context` und `Handler` werden direkt benutzt. Aus `mod-demo`:
+
+```java
+ctx.route(HandlerType.GET, "/demo/hello", RouteClass.LIGHT, Access.PUBLIC,
+        c -> c.json(Map.of("greeting", greeting)));
+ctx.route(HandlerType.GET, "/demo/me", RouteClass.NORMAL, Access.USER,
+        c -> c.json(Map.of("userId", Http.requirePrincipal(c).userId().toString())));
+```
+
+- Der Kernel wickelt jeden Handler ein: Principal → Access → Handler → Fehler-Mapping.
+- `Access.PUBLIC` prüft nichts. `Access.USER` ohne Principal ergibt 401. `Access.role("x")` ohne Principal ergibt 401, ohne die Rolle 403.
+- Den Principal lesen: `Http.principal(c)` (Optional) oder `Http.requirePrincipal(c)` (sonst 401). Ohne `PrincipalResolver` (später Modul auth) gibt es nie einen.
+- Startfehler: Pfad ohne führendes `/`, Methode plus Pfad doppelt, `/health` (reserviert), ein zweiter `PrincipalResolver`.
+
 ## Migrationen und DB-Zugriff
 
 **Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` hat nur `CONNECT` und dient dem Health-Check. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
@@ -56,6 +73,7 @@ Abhängigkeiten: `requires()` = muss aktiv sein, `uses()` = optional, startet vo
 
 ## Regeln
 
+- Jede Route braucht eine explizite `Access`-Angabe, es gibt keinen Default.
 - Fehler aus Handlern immer als `throw new ApiError(status, "modul.grund")`, nie selbst einen Fehler-Body bauen. Der Kernel macht daraus `application/problem+json`.
 - Module sprechen nur über Ports miteinander, nie direkt.
 - Ein Modul liest fremde Daten nur über Ports (eine View oder eine Funktion mit `SECURITY DEFINER` plus gezieltem `GRANT EXECUTE`), nie über Rollen-Mitgliedschaften.

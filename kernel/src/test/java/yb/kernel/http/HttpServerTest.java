@@ -1,6 +1,9 @@
 package yb.kernel.http;
 
 import io.javalin.Javalin;
+import io.javalin.http.BadRequestResponse;
+import io.javalin.http.ConflictResponse;
+import io.javalin.http.ImATeapotResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -37,6 +40,15 @@ class HttpServerTest {
                 throw new IllegalStateException(SECRET);
             });
             routes.post("/echo", ctx -> ctx.result(ctx.body()));
+            routes.get("/bad", ctx -> {
+                throw new BadRequestResponse(SECRET);
+            });
+            routes.get("/conflict", ctx -> {
+                throw new ConflictResponse(SECRET);
+            });
+            routes.get("/teapot", ctx -> {
+                throw new ImATeapotResponse(SECRET);
+            });
         });
         client = HttpClient.newHttpClient();
     }
@@ -70,6 +82,22 @@ class HttpServerTest {
         assertTrue(res.body().matches(
                 "\\{\"type\":\"about:blank\",\"title\":\"http.internal\",\"status\":500,\"code\":\"http.internal\","
                         + "\"logId\":\"[0-9a-f-]{36}\"}"), res.body());
+    }
+
+    /** Die Message von Javalins Antwort-Exceptions kann Nutzereingaben enthalten und landet nie in der Antwort. */
+    @Test
+    void javalinResponseExceptionsBecomeProblemWithoutMessage() throws Exception {
+        Map<String, String> cases = Map.of(
+                "/bad", "{\"type\":\"about:blank\",\"title\":\"http.bad_request\",\"status\":400,\"code\":\"http.bad_request\"}",
+                "/conflict", "{\"type\":\"about:blank\",\"title\":\"http.conflict\",\"status\":409,\"code\":\"http.conflict\"}",
+                "/teapot", "{\"type\":\"about:blank\",\"title\":\"http.status_418\",\"status\":418,\"code\":\"http.status_418\"}");
+        for (var c : cases.entrySet()) {
+            HttpResponse<String> res = send(get(c.getKey()));
+
+            assertEquals(PROBLEM, contentType(res), c.getKey());
+            assertEquals(c.getValue(), res.body(), c.getKey());
+            assertFalse(res.body().contains(SECRET), c.getKey());
+        }
     }
 
     @Test

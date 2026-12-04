@@ -2,7 +2,13 @@ package yb.kernel.module;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import io.javalin.http.Handler;
+import io.javalin.http.HandlerType;
 import yb.kernel.db.ModuleDb;
+import yb.kernel.http.Access;
+import yb.kernel.http.ModuleRoutes;
+import yb.kernel.http.PrincipalResolver;
+import yb.kernel.http.RouteClass;
 
 import java.util.Optional;
 
@@ -16,13 +22,15 @@ public final class ModuleContext {
     private final JsonNode config;
     private final Ports ports;
     private final ModuleDb db;
+    private final ModuleRoutes routes;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
-    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db) {
+    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
         this.db = db;
+        this.routes = routes;
     }
 
     public String moduleName() {
@@ -37,6 +45,19 @@ public final class ModuleContext {
     /** Daten nur über {@code db().tx(...)}: läuft unter der Rolle dieses Moduls. */
     public ModuleDb db() {
         return db;
+    }
+
+    /**
+     * Registriert eine Route. Der Kernel wickelt den Handler ein: Principal → Access → Handler, Fehler als problem+json.
+     * Der Pfad beginnt mit /, Methode plus Pfad ist über alle Module eindeutig, {@code /health} ist reserviert.
+     */
+    public void route(HandlerType method, String path, RouteClass routeClass, Access access, Handler handler) {
+        routes.add(moduleName, method, path, routeClass, access, handler);
+    }
+
+    /** Setzt den einen PrincipalResolver. Setzt ihn ein zweites Modul, ist das ein Startfehler. */
+    public void principalResolver(PrincipalResolver resolver) {
+        routes.principalResolver(moduleName, resolver);
     }
 
     public <P> void provide(Class<P> port, P impl) {
