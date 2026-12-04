@@ -3,6 +3,7 @@
   "name": "YourBrand Dev",
   "http": { "port": 7070, "maxRequestBytes": 1048576, "limits": { "light": 200, "normal": 50, "heavy": 5 } },
   "db": { "url": "jdbc:postgresql://localhost:5432/yb", "poolSizePerModule": 3, "statementTimeoutMs": 5000 },
+  "jobs": { "threads": 4 },
   "modules": ["demo"],
   "config": {
     "demo": { "greeting": "servus" }

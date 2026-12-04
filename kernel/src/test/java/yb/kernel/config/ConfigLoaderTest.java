@@ -23,6 +23,7 @@ class ConfigLoaderTest {
         assertEquals("Acme", cfg.name());
         assertEquals(new TenantConfig.Http(8080, 1048576, new TenantConfig.Limits(200, 50, 5)), cfg.http());
         assertEquals(new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 10, 5000), cfg.db());
+        assertEquals(new TenantConfig.Jobs(4), cfg.jobs());
         assertEquals(List.of("shop", "mail"), cfg.modules());
         assertEquals("EUR", cfg.config().get("shop").get("currency").asText());
     }
@@ -80,6 +81,11 @@ class ConfigLoaderTest {
     @Test
     void rejectsLimitOutOfRange() {
         assertFails("http-bad-limits.json", "Feld 'http.limits.heavy' muss zwischen 1 und 10000 liegen, ist 0");
+    }
+
+    @Test
+    void rejectsJobThreadsOutOfRange() {
+        assertFails("jobs-bad-threads.json", "Feld 'jobs.threads' muss zwischen 1 und 64 liegen, ist 65");
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import yb.kernel.config.DbSecrets;
 import yb.kernel.config.TenantConfig;
 
+import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -14,6 +15,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -117,6 +119,16 @@ public final class Db implements AutoCloseable {
         } catch (SQLException e) {
             throw new DbException("tx für Modul '" + module + "' fehlgeschlagen: " + e.getMessage(), e);
         }
+    }
+
+    /** Die Verbindung der laufenden tx auf diesem Thread, leer außerhalb einer tx. */
+    public static Optional<Connection> currentTx() {
+        return CURRENT.isBound() ? Optional.of(CURRENT.get()) : Optional.empty();
+    }
+
+    /** Der Kernel-Pool ({@value #KERNEL_USER}). Nur für den Kernel, z. B. den Job-Scheduler. */
+    public DataSource kernelDataSource() {
+        return kernelPool;
     }
 
     /**

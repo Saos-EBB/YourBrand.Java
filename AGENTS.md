@@ -11,6 +11,7 @@ kernel/                yb.kernel – Bibliothek
   db/                  Migrator, Db (Pool + tx), ModuleDb, SqlFn, DbException
   http/                HttpServer (Security-Header, Request-Größe, Fehler-Mapping), ApiError,
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
+  jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
@@ -61,6 +62,28 @@ ctx.route(HandlerType.GET, "/demo/me", RouteClass.NORMAL, Access.USER,
 - Den Principal lesen: `Http.principal(c)` (Optional) oder `Http.requirePrincipal(c)` (sonst 401). Ohne `PrincipalResolver` (später Modul auth) gibt es nie einen.
 - Routen und Resolver nur in `start(ctx)`. Ein Aufruf danach ist eine `ModuleException`.
 - Startfehler: keine HTTP-Methode (z. B. `BEFORE`), Pfad ohne führendes `/`, mit `/` am Ende oder mit `//`, Methode plus Pfad doppelt, `/health` (reserviert), ein zweiter `PrincipalResolver`.
+
+## Jobs anlegen
+
+Jobs registriert ein Modul in `start(ctx)`, eingeplant wird in der laufenden Transaktion. Aus `mod-demo` und den Tests:
+
+```java
+record Ping(String id) {}
+
+ctx.job(RecurringJob.every("demo.tick", Duration.ofSeconds(60), c -> LOG.info("demo.tick")));
+ctx.job(new OneTimeJob<>("demo.ping", Ping.class, (data, c) -> { /* c: eigene tx, Rolle demo */ }));
+
+ctx.db().tx(user, c -> {
+    // … eigene Daten schreiben …
+    ctx.jobs().schedule("demo.ping", id, new Ping(id), Instant.now());   // bei Rollback kein Job
+    return null;
+});
+```
+
+- **Präfix-Regel:** Jeder Job heißt `<modul>.<name>` (`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]{1,40}$`). Ein fremdes Präfix ist ein Startfehler, und die DB lässt es per RLS auch nicht zu.
+- **`schedule` nur in `ctx.db().tx(...)`**, außerhalb ist es ein Fehler. Geplant werden nur eigene einmalige Jobs.
+- Der Handler läuft später in einer eigenen tx unter der Rolle des Moduls. Wirft er, versucht db-scheduler es nach 5 min erneut. Handler deshalb idempotent schreiben.
+- **Task-Daten sind Records** und werden als JSON gespeichert. Java-Serialisierung gibt es nicht.
 
 ## Migrationen und DB-Zugriff
 

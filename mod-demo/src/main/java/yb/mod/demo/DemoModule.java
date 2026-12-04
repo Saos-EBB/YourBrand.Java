@@ -6,12 +6,14 @@ import org.slf4j.LoggerFactory;
 import yb.kernel.http.Access;
 import yb.kernel.http.Http;
 import yb.kernel.http.RouteClass;
+import yb.kernel.jobs.RecurringJob;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 
+import java.time.Duration;
 import java.util.Map;
 
-/** Vorlage für neue Module: liest seinen Config-Block und registriert zwei Routen. */
+/** Vorlage für neue Module: liest seinen Config-Block, registriert zwei Routen und einen wiederkehrenden Job. */
 public final class DemoModule implements Module {
 
     private static final Logger LOG = LoggerFactory.getLogger(DemoModule.class);
@@ -31,5 +33,8 @@ public final class DemoModule implements Module {
         // Ohne auth-Modul gibt es keinen Principal: diese Route antwortet dann mit 401.
         ctx.route(HandlerType.GET, "/demo/me", RouteClass.NORMAL, Access.USER,
                 c -> c.json(Map.of("userId", Http.requirePrincipal(c).userId().toString())));
+
+        // Vorlage für einen wiederkehrenden Job: läuft in einer eigenen tx unter der Rolle demo.
+        ctx.job(RecurringJob.every("demo.tick", Duration.ofSeconds(60), c -> LOG.info("demo.tick")));
     }
 }

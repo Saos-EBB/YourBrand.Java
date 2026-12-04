@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — feat(jobs): tx-gebundene Jobs unter Modul-Rollen
+**Was:** db-scheduler 17.3.0 mit `JacksonSerializer`. `kernel/002.sql` legt `kernel.scheduled_tasks` mit RLS an. Der Migrator gibt jedem Modul `SELECT, INSERT` darauf. `ctx.job(OneTimeJob|RecurringJob)` und `ctx.jobs().schedule(...)` über `TxDataSource` in der laufenden tx. Der Scheduler läuft auf dem Kernel-Pool, die Handler in `tx(<modul>)`. `tenant.json` hat neu `jobs.threads`. `mod-demo` hat `demo.tick` (60 s, loggt nur). `JobsTest`: Commit → läuft als `testa`, Rollback → kein Job, außerhalb tx → Fehler, fremder Job → Fehler, RLS (fremdes Präfix, fremde Zeilen unsichtbar, kein UPDATE/DELETE), `task_data` ist JSON, Java-Payload scheitert ohne `readObject`, zwei Scheduler → jeder von 20 Jobs genau einmal, wiederkehrender Job ≥ 2×, Retry nach Exception.
+**Nicht gebaut:** keine Job-UI oder -Abfrage, kein `cancel`/`reschedule` für Module, keine Prioritäten, kein eigener Backoff, kein `schedule()` während `start()` der Module.
+
 ## 2026-12-05 — fix(http): Routen nur während des Starts
 **Was:** Aus dem Review von #6: `route()` oder `principalResolver()` nach dem Start wurde still ignoriert, weil Javalin dann schon läuft. Jetzt ist das eine `ModuleException`. Getestet über einen gespeicherten `ModuleContext`.
 **Nicht gebaut:** kein generelles Einfrieren des `ModuleContext` (Ports usw.).
