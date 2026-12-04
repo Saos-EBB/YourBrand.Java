@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -17,6 +18,8 @@ public final class ConfigLoader {
 
     public static final String ENV_VAR = "YB_TENANT";
     public static final String DEFAULT_PATH = "tenants/dev/tenant.json";
+    public static final String ENV_MIGRATOR_PASSWORD = "YB_DB_MIGRATOR_PASSWORD";
+    public static final String ENV_APP_PASSWORD = "YB_DB_APP_PASSWORD";
 
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{2,32}$");
 
@@ -30,6 +33,19 @@ public final class ConfigLoader {
     public static Path pathFromEnv() {
         String env = System.getenv(ENV_VAR);
         return Path.of(env == null || env.isBlank() ? DEFAULT_PATH : env);
+    }
+
+    /** DB-Passwörter aus der Umgebung. Die Meldung nennt bei Fehlern nur die Variable, nie einen Wert. */
+    public static DbSecrets dbSecrets(Map<String, String> env) {
+        return new DbSecrets(requireEnv(env, ENV_MIGRATOR_PASSWORD), requireEnv(env, ENV_APP_PASSWORD));
+    }
+
+    private static String requireEnv(Map<String, String> env, String name) {
+        String value = env.get(name);
+        if (value == null || value.isBlank()) {
+            throw new ConfigException("Env-Variable " + name + " fehlt oder ist leer");
+        }
+        return value;
     }
 
     public static TenantConfig load(Path path) {
@@ -63,6 +79,21 @@ public final class ConfigLoader {
         int port = cfg.http().port();
         if (port < 1 || port > 65535) {
             fail(path, "http.port", "muss zwischen 1 und 65535 liegen, ist " + port);
+        }
+        if (cfg.db() == null) {
+            fail(path, "db", "fehlt");
+        }
+        String url = cfg.db().url();
+        if (url == null || !url.startsWith("jdbc:postgresql://")) {
+            fail(path, "db.url", "muss mit jdbc:postgresql:// beginnen");
+        }
+        int poolSize = cfg.db().poolSize();
+        if (poolSize < 1 || poolSize > 100) {
+            fail(path, "db.poolSize", "muss zwischen 1 und 100 liegen, ist " + poolSize);
+        }
+        int timeout = cfg.db().statementTimeoutMs();
+        if (timeout < 100 || timeout > 60000) {
+            fail(path, "db.statementTimeoutMs", "muss zwischen 100 und 60000 liegen, ist " + timeout);
         }
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");

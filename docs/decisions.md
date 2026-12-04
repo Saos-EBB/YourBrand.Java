@@ -1,5 +1,20 @@
 # Entscheidungen
 
+## 2026-12-04 — Rollenmodell: yb_app hat nichts, Module-Rollen nur per SET ROLE
+Zwei Login-Rollen: `yb_migrator` (Owner der DB, CREATEROLE, NOINHERIT) und `yb_app` (NOINHERIT, nur CONNECT). Pro Modul gibt es eine NOLOGIN-Rolle und ein Schema gleichen Namens, dazu `GRANT <modul> TO yb_app WITH INHERIT FALSE, SET TRUE` (ab PG16). `yb_app` hat die Rechte eines Moduls also nur nach `SET ROLE`, und das macht ausschließlich `tx()`. Wer `tx()` vergisst, bekommt „permission denied“. `yb_migrator` darf die Rollen vergeben, weil eine CREATEROLE-Rolle ab PG16 ADMIN auf selbst angelegte Rollen bekommt. Wegen `createrole_self_grant = ''` (Default) bekommt sie aber weder INHERIT noch SET, kann die Modul-Rollen also selbst nicht annehmen. Deshalb vergeben Migrationen die Rechte per explizitem GRANT.
+
+## 2026-12-04 — Migrationsdateien heißen nur NNN.sql
+Kein Beschreibungsteil im Dateinamen, die Beschreibung steht in der ersten Kommentarzeile. Der Migrator lädt `001.sql`, `002.sql`, … per `getResourceAsStream`, bis eine Nummer fehlt. So muss er keine Ordner im Classpath oder JAR auflisten, was sich im Shade-JAR schlecht und fehleranfällig lösen lässt. Eine Lücke ist damit automatisch ein Fehler, sobald eine spätere Version schon angewendet ist.
+
+## 2026-12-04 — Advisory-Lock beim Migrieren
+Bei Blue-Green starten zwei JVMs gleichzeitig gegen dieselbe DB. Der Migrator nimmt deshalb vor dem Bootstrap `pg_advisory_lock` mit einem festen Schlüssel. Der zweite wartet, sieht danach alles als angewendet und tut nichts. Getestet mit zwei parallelen Läufen.
+
+## 2026-12-04 — Ausnahme: kernel.current_user_id() ist für alle ausführbar
+Sonst bekommt jede Rolle nur explizite Rechte. EXECUTE auf `kernel.current_user_id()` bleibt bewusst bei PUBLIC. Die Funktion liest nur die transaktionslokale Einstellung `app.user_id`, die `tx()` selbst setzt, und gibt damit nichts preis. Erreichbar ist sie trotzdem nur für Rollen mit USAGE auf `kernel`, also für die Modul-Rollen.
+
+## 2026-12-04 — Module bekommen ModuleDb, nicht die rohe tx(module, …)
+`Db.tx(module, user, fn)` bleibt im Kernel. Module bekommen über `ctx.db()` ein `ModuleDb` mit fest eingebautem eigenen Namen. Ein Modul kann so nicht versehentlich unter der Rolle eines anderen arbeiten. Die Prüfung „Modul ist aktiv“ in `tx()` sichert zusätzlich den Kernel-Pfad ab.
+
 ## 2026-12-04 — Unbekannte Namen in requires/uses sind ein Fehler
 Jeder Name in `requires()` und `uses()` muss zu einem gefundenen Modul gehören. Ein JAR enthält alle Module, ein unbekannter Name ist also ein Tippfehler, und `uses` würde ihn sonst still ignorieren. Geprüft wird für alle gefundenen Module, nicht nur die aktiven. Meldung: „X nennt Y in uses, Y existiert nicht“ (für `requires` genauso).
 

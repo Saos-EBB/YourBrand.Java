@@ -1,5 +1,44 @@
 # Build-Log
 
+## 2026-12-04 — docs(db): Start mit DB, Migrationsregeln, Entscheidungen
+**Was:** README: `.env`, Compose, Env laden, Docker ohne sudo. AGENTS.md: Struktur und Regeln für Migrationen und DB-Zugriff. decisions.md: Rollenmodell, Dateinamen, Advisory-Lock, Ausnahme für `current_user_id`, ModuleDb.
+**Nicht gebaut:** kein Ops-Handbuch, kein Diagramm.
+
+## 2026-12-04 — test(db): Migrator, Isolation, tx, Rollen, Kernel mit DB
+**Was:** 19 neue Tests gegen `postgres:19` mit dem echten `00-roles.sh`:
+- `MigratorTest`: frisch, zweiter Lauf, geänderte Datei, fehlende Datei, fehlschlagende Migration, zwei Migratoren parallel.
+- `IsolationTest`: eigenes Schema lesbar, fremdes „permission denied“, `yb_app` ohne tx sieht nichts, `SET ROLE yb_migrator` scheitert.
+- `TxTest`: `current_user_id`, Rollback, tx in tx, Statement-Timeout, ModuleDb-Rolle.
+- `RolesTest`: `yb_app` ohne Rechte; Mitgliedschaften INHERIT FALSE, SET TRUE.
+- `KernelDbTest`: Pool nach Modulfehler zu (über `pg_stat_activity`), `/health` 503 bei pausiertem Container.
+
+52 Tests, dreimal hintereinander grün.
+**Nicht gebaut:** keine Test-Helfer-Bibliothek, keine Parametrisierung.
+
+## 2026-12-04 — feat(demo): Beispiel-Migration für mod-demo
+**Was:** `db/demo/001.sql` legt `hello` an und gibt der Rolle `demo` per explizitem GRANT `SELECT, INSERT` darauf. Gegen die Dev-DB: `kernel.migrations` enthält `kernel/1` und `demo/1`. `yb_app` ohne SET ROLE bekommt „permission denied for schema demo“, mit `SET LOCAL ROLE demo` klappt das Einfügen.
+**Nicht gebaut:** kein DB-Zugriff im `DemoModule`.
+
+## 2026-12-04 — feat(kernel): DB im Startablauf und in /health
+**Was:** Start: Module auflösen → migrieren → Pool öffnen → Module starten → HTTP. Scheitert etwas nach dem Pool, schließt der Kernel ihn, bevor die Exception rausgeht. `stop()` beendet erst HTTP, dann den Pool. `/health` macht `SELECT 1` mit höchstens 1 s Wartezeit und antwortet mit 200 `"db":"ok"` oder 503 `"db":"down"`. `ModuleContext.db()` liefert `ModuleDb`. `Main` liest die DB-Secrets und bricht bei Config-, Modul- oder DB-Fehler mit einer Zeile ab. HikariCP loggt erst ab WARN. Test-Basisklasse `PostgresTest` (Testcontainers, `postgres:19`, echtes `00-roles.sh`) schon hier, damit `HealthTest` und `KernelModuleTest` grün bleiben.
+**Nicht gebaut:** kein Retry bei fehlender DB beim Start, kein Health-Cache, keine Trennung von Readiness und Liveness.
+
+## 2026-12-04 — feat(db): App-Pool mit tx() und ModuleDb
+**Was:** `Db` hält den HikariCP-Pool als `yb_app` (autoCommit=false, ApplicationName `yb-<slug>`). `tx(module, user, fn)` prüft, ob das Modul aktiv ist, setzt `SET LOCAL ROLE`, setzt `app.user_id` und `statement_timeout` per parametrisiertem `set_config`, bindet die Verbindung per `ScopedValue` (so wird ein tx in tx erkannt) und macht Commit bzw. bei jeder Exception Rollback. `ModuleDb` bindet den Modulnamen fest. Gegen die Dev-DB geprüft.
+**Nicht gebaut:** kein `TxDataSource`, kein Read-only-tx, keine Retries, kein zweiter Pool, keine Query-Helfer.
+
+## 2026-12-04 — feat(db): Mini-Migrator mit Rolle und Schema pro Modul
+**Was:** `Migrator.run` nimmt eine Verbindung als `yb_migrator` und einen Advisory-Lock und legt `kernel.migrations` per Bootstrap an. Danach migriert er erst `db/kernel/`, dann jedes Modul: NOLOGIN-Rolle, `GRANT … TO yb_app WITH INHERIT FALSE, SET TRUE`, Schema, USAGE auf das eigene Schema und auf `kernel`, dann jede neue Datei in einer eigenen Transaktion. Er bricht ab bei abweichender Checksumme, fehlender Datei oder fehlgeschlagenem SQL. `db/kernel/001.sql` legt `kernel.current_user_id()` an. Bezeichner werden geprüft (dieselbe Regex wie für Modulnamen) und immer gequotet. Gegen die Dev-DB geprüft, der zweite Lauf ändert nichts.
+**Nicht gebaut:** keine Down-Migrationen, kein Repair-Kommando, kein Dry-Run, keine Platzhalter im SQL.
+
+## 2026-12-04 — feat(config): Pflicht-Block db und DB-Secrets aus Env
+**Was:** `tenant.json` hat jetzt den Pflicht-Block `db` (url `jdbc:postgresql://`, poolSize 1–100, statementTimeoutMs 100–60000). `ConfigLoader.dbSecrets(env)` liest `YB_DB_MIGRATOR_PASSWORD` und `YB_DB_APP_PASSWORD`; die Fehlermeldung nennt nur die Variable. Der `toString()` von `DbSecrets` verbirgt die Werte, damit kein Log sie zeigt. Usernamen sind fest.
+**Nicht gebaut:** keine Usernamen in der Config, keine weiteren Pool-Optionen, keine Secret-Datei.
+
+## 2026-12-04 — chore(db): Dev-DB per Compose mit Rollen-Skript
+**Was:** `compose.dev.yml` mit `postgres:19`, nur an 127.0.0.1:5432 gebunden, DB `yb`, benanntes Volume. Secrets kommen aus `.env`, committet ist nur `.env.example`. `deploy/db/init/00-roles.sh` legt `yb_migrator` (LOGIN CREATEROLE NOINHERIT) und `yb_app` (LOGIN NOINHERIT) an, macht `yb_migrator` zum Owner der DB und entzieht PUBLIC alles. Passwörter gehen nur als psql-Variablen rein.
+**Nicht gebaut:** kein App-Container in Compose, kein Healthcheck, kein pgAdmin.
+
 ## 2026-12-04 — fix(module): unbekannte Namen in requires/uses
 **Was:** `resolve` bricht ab, wenn `requires` oder `uses` eines gefundenen Moduls einen Namen enthält, den kein Modul trägt. Bisher wurde ein Tippfehler in `uses` still ignoriert. Dazu zwei Tests.
 **Nicht gebaut:** keine „meintest du …“-Vorschläge.
