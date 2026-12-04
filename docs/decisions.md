@@ -1,5 +1,17 @@
 # Entscheidungen
 
+## 2026-12-04 — Fehler als application/problem+json (RFC 9457)
+Alle Fehlerantworten haben ein Format: `{"type":"about:blank","title":…,"status":…,"code":…}` mit dem Content-Type `application/problem+json`. `code` ist maschinenlesbar und stabil (`^[a-z][a-z0-9_.]{2,60}$`, z. B. `demo.not_found`). Die Regex schließt auch Steuerzeichen aus. `title` ist bis zu den Texten (Schritt 8) gleich dem `code`. Module werfen `ApiError(status, code)` und bauen nie selbst einen Fehler-Body. Javalins eigene 404, 405 und 413 laufen über `error(status)` in dasselbe Format (`http.not_found`, `http.method_not_allowed`, `http.too_large`). Ein `ApiError` mit demselben Status wird dabei nicht überschrieben. 405 gibt es nur, weil `prefer405over404` an ist (Javalin-Default: aus).
+
+## 2026-12-04 — 500 ohne Details, mit logId
+Jede unerwartete Exception wird zu 500 `http.internal` mit einer zufälligen `logId` (UUID). Stacktrace und `logId` gehen ins Log. Die Antwort enthält keinen Exception-Text, keinen Klassennamen und keinen Stacktrace. So erfährt ein Angreifer nichts über die Interna, und der Support findet den Fehler über die `logId` trotzdem.
+
+## 2026-12-04 — Request-Größe über Javalins maxRequestSize
+`http.maxRequestBytes` (1 KB bis 50 MB, Dev 1 MB) wird zu `config.http.maxRequestSize`. Javalin prüft das erst, wenn ein Handler den Body liest (`ctx.body()` usw.), und antwortet dann mit 413. Liest eine Route den Body nicht, wird er auch nicht gepuffert. Das ist ausprobiert, die Doku sagt dazu nichts. Einen eigenen Vorab-Check auf `Content-Length` gibt es deshalb nicht. Medien-Uploads bekommen später eine eigene Regel.
+
+## 2026-12-04 — Security-Header ja, CSP bewusst noch offen
+Jede Antwort, auch Fehler und `/health`, trägt `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` und `X-Frame-Options: DENY`. Gesetzt werden sie in `before`, das für jeden Request läuft. Eine Content-Security-Policy fehlt bewusst: Sie hängt davon ab, was das Frontend lädt, und kommt deshalb mit dem Frontend.
+
 ## 2026-12-04 — Login-Rolle und Pool pro Modul statt SET ROLE
 Ersetzt das Modell „yb_app + SET ROLE“. Dort war `yb_app` Mitglied aller Modul-Rollen (SET TRUE), und schon eine SQL-Injection in einem einzigen Modul reichte, um an alle Daten zu kommen:
 ```sql

@@ -23,6 +23,9 @@ public final class ConfigLoader {
     public static final String ENV_MODULE_SECRET = "YB_DB_MODULE_SECRET";
     static final int MODULE_SECRET_MIN_LENGTH = 32;
 
+    static final long MAX_REQUEST_BYTES_MIN = 1024;
+    static final long MAX_REQUEST_BYTES_MAX = 50L * 1024 * 1024;
+
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{2,32}$");
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
@@ -86,6 +89,11 @@ public final class ConfigLoader {
         int port = cfg.http().port();
         if (port < 1 || port > 65535) {
             fail(path, "http.port", "muss zwischen 1 und 65535 liegen, ist " + port);
+        }
+        long maxRequestBytes = cfg.http().maxRequestBytes();
+        if (maxRequestBytes < MAX_REQUEST_BYTES_MIN || maxRequestBytes > MAX_REQUEST_BYTES_MAX) {
+            fail(path, "http.maxRequestBytes", "muss zwischen " + MAX_REQUEST_BYTES_MIN + " und "
+                    + MAX_REQUEST_BYTES_MAX + " liegen, ist " + maxRequestBytes);
         }
         if (cfg.db() == null) {
             fail(path, "db", "fehlt");

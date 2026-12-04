@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(http): problem+json, Security-Header, Request-Größe
+**Was:** `HttpServer` baut Javalin jetzt an einer Stelle: Security-Header in `before`, `maxRequestSize` aus dem neuen Pflichtfeld `http.maxRequestBytes`, Fehler-Mapping auf problem+json (`ApiError`, 404/405/413 von Javalin, sonst 500 mit `logId`). Der Kernel hängt `/health` darüber ein. Dev-`tenant.json`: `poolSizePerModule` 3, `maxRequestBytes` 1 MB. Das Verhalten von Javalin 7.3.0 (Einheit und Zeitpunkt von `maxRequestSize`, 405 nur mit `prefer405over404`, `after` auch nach Exceptions) wurde per Wegwerf-Programm geprüft, weil die Doku es offen lässt.
+**Nicht gebaut:** kein Vorab-Check auf `Content-Length`, keine CSP, kein CORS, kein Wrapper über Javalins Handler. `ApiError` lässt zusätzlich nur Status 400–599 zu.
+
 ## 2026-12-04 — fix(test): Logger für die Kernel-Tests
 **Was:** In den Kernel-Tests fehlte ein SLF4J-Provider (Logback steckt nur in `app`). Javalin gab deshalb pro Start einen Hinweis-Block aus, und SLF4J fiel auf NOP zurück, Log-Ausgaben gingen verloren. Jetzt hängt `logback-classic` mit Scope `test` am Kernel, und `logback-test.xml` steht auf WARN. Sichtbar bleiben nur die gewollten ERROR-Zeilen der Tests mit dem kaputten Modul `broken`.
 **Nicht gebaut:** kein Logging-Setup für `mod-demo`- und `app`-Tests (dort keine Warnung), keine Tests auf Log-Ausgaben.
