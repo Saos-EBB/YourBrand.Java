@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — test(module): Loader, Ports und Kernel-Start
+**Was:** `ModuleLoaderTest` mit 11 Regeln (der Zyklus-Test prüft auch, dass ein Modul hinter dem Zyklus nicht genannt wird), `PortsTest` (4) und `KernelModuleTest` (ein werfendes Modul bricht ab, `/health` listet die Module in Startreihenfolge).
+**Nicht gebaut:** keine gemeinsame Test-Fixture, jede Testklasse hat ihr eigenes kleines Record.
+
 ## 2026-12-04 — feat(demo): Modul mod-demo als Vorlage
 **Was:** `DemoModule` (Name `demo`) hängt nur an `kernel`, ist über `META-INF/services` registriert, liest `greeting` (Default „hallo“) und loggt eine Zeile. Im dev-Tenant aktiv mit „servus“. Im JAR liefert `/health` `"modules":["demo"]`, damit ist der ServicesResourceTransformer belegt.
 **Nicht gebaut:** kein Port im Demo-Modul, keine Tests im Modul.
