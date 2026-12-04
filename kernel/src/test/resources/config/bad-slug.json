@@ -1,0 +1,7 @@
+{
+  "slug": "Acme_1",
+  "name": "Acme",
+  "http": { "port": 8080 },
+  "modules": [],
+  "config": {}
+}
