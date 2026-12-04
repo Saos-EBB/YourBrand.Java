@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — docs(db): Start mit DB, Migrationsregeln, Entscheidungen
+**Was:** README: `.env`, Compose, Env laden, Docker ohne sudo. AGENTS.md: Struktur und Regeln für Migrationen und DB-Zugriff. decisions.md: Rollenmodell, Dateinamen, Advisory-Lock, Ausnahme für `current_user_id`, ModuleDb.
+**Nicht gebaut:** kein Ops-Handbuch, kein Diagramm.
+
 ## 2026-12-04 — test(db): Migrator, Isolation, tx, Rollen, Kernel mit DB
 **Was:** 19 neue Tests gegen `postgres:19` mit dem echten `00-roles.sh`:
 - `MigratorTest`: frisch, zweiter Lauf, geänderte Datei, fehlende Datei, fehlschlagende Migration, zwei Migratoren parallel.
