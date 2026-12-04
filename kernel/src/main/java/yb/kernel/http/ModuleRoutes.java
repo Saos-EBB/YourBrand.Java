@@ -32,10 +32,10 @@ public final class ModuleRoutes {
     private final List<Route> routes = new ArrayList<>();
     private final Map<String, String> owners = new HashMap<>();
     private String resolverModule;
-    private PrincipalResolver resolver;
-    private volatile boolean installed;
+    private volatile PrincipalResolver resolver;
+    private boolean installed;
 
-    public void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
+    public synchronized void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                     Handler handler) {
         requireNotInstalled(module, "route()");
         Objects.requireNonNull(method, "method");
@@ -65,7 +65,7 @@ public final class ModuleRoutes {
         routes.add(new Route(module, method, path, routeClass, access, handler));
     }
 
-    public void principalResolver(String module, PrincipalResolver r) {
+    public synchronized void principalResolver(String module, PrincipalResolver r) {
         requireNotInstalled(module, "principalResolver()");
         Objects.requireNonNull(r, "resolver");
         if (resolver != null) {
@@ -77,12 +77,16 @@ public final class ModuleRoutes {
 
     /** Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}. */
     public void install(RoutesConfig config, TenantConfig.Limits limits) {
-        installed = true;
+        List<Route> snapshot;
+        synchronized (this) {
+            installed = true;
+            snapshot = List.copyOf(routes);
+        }
         Map<RouteClass, Semaphore> guards = new EnumMap<>(RouteClass.class);
         guards.put(RouteClass.LIGHT, new Semaphore(limits.light()));
         guards.put(RouteClass.NORMAL, new Semaphore(limits.normal()));
         guards.put(RouteClass.HEAVY, new Semaphore(limits.heavy()));
-        for (Route r : routes) {
+        for (Route r : snapshot) {
             Semaphore guard = guards.get(r.routeClass());
             config.addHttpHandler(r.method(), r.path(), ctx -> guarded(guard, r, ctx));
         }
