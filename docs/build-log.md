@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(demo): Modul mod-demo als Vorlage
+**Was:** `DemoModule` (Name `demo`) hängt nur an `kernel`, ist über `META-INF/services` registriert, liest `greeting` (Default „hallo“) und loggt eine Zeile. Im dev-Tenant aktiv mit „servus“. Im JAR liefert `/health` `"modules":["demo"]`, damit ist der ServicesResourceTransformer belegt.
+**Nicht gebaut:** kein Port im Demo-Modul, keine Tests im Modul.
+
 ## 2026-12-04 — feat(kernel): Module beim Start laden
 **Was:** `Kernel.start(cfg)` → `start(cfg, ServiceLoader)`: resolve, Ports-Registry, Module in Reihenfolge starten, erst dann HTTP. Ein Fehler in `start` bricht ab, die Meldung nennt das Modul, der Stacktrace geht ins Log. Start-Zeile und `/health` zeigen die Module in Startreihenfolge. `Main` behandelt `ModuleException` wie `ConfigException`.
 **Nicht gebaut:** keine gemeinsame Basis-Exception (ein zweites `catch` reicht), kein Stoppen schon gestarteter Module bei einem Fehler (es gibt kein `stop()` am Modul).
