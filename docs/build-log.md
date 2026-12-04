@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(db): App-Pool mit tx() und ModuleDb
+**Was:** `Db` hält den HikariCP-Pool als `yb_app` (autoCommit=false, ApplicationName `yb-<slug>`). `tx(module, user, fn)` prüft, ob das Modul aktiv ist, setzt `SET LOCAL ROLE`, setzt `app.user_id` und `statement_timeout` per parametrisiertem `set_config`, bindet die Verbindung per `ScopedValue` (so wird ein tx in tx erkannt) und macht Commit bzw. bei jeder Exception Rollback. `ModuleDb` bindet den Modulnamen fest. Gegen die Dev-DB geprüft.
+**Nicht gebaut:** kein `TxDataSource`, kein Read-only-tx, keine Retries, kein zweiter Pool, keine Query-Helfer.
+
 ## 2026-12-04 — feat(db): Mini-Migrator mit Rolle und Schema pro Modul
 **Was:** `Migrator.run` nimmt eine Verbindung als `yb_migrator` und einen Advisory-Lock und legt `kernel.migrations` per Bootstrap an. Danach migriert er erst `db/kernel/`, dann jedes Modul: NOLOGIN-Rolle, `GRANT … TO yb_app WITH INHERIT FALSE, SET TRUE`, Schema, USAGE auf das eigene Schema und auf `kernel`, dann jede neue Datei in einer eigenen Transaktion. Er bricht ab bei abweichender Checksumme, fehlender Datei oder fehlgeschlagenem SQL. `db/kernel/001.sql` legt `kernel.current_user_id()` an. Bezeichner werden geprüft (dieselbe Regex wie für Modulnamen) und immer gequotet. Gegen die Dev-DB geprüft, der zweite Lauf ändert nichts.
 **Nicht gebaut:** keine Down-Migrationen, kein Repair-Kommando, kein Dry-Run, keine Platzhalter im SQL.
