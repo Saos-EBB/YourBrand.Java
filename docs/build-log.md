@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — docs(module): Modul-Anleitung und Entscheidungen
+**Was:** In AGENTS.md: Struktur nachgezogen, neuer Abschnitt „Neues Modul anlegen“. In decisions.md: Namensregel, ModuleContext als Klasse, deterministische Sortierung.
+**Nicht gebaut:** kein Modul-Generator, keine Doku zu Port-Konventionen (kommt mit dem ersten echten Port).
+
 ## 2026-12-04 — test(module): Loader, Ports und Kernel-Start
 **Was:** `ModuleLoaderTest` mit 11 Regeln (der Zyklus-Test prüft auch, dass ein Modul hinter dem Zyklus nicht genannt wird), `PortsTest` (4) und `KernelModuleTest` (ein werfendes Modul bricht ab, `/health` listet die Module in Startreihenfolge).
 **Nicht gebaut:** keine gemeinsame Test-Fixture, jede Testklasse hat ihr eigenes kleines Record.
