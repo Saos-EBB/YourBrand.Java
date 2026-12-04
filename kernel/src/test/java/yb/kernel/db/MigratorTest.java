@@ -101,13 +101,13 @@ class MigratorTest extends PostgresTest {
     }
 
     private static void migrate(List<String> modules) {
-        Migrator.run(PG.getJdbcUrl(), secrets().migratorPassword(), modules);
+        Migrator.run(PG.getJdbcUrl(), secrets(), modules);
     }
 
     /** Migriert das Modul mtest aus einem eigenen Ordner, damit der Test Dateien ändern kann. */
     private static void migrate(Path dir) throws Exception {
         try (URLClassLoader loader = new URLClassLoader(new URL[]{dir.toUri().toURL()}, Migrator.class.getClassLoader())) {
-            Migrator.run(PG.getJdbcUrl(), secrets().migratorPassword(), List.of("mtest"), loader);
+            Migrator.run(PG.getJdbcUrl(), secrets(), List.of("mtest"), loader);
         }
     }
 

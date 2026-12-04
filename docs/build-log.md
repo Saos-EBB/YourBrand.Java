@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(db)!: Login-Rolle und Pool pro Modul
+**Was:** Schließt die Injection-Lücke des SET-ROLE-Modells (Details in decisions.md). Der Migrator legt pro Modul eine Login-Rolle an und setzt bei jedem Start das HMAC-Passwort aus `ModulePasswords`. `Db` öffnet nach dem Migrator einen Kernel-Pool (`yb_kernel`, fest 2) und einen Pool pro Modul (`ApplicationName=yb-<slug>-<modul>`). `tx` macht kein `SET ROLE` mehr, Abbruch und `stop()` schließen alle Pools. Die Config ist umbenannt: `YB_DB_KERNEL_PASSWORD`, neu `YB_DB_MODULE_SECRET` (≥ 32 Zeichen), `db.poolSizePerModule` (1–20). Neue Tests: Rollenwechsel und Injection scheitern, `yb_kernel` liest nichts, keine Mitgliedschaften, Migrator nur ADMIN, `ModulePasswordsTest`, alle Pools nach Modulfehler zu.
+**Nicht gebaut:** keine Umstellung alter DBs, kein `CONNECTION LIMIT`, kein RLS, kein clientseitiges SCRAM-Hashing. Der Kommentar in `db/demo/001.sql` nennt noch `yb_app`, bleibt aber, weil angewendete Migrationen nicht geändert werden.
+
 ## 2026-12-04 — chore: PR-Arbeitsweise
 **Was:** Ab jetzt ist ein logischer Step ein PR, und gemerged wird nur per Squash. AGENTS.md hat dazu einen Abschnitt „Arbeitsweise“ (ersetzt „kein Push“), dazu kommt ein PR-Template. Die Repo-Einstellungen sind per `gh repo edit` gesetzt: nur Squash mit dem PR-Titel als Commit-Titel, Branch wird nach dem Merge gelöscht.
 **Nicht gebaut:** keine Branch-Protection, kein Auto-Merge, keine CODEOWNERS.

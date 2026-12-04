@@ -18,7 +18,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -26,9 +27,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class KernelDbTest extends PostgresTest {
 
+    /** broken startet vor fine (alphabetisch), die Pools von kernel, broken und fine sind dann alle offen. */
     @Test
-    void failingModuleLeavesPoolClosed() throws Exception {
-        AtomicInteger openWhileStarting = new AtomicInteger();
+    void failingModuleLeavesAllPoolsClosed() throws Exception {
+        List<String> pools = List.of("yb-poolclose-kernel", "yb-poolclose-broken", "yb-poolclose-fine");
+        Map<String, Integer> openWhileStarting = new ConcurrentHashMap<>();
         Module broken = new Module() {
             @Override
             public String name() {
@@ -37,20 +40,34 @@ class KernelDbTest extends PostgresTest {
 
             @Override
             public void start(ModuleContext ctx) {
-                openWhileStarting.set(connections("yb-poolclose"));
+                pools.forEach(p -> openWhileStarting.put(p, connections(p)));
                 throw new IllegalStateException("kaputt");
             }
         };
+        Module fine = new Module() {
+            @Override
+            public String name() {
+                return "fine";
+            }
 
-        assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("poolclose", List.of("broken")), secrets(), List.of(broken)));
+            @Override
+            public void start(ModuleContext ctx) {
+            }
+        };
 
-        assertTrue(openWhileStarting.get() > 0, "Pool war beim Modulstart gar nicht offen");
+        assertThrows(ModuleException.class, () -> Kernel.start(
+                tenant("poolclose", List.of("broken", "fine")), secrets(), List.of(broken, fine)));
+
+        for (String pool : pools) {
+            assertTrue(openWhileStarting.get(pool) > 0, pool + " war beim Modulstart gar nicht offen");
+        }
         long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-        while (connections("yb-poolclose") > 0 && System.nanoTime() < deadline) {
+        while (pools.stream().mapToInt(KernelDbTest::connections).sum() > 0 && System.nanoTime() < deadline) {
             Thread.sleep(50);
         }
-        assertEquals(0, connections("yb-poolclose"));
+        for (String pool : pools) {
+            assertEquals(0, connections(pool), pool);
+        }
     }
 
     @Test
@@ -78,7 +95,7 @@ class KernelDbTest extends PostgresTest {
         }
     }
 
-    /** Offene Verbindungen eines Pools, erkannt am ApplicationName yb-<slug>. */
+    /** Offene Verbindungen eines Pools, erkannt am ApplicationName yb-<slug>-<modul|kernel>. */
     private static int connections(String applicationName) {
         try (Connection c = superuser();
              PreparedStatement p = c.prepareStatement("SELECT count(*) FROM pg_stat_activity WHERE application_name = ?")) {

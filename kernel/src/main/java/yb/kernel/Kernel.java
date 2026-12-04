@@ -17,7 +17,7 @@ import yb.kernel.module.Ports;
 import java.util.List;
 import java.util.ServiceLoader;
 
-/** Startet einen Mandanten: Module auflösen, migrieren, Pool öffnen, Module starten, HTTP starten. */
+/** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, HTTP starten. */
 public final class Kernel {
 
     private static final Logger LOG = LoggerFactory.getLogger(Kernel.class);
@@ -39,8 +39,8 @@ public final class Kernel {
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
         List<String> names = modules.stream().map(Module::name).toList();
 
-        Migrator.run(cfg.db().url(), secrets.migratorPassword(), names);
-        Db db = Db.open(cfg.slug(), cfg.db(), secrets.appPassword(), names);
+        Migrator.run(cfg.db().url(), secrets, names);
+        Db db = Db.open(cfg.slug(), cfg.db(), secrets, names);
         try {
             startModules(modules, cfg, db);
             String version = version();
@@ -79,7 +79,7 @@ public final class Kernel {
         }
     }
 
-    /** Erst HTTP, dann der Pool. */
+    /** Erst HTTP, dann alle Pools. */
     public void stop() {
         app.stop();
         db.close();

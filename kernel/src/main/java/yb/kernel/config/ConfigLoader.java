@@ -19,7 +19,9 @@ public final class ConfigLoader {
     public static final String ENV_VAR = "YB_TENANT";
     public static final String DEFAULT_PATH = "tenants/dev/tenant.json";
     public static final String ENV_MIGRATOR_PASSWORD = "YB_DB_MIGRATOR_PASSWORD";
-    public static final String ENV_APP_PASSWORD = "YB_DB_APP_PASSWORD";
+    public static final String ENV_KERNEL_PASSWORD = "YB_DB_KERNEL_PASSWORD";
+    public static final String ENV_MODULE_SECRET = "YB_DB_MODULE_SECRET";
+    static final int MODULE_SECRET_MIN_LENGTH = 32;
 
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{2,32}$");
 
@@ -35,9 +37,14 @@ public final class ConfigLoader {
         return Path.of(env == null || env.isBlank() ? DEFAULT_PATH : env);
     }
 
-    /** DB-Passwörter aus der Umgebung. Die Meldung nennt bei Fehlern nur die Variable, nie einen Wert. */
+    /** DB-Secrets aus der Umgebung. Die Meldung nennt bei Fehlern nur die Variable, nie einen Wert. */
     public static DbSecrets dbSecrets(Map<String, String> env) {
-        return new DbSecrets(requireEnv(env, ENV_MIGRATOR_PASSWORD), requireEnv(env, ENV_APP_PASSWORD));
+        String moduleSecret = requireEnv(env, ENV_MODULE_SECRET);
+        if (moduleSecret.length() < MODULE_SECRET_MIN_LENGTH) {
+            throw new ConfigException("Env-Variable " + ENV_MODULE_SECRET + " muss mindestens "
+                    + MODULE_SECRET_MIN_LENGTH + " Zeichen lang sein");
+        }
+        return new DbSecrets(requireEnv(env, ENV_MIGRATOR_PASSWORD), requireEnv(env, ENV_KERNEL_PASSWORD), moduleSecret);
     }
 
     private static String requireEnv(Map<String, String> env, String name) {
@@ -87,9 +94,9 @@ public final class ConfigLoader {
         if (url == null || !url.startsWith("jdbc:postgresql://")) {
             fail(path, "db.url", "muss mit jdbc:postgresql:// beginnen");
         }
-        int poolSize = cfg.db().poolSize();
-        if (poolSize < 1 || poolSize > 100) {
-            fail(path, "db.poolSize", "muss zwischen 1 und 100 liegen, ist " + poolSize);
+        int poolSize = cfg.db().poolSizePerModule();
+        if (poolSize < 1 || poolSize > 20) {
+            fail(path, "db.poolSizePerModule", "muss zwischen 1 und 20 liegen, ist " + poolSize);
         }
         int timeout = cfg.db().statementTimeoutMs();
         if (timeout < 100 || timeout > 60000) {

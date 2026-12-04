@@ -1,7 +1,7 @@
 package yb.kernel.config;
 
-/** DB-Passwörter aus Env-Variablen. {@link #toString()} zeigt sie nie. */
-public record DbSecrets(String migratorPassword, String appPassword) {
+/** DB-Secrets aus Env-Variablen. {@link #toString()} zeigt sie nie. */
+public record DbSecrets(String migratorPassword, String kernelPassword, String moduleSecret) {
 
     @Override
     public String toString() {
