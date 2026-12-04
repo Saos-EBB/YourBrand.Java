@@ -1,0 +1,7 @@
+{
+  "slug": "dev",
+  "name": "YourBrand Dev",
+  "http": { "port": 7070 },
+  "modules": [],
+  "config": {}
+}

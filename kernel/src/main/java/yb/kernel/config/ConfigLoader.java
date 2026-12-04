@@ -1,0 +1,89 @@
+package yb.kernel.config;
+
+import com.fasterxml.jackson.core.JacksonException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/** Liest und prüft eine tenant.json. */
+public final class ConfigLoader {
+
+    public static final String ENV_VAR = "YB_TENANT";
+    public static final String DEFAULT_PATH = "tenants/dev/tenant.json";
+
+    private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{2,32}$");
+
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
+
+    private ConfigLoader() {
+    }
+
+    /** Pfad aus {@code YB_TENANT}, sonst {@value #DEFAULT_PATH}. */
+    public static Path pathFromEnv() {
+        String env = System.getenv(ENV_VAR);
+        return Path.of(env == null || env.isBlank() ? DEFAULT_PATH : env);
+    }
+
+    public static TenantConfig load(Path path) {
+        if (!Files.isRegularFile(path)) {
+            throw new ConfigException("Tenant-Datei nicht gefunden: " + path);
+        }
+        TenantConfig cfg;
+        try {
+            cfg = MAPPER.readValue(path.toFile(), TenantConfig.class);
+        } catch (UnrecognizedPropertyException e) {
+            throw new ConfigException(path + ": unbekanntes Feld '" + e.getPropertyName() + "'");
+        } catch (JacksonException e) {
+            throw new ConfigException(path + ": ungültiges JSON – " + e.getOriginalMessage());
+        } catch (IOException e) {
+            throw new ConfigException(path + ": nicht lesbar – " + e.getMessage());
+        }
+        validate(cfg, path);
+        return cfg;
+    }
+
+    private static void validate(TenantConfig cfg, Path path) {
+        if (cfg.slug() == null || !SLUG.matcher(cfg.slug()).matches()) {
+            fail(path, "slug", "muss auf " + SLUG.pattern() + " passen, ist '" + cfg.slug() + "'");
+        }
+        if (cfg.name() == null || cfg.name().isBlank()) {
+            fail(path, "name", "darf nicht leer sein");
+        }
+        if (cfg.http() == null) {
+            fail(path, "http", "fehlt");
+        }
+        int port = cfg.http().port();
+        if (port < 1 || port > 65535) {
+            fail(path, "http.port", "muss zwischen 1 und 65535 liegen, ist " + port);
+        }
+        if (cfg.modules() == null) {
+            fail(path, "modules", "fehlt");
+        }
+        Set<String> seen = new HashSet<>();
+        for (String module : cfg.modules()) {
+            if (!seen.add(module)) {
+                fail(path, "modules", "Modul '" + module + "' ist doppelt");
+            }
+        }
+        if (cfg.config() == null) {
+            fail(path, "config", "fehlt");
+        }
+        for (String key : cfg.config().keySet()) {
+            if (!seen.contains(key)) {
+                fail(path, "config." + key, "kein passender Eintrag in modules");
+            }
+        }
+    }
+
+    private static void fail(Path path, String field, String reason) {
+        throw new ConfigException(path + ": Feld '" + field + "' " + reason);
+    }
+}
