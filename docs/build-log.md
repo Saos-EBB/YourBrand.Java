@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(demo): Beispiel-Migration für mod-demo
+**Was:** `db/demo/001.sql` legt `hello` an und gibt der Rolle `demo` per explizitem GRANT `SELECT, INSERT` darauf. Gegen die Dev-DB: `kernel.migrations` enthält `kernel/1` und `demo/1`. `yb_app` ohne SET ROLE bekommt „permission denied for schema demo“, mit `SET LOCAL ROLE demo` klappt das Einfügen.
+**Nicht gebaut:** kein DB-Zugriff im `DemoModule`.
+
 ## 2026-12-04 — feat(kernel): DB im Startablauf und in /health
 **Was:** Start: Module auflösen → migrieren → Pool öffnen → Module starten → HTTP. Scheitert etwas nach dem Pool, schließt der Kernel ihn, bevor die Exception rausgeht. `stop()` beendet erst HTTP, dann den Pool. `/health` macht `SELECT 1` mit höchstens 1 s Wartezeit und antwortet mit 200 `"db":"ok"` oder 503 `"db":"down"`. `ModuleContext.db()` liefert `ModuleDb`. `Main` liest die DB-Secrets und bricht bei Config-, Modul- oder DB-Fehler mit einer Zeile ab. HikariCP loggt erst ab WARN. Test-Basisklasse `PostgresTest` (Testcontainers, `postgres:19`, echtes `00-roles.sh`) schon hier, damit `HealthTest` und `KernelModuleTest` grün bleiben.
 **Nicht gebaut:** kein Retry bei fehlender DB beim Start, kein Health-Cache, keine Trennung von Readiness und Liveness.
