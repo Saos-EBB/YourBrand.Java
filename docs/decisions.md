@@ -1,5 +1,8 @@
 # Entscheidungen
 
+## 2026-12-04 — Unbekannte Namen in requires/uses sind ein Fehler
+Jeder Name in `requires()` und `uses()` muss zu einem gefundenen Modul gehören. Ein JAR enthält alle Module, ein unbekannter Name ist also ein Tippfehler, und `uses` würde ihn sonst still ignorieren. Geprüft wird für alle gefundenen Module, nicht nur die aktiven. Meldung: „X nennt Y in uses, Y existiert nicht“ (für `requires` genauso).
+
 ## 2026-12-04 — Module besitzen keine Ressourcen, kein stop() am Modul
 Pools, Scheduler, HTTP und WebSockets gehören dem Kernel. Module bekommen sie über den `ModuleContext`, besitzen sie aber nicht. Deshalb gibt es kein `stop()` am Modul. Ab Kernel-Schritt 3 räumt der Kernel selbst auf, in umgekehrter Startreihenfolge, auch wenn der Start mittendrin abbricht. Bis dahin wird dafür nichts gebaut.
 
