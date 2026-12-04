@@ -20,7 +20,7 @@ java -jar app/target/app.jar           # starten (YB_TENANT, Default tenants/dev
 curl localhost:7070/health
 ```
 
-Lokal braucht Maven ein vollständiges JDK 25. Wenn `mvn -v` eine JRE ohne `javac` zeigt, `JAVA_HOME` auf das JDK setzen (siehe `docs/errors.md`).
+Lokal braucht Maven ein vollständiges JDK 25 mit `javac`. Fehlt `javac`, ist nur die JRE installiert (siehe `docs/errors.md`).
 
 ## Regeln
 
