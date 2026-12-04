@@ -1,5 +1,16 @@
 # Build-Log
 
+## 2026-12-04 — test(db): Migrator, Isolation, tx, Rollen, Kernel mit DB
+**Was:** 19 neue Tests gegen `postgres:19` mit dem echten `00-roles.sh`:
+- `MigratorTest`: frisch, zweiter Lauf, geänderte Datei, fehlende Datei, fehlschlagende Migration, zwei Migratoren parallel.
+- `IsolationTest`: eigenes Schema lesbar, fremdes „permission denied“, `yb_app` ohne tx sieht nichts, `SET ROLE yb_migrator` scheitert.
+- `TxTest`: `current_user_id`, Rollback, tx in tx, Statement-Timeout, ModuleDb-Rolle.
+- `RolesTest`: `yb_app` ohne Rechte; Mitgliedschaften INHERIT FALSE, SET TRUE.
+- `KernelDbTest`: Pool nach Modulfehler zu (über `pg_stat_activity`), `/health` 503 bei pausiertem Container.
+
+52 Tests, dreimal hintereinander grün.
+**Nicht gebaut:** keine Test-Helfer-Bibliothek, keine Parametrisierung.
+
 ## 2026-12-04 — feat(demo): Beispiel-Migration für mod-demo
 **Was:** `db/demo/001.sql` legt `hello` an und gibt der Rolle `demo` per explizitem GRANT `SELECT, INSERT` darauf. Gegen die Dev-DB: `kernel.migrations` enthält `kernel/1` und `demo/1`. `yb_app` ohne SET ROLE bekommt „permission denied for schema demo“, mit `SET LOCAL ROLE demo` klappt das Einfügen.
 **Nicht gebaut:** kein DB-Zugriff im `DemoModule`.
