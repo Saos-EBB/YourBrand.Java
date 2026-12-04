@@ -1,0 +1,8 @@
+{
+  "slug": "acme",
+  "name": "Acme",
+  "http": { "port": 8080 },
+  "modules": [],
+  "config": {},
+  "dbPassword": "geheim"
+}

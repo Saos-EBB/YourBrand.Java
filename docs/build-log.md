@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — test(kernel): ConfigLoader- und Health-Tests
+**Was:** 6 Fälle für `ConfigLoader` (gültig, Slug, unbekanntes Feld, doppeltes Modul, config-Key ohne Modul, fehlende Datei). `HealthTest` startet den Kernel auf Port 0 und prüft `/health` per `java.net.http.HttpClient`.
+**Nicht gebaut:** kein AssertJ, keine Test-Helper, keine Tests für Port und Name (nicht verlangt).
+
 ## 2026-12-04 — feat(kernel): Kernel-Start mit /health
 **Was:** `Kernel.start/stop` auf Javalin 7 (Virtual Threads, `config.routes`), `GET /health` mit Tenant und Version aus dem Manifest. `Main` beendet sich bei `ConfigException` mit Exit-Code 1 und einer Zeile. Logs von Javalin und Jetty erst ab WARN, damit beim Start genau eine Info-Zeile kommt.
 **Nicht gebaut:** kein Shutdown-Hook, kein Request-Logging, kein Exception-Handler, kein Lifecycle-Interface.

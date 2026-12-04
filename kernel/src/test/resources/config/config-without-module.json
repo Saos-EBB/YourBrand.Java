@@ -1,0 +1,7 @@
+{
+  "slug": "acme",
+  "name": "Acme",
+  "http": { "port": 8080 },
+  "modules": ["shop"],
+  "config": { "mail": {} }
+}
