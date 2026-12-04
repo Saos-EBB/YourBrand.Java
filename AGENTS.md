@@ -8,16 +8,22 @@ kernel/                yb.kernel – Bibliothek
   Kernel               start(cfg): Module laden + starten, dann HTTP (Javalin 7, Virtual Threads), GET /health
   config/              TenantConfig (record), ConfigLoader, ConfigException
   module/              SPI: Module, ModuleContext, Ports, ModuleLoader (Startreihenfolge), ModuleException
-mod-demo/              yb.mod.demo – Vorlage-Modul "demo"
+  db/                  Migrator, Db (Pool + tx), ModuleDb, SqlFn, DbException
+kernel/src/main/resources/db/kernel/   Migrationen des Kernels
+mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
+compose.dev.yml        Dev-Postgres 19 (Secrets aus .env)
+deploy/db/init/00-roles.sh   legt yb_migrator + yb_app an (Dev, Tests, Server)
 docs/                  build-log.md, decisions.md, errors.md
 ```
 
 ## Befehle
 
 ```sh
-mvn -B verify                          # bauen + alle Tests
+mvn -B verify                          # bauen + alle Tests (Docker ohne sudo nötig)
+docker compose -f compose.dev.yml up -d   # Dev-DB
+set -a; . ./.env; set +a               # DB-Passwörter in die Env
 java -jar app/target/app.jar           # starten (YB_TENANT, Default tenants/dev/tenant.json)
 curl localhost:7070/health
 ```
@@ -35,6 +41,15 @@ Vorlage ist `mod-demo`.
 5. Modul in `tenant.json` unter `modules` aktivieren. Den Config-Block, falls nötig, unter `config.<name>` ablegen.
 
 Abhängigkeiten: `requires()` = muss aktiv sein, `uses()` = optional, startet vorher wenn aktiv.
+
+## Migrationen und DB-Zugriff
+
+- Dateien: `src/main/resources/db/<modul>/001.sql`, `002.sql`, … **ohne Lücken**. Der Migrator hört bei der ersten fehlenden Nummer auf.
+- Die erste Zeile ist ein Kommentar mit der Beschreibung: `-- legt Tabelle x an`.
+- Eine angewendete Datei **nie ändern**, sondern eine neue anlegen. Weicht die Checksumme ab, startet der Kernel nicht.
+- Jede Migration läuft mit `search_path` auf das eigene Schema. Tabellen gehören `yb_migrator`.
+- Jeder Zugriff wird per explizitem `GRANT … TO <modul>` an die Modul-Rolle vergeben, sonst hat das Modul keinen.
+- Daten nur über `ctx.db().tx(user, c -> …)`. Das läuft unter der Rolle des Moduls und setzt `app.user_id` (lesbar über `kernel.current_user_id()`). Ein tx in einem tx ist ein Fehler.
 
 ## Regeln
 
