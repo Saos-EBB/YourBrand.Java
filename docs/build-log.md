@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — docs: JDK-Fix nachgetragen
+**Was:** `java-25-openjdk-devel` ist installiert, der Build läuft ohne `JAVA_HOME`. `errors.md` und `AGENTS.md` angepasst.
+**Nicht gebaut:** —
+
 ## 2026-12-04 — docs: README, AGENTS.md, errors.md
 **Was:** README für Menschen, AGENTS.md mit Struktur, Befehlen und Regeln, `errors.md` mit dem JRE-statt-JDK-Problem.
 **Nicht gebaut:** kein `architecture.md` (der Handoff will `decisions.md`, die Struktur steht in AGENTS.md), kein CONTRIBUTING, kein Changelog.
