@@ -64,7 +64,7 @@ class ConfigLoaderTest {
 
     @Test
     void rejectsPoolSizeOutOfRange() {
-        assertFails("db-bad-pool.json", "Feld 'db.poolSize'");
+        assertFails("db-bad-pool.json", "Feld 'db.poolSizePerModule'");
     }
 
     @Test
@@ -72,30 +72,54 @@ class ConfigLoaderTest {
         assertFails("db-bad-timeout.json", "Feld 'db.statementTimeoutMs'");
     }
 
+    private static final String MODULE_SECRET = "geheim-s-geheim-s-geheim-s-geheim-s";
+
     @Test
     void readsDbSecretsFromEnv() {
         DbSecrets s = ConfigLoader.dbSecrets(Map.of(
-                "YB_DB_MIGRATOR_PASSWORD", "geheim-m", "YB_DB_APP_PASSWORD", "geheim-a"));
+                "YB_DB_MIGRATOR_PASSWORD", "geheim-m", "YB_DB_KERNEL_PASSWORD", "geheim-k",
+                "YB_DB_MODULE_SECRET", MODULE_SECRET));
 
         assertEquals("geheim-m", s.migratorPassword());
-        assertEquals("geheim-a", s.appPassword());
+        assertEquals("geheim-k", s.kernelPassword());
+        assertEquals(MODULE_SECRET, s.moduleSecret());
         assertFalse(s.toString().contains("geheim"));
     }
 
     @Test
     void missingSecretNamesVariableButNoValue() {
-        ConfigException e = assertThrows(ConfigException.class,
-                () -> ConfigLoader.dbSecrets(Map.of("YB_DB_MIGRATOR_PASSWORD", "geheim-m")));
+        ConfigException e = assertThrows(ConfigException.class, () -> ConfigLoader.dbSecrets(Map.of(
+                "YB_DB_MIGRATOR_PASSWORD", "geheim-m", "YB_DB_MODULE_SECRET", MODULE_SECRET)));
 
-        assertEquals("Env-Variable YB_DB_APP_PASSWORD fehlt oder ist leer", e.getMessage());
+        assertEquals("Env-Variable YB_DB_KERNEL_PASSWORD fehlt oder ist leer", e.getMessage());
     }
 
     @Test
     void blankSecretIsRejected() {
         ConfigException e = assertThrows(ConfigException.class, () -> ConfigLoader.dbSecrets(Map.of(
-                "YB_DB_MIGRATOR_PASSWORD", " ", "YB_DB_APP_PASSWORD", "geheim-a")));
+                "YB_DB_MIGRATOR_PASSWORD", " ", "YB_DB_KERNEL_PASSWORD", "geheim-k",
+                "YB_DB_MODULE_SECRET", MODULE_SECRET)));
 
         assertEquals("Env-Variable YB_DB_MIGRATOR_PASSWORD fehlt oder ist leer", e.getMessage());
+    }
+
+    @Test
+    void missingModuleSecretIsRejected() {
+        ConfigException e = assertThrows(ConfigException.class, () -> ConfigLoader.dbSecrets(Map.of(
+                "YB_DB_MIGRATOR_PASSWORD", "geheim-m", "YB_DB_KERNEL_PASSWORD", "geheim-k")));
+
+        assertEquals("Env-Variable YB_DB_MODULE_SECRET fehlt oder ist leer", e.getMessage());
+    }
+
+    @Test
+    void shortModuleSecretNamesVariableButNoValue() {
+        String tooShort = "geheim-s-31-zeichen-xxxxxxxxxxx";
+        ConfigException e = assertThrows(ConfigException.class, () -> ConfigLoader.dbSecrets(Map.of(
+                "YB_DB_MIGRATOR_PASSWORD", "geheim-m", "YB_DB_KERNEL_PASSWORD", "geheim-k",
+                "YB_DB_MODULE_SECRET", tooShort)));
+
+        assertEquals("Env-Variable YB_DB_MODULE_SECRET muss mindestens 32 Zeichen lang sein", e.getMessage());
+        assertFalse(e.getMessage().contains("geheim"));
     }
 
     private static void assertFails(String file, String expectedInMessage) {

@@ -23,8 +23,8 @@ class TxTest extends PostgresTest {
     @BeforeAll
     static void setUp() throws SQLException {
         resetDb();
-        Migrator.run(PG.getJdbcUrl(), secrets().migratorPassword(), List.of("testa", "testb"));
-        db = Db.open("tx", dbConfig(), secrets().appPassword(), List.of("testa", "testb"));
+        Migrator.run(PG.getJdbcUrl(), secrets(), List.of("testa", "testb"));
+        db = Db.open("tx", dbConfig(), secrets(), List.of("testa", "testb"));
     }
 
     @AfterAll
@@ -67,10 +67,10 @@ class TxTest extends PostgresTest {
     }
 
     @Test
-    void moduleDbRunsUnderModuleRole() {
+    void moduleDbRunsAsModuleLoginRole() {
         ModuleDb testa = new ModuleDb(db, "testa");
 
         assertEquals("testa", testa.tx(null, c -> single(c, "SELECT current_user")));
-        assertEquals("yb_app", testa.tx(null, c -> single(c, "SELECT session_user")));
+        assertEquals("testa", testa.tx(null, c -> single(c, "SELECT session_user")));
     }
 }

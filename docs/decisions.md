@@ -1,9 +1,30 @@
 # Entscheidungen
 
+## 2026-12-04 — Login-Rolle und Pool pro Modul statt SET ROLE
+Ersetzt das Modell „yb_app + SET ROLE“. Dort war `yb_app` Mitglied aller Modul-Rollen (SET TRUE), und schon eine SQL-Injection in einem einzigen Modul reichte, um an alle Daten zu kommen:
+```sql
+BEGIN; SET LOCAL ROLE testa;
+SELECT x FROM testa.t WHERE 1=0 UNION ALL SELECT set_config('role','testb',true); -- injiziert
+SELECT x FROM testb.t;  -- liefert die Daten von testb
+```
+Jetzt hat jedes Modul eine eigene Login-Rolle (`LOGIN NOINHERIT`) und einen eigenen Pool. `yb_kernel` (vorher `yb_app`) hat nur `CONNECT` und dient dem Health-Check, mit einem festen Pool von 2 Verbindungen. Keine Rolle ist Mitglied einer anderen. `SET ROLE` und `set_config('role', …)` scheitern deshalb mit „permission denied“, das prüft `IsolationTest`. `yb_migrator` hat auf den Modul-Rollen nur ADMIN (wegen CREATEROLE, ab PG16), aber weder SET noch INHERIT. Fremde Daten liest ein Modul nur über Ports (View oder `SECURITY DEFINER` plus `GRANT EXECUTE`). Bestehende DBs werden nicht umgestellt, weil es noch keine Produktivdaten gibt. Die Dev-DB wird neu aufgesetzt.
+
+## 2026-12-04 — Modul-Passwörter per HMAC, Rotation durch Neustart
+Passwort = HMAC-SHA256(`YB_DB_MODULE_SECRET`, `"yb-db-module:" + modul`), als Hex in Kleinbuchstaben. So braucht es nur ein Secret, egal wie viele Module es gibt. Hex, weil `ALTER ROLE … PASSWORD` keine Bind-Parameter kennt und das Passwort als Literal stehen muss. Mit Hex kann im Literal nichts kaputtgehen. Trotzdem wird es vor der Verwendung gegen `^[0-9a-f]{64}$` geprüft. Der Migrator setzt das Passwort bei jedem Start neu. Rotation heißt also: Secret tauschen und neu starten. Das Secret muss mindestens 32 Zeichen lang sein, sonst gibt es eine `ConfigException`, die nur die Variable nennt.
+
+## 2026-12-04 — Regel: log_statement bleibt none
+Mit `log_statement` = `ddl`/`all` landen die `ALTER ROLE … PASSWORD '…'`-Anweisungen des Migrators im Klartext im Postgres-Log. Deshalb bleibt `log_statement` auf `none` (Default). Achtung: `log_min_error_statement` steht per Default auf `error`. Scheitert ein `ALTER ROLE`, steht die Anweisung samt Passwort trotzdem im Log. In dem Fall das Secret rotieren.
+
+## 2026-12-04 — DSGVO-Löschen später pro Modul
+Weil jedes Modul nur seine eigenen Daten sieht, kann eine Löschung nicht in einer Transaktion über alle Module laufen. Sie wird später ein Job mit idempotenten Hooks pro Modul, jeder in einer eigenen Transaktion auf dem Pool des Moduls. Jetzt wird dafür nichts gebaut.
+
+## 2026-12-04 — Verbindungsbudget
+Ein Mandant braucht Module × `db.poolSizePerModule` (1–20) + 2 (Kernel-Pool) Verbindungen, bei Blue-Green während des Wechsels doppelt so viele. Das muss unter `max_connections` der DB bleiben (Default 100, abzüglich der reservierten Superuser-Slots).
+
 ## 2026-12-04 — Ein logischer Step = ein PR, gemerged wird nur per Squash
 Jeder logische Step kommt als eigener PR (Code, Tests und Doku zusammen, Richtwert höchstens ~400 Zeilen). Kevin reviewt und merged, CC pusht nur Feature-Branches, nie `main`. Das Repo erlaubt nur Squash-Merges, der Squash-Commit trägt den PR-Titel (`squash_merge_commit_title = PR_TITLE`), und der Head-Branch wird nach dem Merge gelöscht. Warum Squash: Auf `main` steht pro Step genau ein Commit im Conventional-Format. Damit lässt sich ein Step mit einem `git revert` zurücknehmen, und `main` bleibt linear. Review-Fixes landen als Zwischen-Commits auf dem Branch, ohne dass `main` sie sieht. Deshalb ist auch kein Force-Push nötig. Merge-Commits (wie bei PR #1) und Rebase-Merges sind abgeschaltet.
 
-## 2026-12-04 — Rollenmodell: yb_app hat nichts, Module-Rollen nur per SET ROLE
+## 2026-12-04 — ~~Rollenmodell: yb_app hat nichts, Module-Rollen nur per SET ROLE~~ (ersetzt, siehe „Login-Rolle und Pool pro Modul“)
 Zwei Login-Rollen: `yb_migrator` (Owner der DB, CREATEROLE, NOINHERIT) und `yb_app` (NOINHERIT, nur CONNECT). Pro Modul gibt es eine NOLOGIN-Rolle und ein Schema gleichen Namens, dazu `GRANT <modul> TO yb_app WITH INHERIT FALSE, SET TRUE` (ab PG16). `yb_app` hat die Rechte eines Moduls also nur nach `SET ROLE`, und das macht ausschließlich `tx()`. Wer `tx()` vergisst, bekommt „permission denied“. `yb_migrator` darf die Rollen vergeben, weil eine CREATEROLE-Rolle ab PG16 ADMIN auf selbst angelegte Rollen bekommt. Wegen `createrole_self_grant = ''` (Default) bekommt sie aber weder INHERIT noch SET, kann die Modul-Rollen also selbst nicht annehmen. Deshalb vergeben Migrationen die Rechte per explizitem GRANT.
 
 ## 2026-12-04 — Migrationsdateien heißen nur NNN.sql

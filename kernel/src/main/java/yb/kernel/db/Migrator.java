@@ -1,5 +1,7 @@
 package yb.kernel.db;
 
+import yb.kernel.config.DbSecrets;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -18,7 +20,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Mini-Migrator: pro Modul ein Schema und eine NOLOGIN-Rolle gleichen Namens,
+ * Mini-Migrator: pro Modul ein Schema und eine Login-Rolle gleichen Namens (Passwort aus {@link ModulePasswords}),
  * Migrationen aus {@code db/<modul>/NNN.sql} im Classpath, lückenlos ab 001.
  * Arbeitet mit genau einer Verbindung als {@value #USER}.
  */
@@ -38,18 +40,18 @@ public final class Migrator {
     }
 
     /** Migriert erst den Kernel, dann die Module in der gegebenen (Start-)Reihenfolge. */
-    public static void run(String url, String password, List<String> modules) {
-        run(url, password, modules, Migrator.class.getClassLoader());
+    public static void run(String url, DbSecrets secrets, List<String> modules) {
+        run(url, secrets, modules, Migrator.class.getClassLoader());
     }
 
-    static void run(String url, String password, List<String> modules, ClassLoader resources) {
-        try (Connection c = DriverManager.getConnection(url, USER, password)) {
+    static void run(String url, DbSecrets secrets, List<String> modules, ClassLoader resources) {
+        try (Connection c = DriverManager.getConnection(url, USER, secrets.migratorPassword())) {
             execute(c, "select pg_advisory_lock(" + LOCK_KEY + ")");
             try {
                 bootstrap(c);
                 migrate(c, KERNEL, resources);
                 for (String module : modules) {
-                    setUpModule(c, module);
+                    setUpModule(c, module, secrets.moduleSecret());
                     migrate(c, module, resources);
                 }
             } finally {
@@ -73,13 +75,22 @@ public final class Migrator {
                 )""");
     }
 
-    /** Rolle und Schema des Moduls. yb_app darf die Rolle nur per SET ROLE annehmen, nie erben. */
-    private static void setUpModule(Connection c, String module) throws SQLException {
+    /**
+     * Login-Rolle und Schema des Moduls. Das Passwort wird bei jedem Start gesetzt (Rotation = Secret tauschen
+     * und neu starten). Die Rolle wird nirgends Mitglied, und keine Rolle wird Mitglied von ihr.
+     */
+    private static void setUpModule(Connection c, String module, String moduleSecret) throws SQLException {
         String m = Ident.quote(module);
         if (!roleExists(c, module)) {
-            execute(c, "CREATE ROLE " + m + " NOLOGIN");
+            execute(c, "CREATE ROLE " + m + " LOGIN NOINHERIT");
         }
-        execute(c, "GRANT " + m + " TO yb_app WITH INHERIT FALSE, SET TRUE");
+        String password = ModulePasswords.of(moduleSecret, module);
+        if (!ModulePasswords.FORMAT.matcher(password).matches()) {
+            throw new DbException("Passwort für Modul '" + module + "' hat ein unerwartetes Format");
+        }
+        // ALTER ROLE kennt keine Bind-Parameter; das Literal ist geprüftes Hex.
+        execute(c, "ALTER ROLE " + m + " WITH LOGIN PASSWORD '" + password + "'");
+        execute(c, "GRANT CONNECT ON DATABASE " + Ident.quote(currentDatabase(c)) + " TO " + m);
         execute(c, "CREATE SCHEMA IF NOT EXISTS " + m);
         execute(c, "GRANT USAGE ON SCHEMA " + m + " TO " + m);
         execute(c, "GRANT USAGE ON SCHEMA kernel TO " + m);
@@ -171,6 +182,13 @@ public final class Migrator {
             try (ResultSet rs = p.executeQuery()) {
                 return rs.next();
             }
+        }
+    }
+
+    private static String currentDatabase(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT current_database()")) {
+            rs.next();
+            return rs.getString(1);
         }
     }
 

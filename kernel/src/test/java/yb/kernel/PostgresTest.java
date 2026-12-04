@@ -5,6 +5,8 @@ import org.testcontainers.utility.MountableFile;
 import yb.kernel.config.ConfigLoader;
 import yb.kernel.config.DbSecrets;
 import yb.kernel.config.TenantConfig;
+import yb.kernel.db.Db;
+import yb.kernel.db.ModulePasswords;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -23,12 +25,13 @@ import java.util.Map;
 public abstract class PostgresTest {
 
     private static final String MIGRATOR_PASSWORD = "test-migrator-pw";
-    private static final String APP_PASSWORD = "test-app-pw";
+    private static final String KERNEL_PASSWORD = "test-kernel-pw";
+    private static final String MODULE_SECRET = "test-module-secret-mindestens-32-zeichen";
 
     protected static final PostgreSQLContainer PG = new PostgreSQLContainer("postgres:19")
             .withDatabaseName("yb")
             .withEnv(ConfigLoader.ENV_MIGRATOR_PASSWORD, MIGRATOR_PASSWORD)
-            .withEnv(ConfigLoader.ENV_APP_PASSWORD, APP_PASSWORD)
+            .withEnv(ConfigLoader.ENV_KERNEL_PASSWORD, KERNEL_PASSWORD)
             .withCopyFileToContainer(
                     MountableFile.forHostPath("../deploy/db/init/00-roles.sh", 0755),
                     "/docker-entrypoint-initdb.d/00-roles.sh");
@@ -40,11 +43,12 @@ public abstract class PostgresTest {
     protected static DbSecrets secrets() {
         return ConfigLoader.dbSecrets(Map.of(
                 ConfigLoader.ENV_MIGRATOR_PASSWORD, MIGRATOR_PASSWORD,
-                ConfigLoader.ENV_APP_PASSWORD, APP_PASSWORD));
+                ConfigLoader.ENV_KERNEL_PASSWORD, KERNEL_PASSWORD,
+                ConfigLoader.ENV_MODULE_SECRET, MODULE_SECRET));
     }
 
     protected static TenantConfig.Db dbConfig() {
-        return new TenantConfig.Db(PG.getJdbcUrl(), 4, 1000);
+        return new TenantConfig.Db(PG.getJdbcUrl(), 2, 1000);
     }
 
     /** Tenant auf zufälligem Port gegen den Test-Container. */
@@ -60,11 +64,16 @@ public abstract class PostgresTest {
         return connectAs(PG.getUsername(), PG.getPassword());
     }
 
-    protected static Connection app() throws SQLException {
-        return connectAs("yb_app", APP_PASSWORD);
+    protected static Connection kernel() throws SQLException {
+        return connectAs(Db.KERNEL_USER, KERNEL_PASSWORD);
     }
 
-    /** Frische DB: alle Schemas außer public und alle Rollen außer den beiden Login-Rollen weg. */
+    /** Angemeldet als Login-Rolle des Moduls, mit dem Passwort, das der Migrator gesetzt hat. */
+    protected static Connection module(String name) throws SQLException {
+        return connectAs(name, ModulePasswords.of(MODULE_SECRET, name));
+    }
+
+    /** Frische DB: alle Schemas außer public und alle Rollen außer den beiden festen Login-Rollen weg. */
     protected static void resetDb() throws SQLException {
         try (Connection c = superuser(); Statement s = c.createStatement()) {
             for (String schema : strings(s, """
@@ -74,7 +83,8 @@ public abstract class PostgresTest {
             }
             for (String role : strings(s, """
                     SELECT rolname FROM pg_roles
-                    WHERE rolname NOT LIKE 'pg\\_%' AND rolname NOT IN ('yb_migrator', 'yb_app', current_user)""")) {
+                    WHERE rolname NOT LIKE 'pg\\_%' AND rolname NOT IN ('yb_migrator', 'yb_kernel', current_user)""")) {
+                s.execute("DROP OWNED BY \"" + role + "\"");
                 s.execute("DROP ROLE \"" + role + "\"");
             }
         }

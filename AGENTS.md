@@ -14,7 +14,7 @@ mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.s
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 compose.dev.yml        Dev-Postgres 19 (Secrets aus .env)
-deploy/db/init/00-roles.sh   legt yb_migrator + yb_app an (Dev, Tests, Server)
+deploy/db/init/00-roles.sh   legt yb_migrator + yb_kernel an (Dev, Tests, Server)
 docs/                  build-log.md, decisions.md, errors.md
 ```
 
@@ -44,16 +44,19 @@ Abhängigkeiten: `requires()` = muss aktiv sein, `uses()` = optional, startet vo
 
 ## Migrationen und DB-Zugriff
 
+**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` hat nur `CONNECT` und dient dem Health-Check. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
+
 - Dateien: `src/main/resources/db/<modul>/001.sql`, `002.sql`, … **ohne Lücken**. Der Migrator hört bei der ersten fehlenden Nummer auf.
 - Die erste Zeile ist ein Kommentar mit der Beschreibung: `-- legt Tabelle x an`.
 - Eine angewendete Datei **nie ändern**, sondern eine neue anlegen. Weicht die Checksumme ab, startet der Kernel nicht.
 - Jede Migration läuft mit `search_path` auf das eigene Schema. Tabellen gehören `yb_migrator`.
 - Jeder Zugriff wird per explizitem `GRANT … TO <modul>` an die Modul-Rolle vergeben, sonst hat das Modul keinen.
-- Daten nur über `ctx.db().tx(user, c -> …)`. Das läuft unter der Rolle des Moduls und setzt `app.user_id` (lesbar über `kernel.current_user_id()`). Ein tx in einem tx ist ein Fehler.
+- Daten nur über `ctx.db().tx(user, c -> …)`. Das läuft auf dem Pool des Moduls und setzt `app.user_id` (lesbar über `kernel.current_user_id()`). Ein tx in einem tx ist ein Fehler.
 
 ## Regeln
 
 - Module sprechen nur über Ports miteinander, nie direkt.
+- Ein Modul liest fremde Daten nur über Ports (eine View oder eine Funktion mit `SECURITY DEFINER` plus gezieltem `GRANT EXECUTE`), nie über Rollen-Mitgliedschaften.
 - Keine Secrets in `tenant.json`, nur in Env-Variablen.
 - Versionen nur im Parent-POM. In den Modul-POMs steht nie eine `<version>`.
 - Javalin-7-API gegen javalin.io prüfen, nicht aus dem Gedächtnis schreiben (`config.routes.get(...)`).
