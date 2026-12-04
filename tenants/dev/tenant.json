@@ -1,8 +1,8 @@
 {
   "slug": "dev",
   "name": "YourBrand Dev",
-  "http": { "port": 7070 },
-  "db": { "url": "jdbc:postgresql://localhost:5432/yb", "poolSizePerModule": 10, "statementTimeoutMs": 5000 },
+  "http": { "port": 7070, "maxRequestBytes": 1048576 },
+  "db": { "url": "jdbc:postgresql://localhost:5432/yb", "poolSizePerModule": 3, "statementTimeoutMs": 5000 },
   "modules": ["demo"],
   "config": {
     "demo": { "greeting": "servus" }

@@ -9,6 +9,7 @@ kernel/                yb.kernel – Bibliothek
   config/              TenantConfig (record), ConfigLoader, ConfigException
   module/              SPI: Module, ModuleContext, Ports, ModuleLoader (Startreihenfolge), ModuleException
   db/                  Migrator, Db (Pool + tx), ModuleDb, SqlFn, DbException
+  http/                HttpServer (Security-Header, Request-Größe, Fehler-Mapping), ApiError
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
@@ -55,6 +56,7 @@ Abhängigkeiten: `requires()` = muss aktiv sein, `uses()` = optional, startet vo
 
 ## Regeln
 
+- Fehler aus Handlern immer als `throw new ApiError(status, "modul.grund")`, nie selbst einen Fehler-Body bauen. Der Kernel macht daraus `application/problem+json`.
 - Module sprechen nur über Ports miteinander, nie direkt.
 - Ein Modul liest fremde Daten nur über Ports (eine View oder eine Funktion mit `SECURITY DEFINER` plus gezieltem `GRANT EXECUTE`), nie über Rollen-Mitgliedschaften.
 - Keine Secrets in `tenant.json`, nur in Env-Variablen.

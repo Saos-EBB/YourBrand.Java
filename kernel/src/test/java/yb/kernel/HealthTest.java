@@ -31,6 +31,9 @@ class HealthTest extends PostgresTest {
             assertEquals("test", body.get("tenant").asText());
             assertEquals("dev", body.get("version").asText());
             assertEquals("ok", body.get("db").asText());
+            assertEquals("nosniff", response.headers().firstValue("X-Content-Type-Options").orElse(null));
+            assertEquals("no-referrer", response.headers().firstValue("Referrer-Policy").orElse(null));
+            assertEquals("DENY", response.headers().firstValue("X-Frame-Options").orElse(null));
         } finally {
             kernel.stop();
         }

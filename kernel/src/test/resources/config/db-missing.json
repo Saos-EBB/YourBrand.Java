@@ -1,7 +1,7 @@
 {
   "slug": "acme-1",
   "name": "Acme",
-  "http": { "port": 8080 },
+  "http": { "port": 8080, "maxRequestBytes": 1048576 },
   "modules": ["shop", "mail"],
   "config": { "shop": { "currency": "EUR" } }
 }

@@ -8,6 +8,7 @@ import yb.kernel.config.TenantConfig;
 import yb.kernel.db.Db;
 import yb.kernel.db.Migrator;
 import yb.kernel.db.ModuleDb;
+import yb.kernel.http.HttpServer;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
@@ -54,16 +55,11 @@ public final class Kernel {
     }
 
     private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules) {
-        return Javalin.create(config -> {
-            config.concurrency.useVirtualThreads = true;
-            config.startup.showJavalinBanner = false;
-            config.jetty.port = cfg.http().port();
-            config.routes.get("/health", ctx -> {
-                boolean dbOk = db.ping();
-                String state = dbOk ? "ok" : "down";
-                ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
-            });
-        }).start();
+        return HttpServer.start(cfg.http(), routes -> routes.get("/health", ctx -> {
+            boolean dbOk = db.ping();
+            String state = dbOk ? "ok" : "down";
+            ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
+        }));
     }
 
     /** Startet die Module in Reihenfolge. Wirft eins, bricht der Start ab. */

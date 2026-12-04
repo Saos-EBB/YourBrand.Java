@@ -21,7 +21,7 @@ class ConfigLoaderTest {
 
         assertEquals("acme-1", cfg.slug());
         assertEquals("Acme", cfg.name());
-        assertEquals(8080, cfg.http().port());
+        assertEquals(new TenantConfig.Http(8080, 1048576), cfg.http());
         assertEquals(new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 10, 5000), cfg.db());
         assertEquals(List.of("shop", "mail"), cfg.modules());
         assertEquals("EUR", cfg.config().get("shop").get("currency").asText());
@@ -65,6 +65,11 @@ class ConfigLoaderTest {
     @Test
     void rejectsPoolSizeOutOfRange() {
         assertFails("db-bad-pool.json", "Feld 'db.poolSizePerModule'");
+    }
+
+    @Test
+    void rejectsMaxRequestBytesOutOfRange() {
+        assertFails("http-bad-max-request.json", "Feld 'http.maxRequestBytes' muss zwischen 1024 und 52428800 liegen, ist 1023");
     }
 
     @Test

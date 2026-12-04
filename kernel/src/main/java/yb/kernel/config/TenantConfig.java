@@ -14,7 +14,8 @@ public record TenantConfig(
         List<String> modules,
         Map<String, JsonNode> config) {
 
-    public record Http(int port) {
+    /** {@code maxRequestBytes}: größter Request-Body in Bytes, den ein Handler lesen darf. */
+    public record Http(int port, long maxRequestBytes) {
     }
 
     /** Verbindung zur Mandanten-DB. Usernamen sind fest, Passwörter kommen aus {@link DbSecrets}. */
