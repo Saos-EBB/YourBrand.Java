@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — chore: PR-Arbeitsweise
+**Was:** Ab jetzt ist ein logischer Step ein PR, und gemerged wird nur per Squash. AGENTS.md hat dazu einen Abschnitt „Arbeitsweise“ (ersetzt „kein Push“), dazu kommt ein PR-Template. Die Repo-Einstellungen sind per `gh repo edit` gesetzt: nur Squash mit dem PR-Titel als Commit-Titel, Branch wird nach dem Merge gelöscht.
+**Nicht gebaut:** keine Branch-Protection, kein Auto-Merge, keine CODEOWNERS.
+
 ## 2026-12-04 — docs(db): Start mit DB, Migrationsregeln, Entscheidungen
 **Was:** README: `.env`, Compose, Env laden, Docker ohne sudo. AGENTS.md: Struktur und Regeln für Migrationen und DB-Zugriff. decisions.md: Rollenmodell, Dateinamen, Advisory-Lock, Ausnahme für `current_user_id`, ModuleDb.
 **Nicht gebaut:** kein Ops-Handbuch, kein Diagramm.

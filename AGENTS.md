@@ -57,4 +57,22 @@ Abhängigkeiten: `requires()` = muss aktiv sein, `uses()` = optional, startet vo
 - Keine Secrets in `tenant.json`, nur in Env-Variablen.
 - Versionen nur im Parent-POM. In den Modul-POMs steht nie eine `<version>`.
 - Javalin-7-API gegen javalin.io prüfen, nicht aus dem Gedächtnis schreiben (`config.routes.get(...)`).
-- Ein Commit pro Step (Conventional Commits), `docs/` im selben Commit mitziehen. Kein Push.
+- Commits im Conventional-Commit-Format, `docs/` im selben Commit mitziehen.
+
+## Arbeitsweise
+
+- **Ein logischer Step = ein PR.** Kevin reviewt und merged. CC merged nie selbst und pusht nie auf `main`. Feature-Branches dürfen gepusht werden.
+- Ein logischer Step ist fachlich abgeschlossen und allein grün, also Code plus Tests plus Doku dazu. Reine Test- oder Doku-Steps gehören in den PR des zugehörigen Codes.
+- Richtwert: höchstens ~400 geänderte Zeilen. Ausnahme: Der PR lässt sich nicht teilen, ohne dass etwas rot wird. Das steht dann im PR.
+- Ablauf:
+  1. `git switch main && git pull`
+  2. Branch `<typ>/<kurz>` anlegen
+  3. Commits im Conventional-Commit-Format
+  4. `mvn -B verify` grün
+  5. `git push -u origin HEAD`
+  6. `gh pr create`, Titel im Conventional-Format (er wird der Squash-Commit)
+  7. **STOPP:** PR-Link melden und auf den Merge warten
+  8. Nach dem Merge: `main` pullen, Branch löschen, nächster PR
+- Review-Fixes kommen als neue Commits auf denselben Branch. Kein Force-Push.
+- Neue Dependencies: neueste stabile Version, Versionen nur im Parent-POM.
+- Wenn ein Step scheitert: stoppen und melden.
