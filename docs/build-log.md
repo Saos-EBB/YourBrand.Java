@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — fix(http): Routen nur während des Starts
+**Was:** Aus dem Review von #6: `route()` oder `principalResolver()` nach dem Start wurde still ignoriert, weil Javalin dann schon läuft. Jetzt ist das eine `ModuleException`. Getestet über einen gespeicherten `ModuleContext`.
+**Nicht gebaut:** kein generelles Einfrieren des `ModuleContext` (Ports usw.).
+
 ## 2026-12-05 — feat(http): LoadGuard pro Lastklasse
 **Was:** `http.limits` (light/normal/heavy, je 1–10000, Pflicht) in `tenant.json`, Dev 200/50/5. `ModuleRoutes.install` legt pro `RouteClass` eine `Semaphore` an. Jeder Request auf eine Modul-Route ruft vor Resolver und Access `tryAcquire()` ohne Warten auf, sonst 503 `http.overloaded` mit `Retry-After: 1`. Freigabe im `finally`. `/health` ist ausgenommen. `LoadGuardTest` (Limit 1): zweiter paralleler Request sofort 503 und Resolver nicht aufgerufen, danach 200, Freigabe nach Exception, `/health` 200 bei allen drei Klassen voll.
 **Nicht gebaut:** kein Rate-Limit pro IP oder User, kein Warten beim Acquire, keine Metriken, keine Freigabe für asynchrone Handler.
