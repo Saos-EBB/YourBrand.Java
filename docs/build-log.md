@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — docs: README, AGENTS.md, errors.md
+**Was:** README für Menschen, AGENTS.md mit Struktur, Befehlen und Regeln, `errors.md` mit dem JRE-statt-JDK-Problem.
+**Nicht gebaut:** kein `architecture.md` (der Handoff will `decisions.md`, die Struktur steht in AGENTS.md), kein CONTRIBUTING, kein Changelog.
+
 ## 2026-12-04 — chore(ci): GitHub-Actions-Build
 **Was:** Bei jedem Push und PR: Checkout, Temurin 25, Maven-Cache, `mvn -B verify`.
 **Nicht gebaut:** keine Matrix, keine Artefakte, kein Release-Job.
