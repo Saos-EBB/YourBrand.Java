@@ -1,0 +1,8 @@
+{
+  "slug": "acme-1",
+  "name": "Acme",
+  "http": { "port": 8080 },
+  "db": { "url": "jdbc:postgresql://localhost:5432/yb", "poolSize": 10, "statementTimeoutMs": 60001 },
+  "modules": ["shop", "mail"],
+  "config": { "shop": { "currency": "EUR" } }
+}

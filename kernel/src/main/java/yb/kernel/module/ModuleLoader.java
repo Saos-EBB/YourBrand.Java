@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 public final class ModuleLoader {
 
     /** Gültiger unquotierter Postgres-Bezeichner: der Name wird Schema, Rolle und Migrations-Ordner. */
-    private static final Pattern NAME = Pattern.compile("^[a-z][a-z0-9_]{1,30}$");
+    public static final Pattern NAME = Pattern.compile("^[a-z][a-z0-9_]{1,30}$");
     private static final String RESERVED = "kernel";
 
     private ModuleLoader() {

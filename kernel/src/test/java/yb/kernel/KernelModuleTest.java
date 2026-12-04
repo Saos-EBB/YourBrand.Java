@@ -19,17 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class KernelModuleTest {
+class KernelModuleTest extends PostgresTest {
 
     record M(String name, Set<String> requires, Runnable onStart) implements Module {
         @Override
         public void start(ModuleContext ctx) {
             onStart.run();
         }
-    }
-
-    private static TenantConfig tenant(List<String> modules) {
-        return new TenantConfig("test", "Test", new TenantConfig.Http(0), modules, Map.of());
     }
 
     @Test
@@ -39,7 +35,7 @@ class KernelModuleTest {
         });
 
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant(List.of("broken")), List.of(broken)));
+                () -> Kernel.start(tenant("test", List.of("broken")), secrets(), List.of(broken)));
         assertTrue(e.getMessage().contains("Modul 'broken' konnte nicht starten"), e.getMessage());
     }
 
@@ -48,7 +44,7 @@ class KernelModuleTest {
         Module shop = new M("shop", Set.of("auth"), () -> { });
         Module auth = new M("auth", Set.of(), () -> { });
 
-        Kernel kernel = Kernel.start(tenant(List.of("shop", "auth")), List.of(shop, auth));
+        Kernel kernel = Kernel.start(tenant("test", List.of("shop", "auth")), secrets(), List.of(shop, auth));
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(
                     URI.create("http://localhost:" + kernel.port() + "/health")).build();
