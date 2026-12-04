@@ -18,6 +18,10 @@
             <artifactId>kernel</artifactId>
         </dependency>
         <dependency>
+            <groupId>yb</groupId>
+            <artifactId>mod-demo</artifactId>
+        </dependency>
+        <dependency>
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
         </dependency>

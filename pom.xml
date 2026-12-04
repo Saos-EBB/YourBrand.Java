@@ -11,6 +11,7 @@
 
     <modules>
         <module>kernel</module>
+        <module>mod-demo</module>
         <module>app</module>
     </modules>
 
@@ -36,6 +37,11 @@
             <dependency>
                 <groupId>yb</groupId>
                 <artifactId>kernel</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>yb</groupId>
+                <artifactId>mod-demo</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
