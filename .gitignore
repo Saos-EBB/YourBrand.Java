@@ -1,0 +1,27 @@
+# Maven
+target/
+dependency-reduced-pom.xml
+
+# Java
+*.class
+*.log
+hs_err_pid*
+
+# IntelliJ
+.idea/
+*.iml
+
+# VS Code
+.vscode/
+
+# Emacs
+*~
+\#*\#
+.#*
+
+# Env / Secrets
+.env
+.env.*
+
+# Claude
+.claude/
