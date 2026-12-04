@@ -1,0 +1,194 @@
+package yb.kernel.db;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * Mini-Migrator: pro Modul ein Schema und eine NOLOGIN-Rolle gleichen Namens,
+ * Migrationen aus {@code db/<modul>/NNN.sql} im Classpath, lückenlos ab 001.
+ * Arbeitet mit genau einer Verbindung als {@value #USER}.
+ */
+public final class Migrator {
+
+    public static final String USER = "yb_migrator";
+
+    /** Fester Schlüssel für pg_advisory_lock: bei Blue-Green migriert nur eine JVM gleichzeitig. */
+    static final long LOCK_KEY = 0x5942_4D49_4752_4154L; // "YBMIGRAT"
+
+    private static final String KERNEL = "kernel";
+
+    private record Migration(int version, String description, String checksum, String sql) {
+    }
+
+    private Migrator() {
+    }
+
+    /** Migriert erst den Kernel, dann die Module in der gegebenen (Start-)Reihenfolge. */
+    public static void run(String url, String password, List<String> modules) {
+        run(url, password, modules, Migrator.class.getClassLoader());
+    }
+
+    static void run(String url, String password, List<String> modules, ClassLoader resources) {
+        try (Connection c = DriverManager.getConnection(url, USER, password)) {
+            execute(c, "select pg_advisory_lock(" + LOCK_KEY + ")");
+            try {
+                bootstrap(c);
+                migrate(c, KERNEL, resources);
+                for (String module : modules) {
+                    setUpModule(c, module);
+                    migrate(c, module, resources);
+                }
+            } finally {
+                execute(c, "select pg_advisory_unlock(" + LOCK_KEY + ")");
+            }
+        } catch (SQLException e) {
+            throw new DbException("Migration abgebrochen: " + e.getMessage(), e);
+        }
+    }
+
+    private static void bootstrap(Connection c) throws SQLException {
+        execute(c, "CREATE SCHEMA IF NOT EXISTS kernel");
+        execute(c, """
+                CREATE TABLE IF NOT EXISTS kernel.migrations (
+                    module      text        NOT NULL,
+                    version     int         NOT NULL,
+                    checksum    text        NOT NULL,
+                    description text        NOT NULL,
+                    applied_at  timestamptz NOT NULL DEFAULT now(),
+                    PRIMARY KEY (module, version)
+                )""");
+    }
+
+    /** Rolle und Schema des Moduls. yb_app darf die Rolle nur per SET ROLE annehmen, nie erben. */
+    private static void setUpModule(Connection c, String module) throws SQLException {
+        String m = Ident.quote(module);
+        if (!roleExists(c, module)) {
+            execute(c, "CREATE ROLE " + m + " NOLOGIN");
+        }
+        execute(c, "GRANT " + m + " TO yb_app WITH INHERIT FALSE, SET TRUE");
+        execute(c, "CREATE SCHEMA IF NOT EXISTS " + m);
+        execute(c, "GRANT USAGE ON SCHEMA " + m + " TO " + m);
+        execute(c, "GRANT USAGE ON SCHEMA kernel TO " + m);
+    }
+
+    private static void migrate(Connection c, String module, ClassLoader resources) throws SQLException {
+        List<Migration> files = load(module, resources);
+        Map<Integer, String> applied = applied(c, module);
+
+        for (Map.Entry<Integer, String> entry : applied.entrySet()) {
+            int version = entry.getKey();
+            if (version > files.size()) {
+                throw new DbException("Migration " + module + "/" + version
+                        + " ist in der DB eingetragen, aber " + path(module, version) + " fehlt");
+            }
+            if (!files.get(version - 1).checksum().equals(entry.getValue())) {
+                throw new DbException("Migration " + module + "/" + version
+                        + " wurde nach dem Anwenden geändert (Checksumme weicht ab)");
+            }
+        }
+        for (Migration migration : files) {
+            if (!applied.containsKey(migration.version())) {
+                apply(c, module, migration);
+            }
+        }
+    }
+
+    /** Jede Datei in einer eigenen Transaktion, search_path nur auf das Modul-Schema. */
+    private static void apply(Connection c, String module, Migration m) throws SQLException {
+        c.setAutoCommit(false);
+        try (Statement s = c.createStatement();
+             PreparedStatement log = c.prepareStatement(
+                     "INSERT INTO kernel.migrations (module, version, checksum, description) VALUES (?, ?, ?, ?)")) {
+            s.execute("SET LOCAL search_path = " + Ident.quote(module));
+            s.execute(m.sql());
+            log.setString(1, module);
+            log.setInt(2, m.version());
+            log.setString(3, m.checksum());
+            log.setString(4, m.description());
+            log.executeUpdate();
+            c.commit();
+        } catch (SQLException e) {
+            c.rollback();
+            throw new DbException("Migration " + module + "/" + m.version() + " fehlgeschlagen: " + e.getMessage(), e);
+        } finally {
+            c.setAutoCommit(true);
+        }
+    }
+
+    /** Lädt 001.sql, 002.sql, … bis eine Nummer fehlt. So muss kein Ordner im JAR aufgelistet werden. */
+    private static List<Migration> load(String module, ClassLoader resources) {
+        List<Migration> result = new ArrayList<>();
+        for (int version = 1; ; version++) {
+            String path = path(module, version);
+            try (InputStream in = resources.getResourceAsStream(path)) {
+                if (in == null) {
+                    return result;
+                }
+                byte[] bytes = in.readAllBytes();
+                String sql = new String(bytes, StandardCharsets.UTF_8);
+                String firstLine = sql.lines().findFirst().orElse("");
+                if (!firstLine.startsWith("--")) {
+                    throw new DbException(path + ": erste Zeile muss ein Kommentar mit der Beschreibung sein");
+                }
+                result.add(new Migration(version, firstLine.substring(2).trim(), sha256(bytes), sql));
+            } catch (IOException e) {
+                throw new DbException(path + " ist nicht lesbar", e);
+            }
+        }
+    }
+
+    private static Map<Integer, String> applied(Connection c, String module) throws SQLException {
+        Map<Integer, String> result = new TreeMap<>();
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT version, checksum FROM kernel.migrations WHERE module = ?")) {
+            p.setString(1, module);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    result.put(rs.getInt(1), rs.getString(2));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static boolean roleExists(Connection c, String role) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("SELECT 1 FROM pg_roles WHERE rolname = ?")) {
+            p.setString(1, role);
+            try (ResultSet rs = p.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static void execute(Connection c, String sql) throws SQLException {
+        try (Statement s = c.createStatement()) {
+            s.execute(sql);
+        }
+    }
+
+    private static String path(String module, int version) {
+        return "db/" + module + "/" + "%03d".formatted(version) + ".sql";
+    }
+
+    private static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 fehlt in der JVM", e);
+        }
+    }
+}
