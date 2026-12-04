@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(db): Mini-Migrator mit Rolle und Schema pro Modul
+**Was:** `Migrator.run` nimmt eine Verbindung als `yb_migrator` und einen Advisory-Lock und legt `kernel.migrations` per Bootstrap an. Danach migriert er erst `db/kernel/`, dann jedes Modul: NOLOGIN-Rolle, `GRANT … TO yb_app WITH INHERIT FALSE, SET TRUE`, Schema, USAGE auf das eigene Schema und auf `kernel`, dann jede neue Datei in einer eigenen Transaktion. Er bricht ab bei abweichender Checksumme, fehlender Datei oder fehlgeschlagenem SQL. `db/kernel/001.sql` legt `kernel.current_user_id()` an. Bezeichner werden geprüft (dieselbe Regex wie für Modulnamen) und immer gequotet. Gegen die Dev-DB geprüft, der zweite Lauf ändert nichts.
+**Nicht gebaut:** keine Down-Migrationen, kein Repair-Kommando, kein Dry-Run, keine Platzhalter im SQL.
+
 ## 2026-12-04 — feat(config): Pflicht-Block db und DB-Secrets aus Env
 **Was:** `tenant.json` hat jetzt den Pflicht-Block `db` (url `jdbc:postgresql://`, poolSize 1–100, statementTimeoutMs 100–60000). `ConfigLoader.dbSecrets(env)` liest `YB_DB_MIGRATOR_PASSWORD` und `YB_DB_APP_PASSWORD`; die Fehlermeldung nennt nur die Variable. Der `toString()` von `DbSecrets` verbirgt die Werte, damit kein Log sie zeigt. Usernamen sind fest.
 **Nicht gebaut:** keine Usernamen in der Config, keine weiteren Pool-Optionen, keine Secret-Datei.
