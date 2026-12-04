@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(kernel): Module beim Start laden
+**Was:** `Kernel.start(cfg)` → `start(cfg, ServiceLoader)`: resolve, Ports-Registry, Module in Reihenfolge starten, erst dann HTTP. Ein Fehler in `start` bricht ab, die Meldung nennt das Modul, der Stacktrace geht ins Log. Start-Zeile und `/health` zeigen die Module in Startreihenfolge. `Main` behandelt `ModuleException` wie `ConfigException`.
+**Nicht gebaut:** keine gemeinsame Basis-Exception (ein zweites `catch` reicht), kein Stoppen schon gestarteter Module bei einem Fehler (es gibt kein `stop()` am Modul).
+
 ## 2026-12-04 — feat(module): ModuleLoader.resolve
 **Was:** Reine Logik ohne ServiceLoader. Prüft Namen (Postgres-Bezeichner, `kernel` reserviert, keine Duplikate), aktiv ↔ gefunden und `requires`. Danach Kahn-Sortierung über `requires` + aktive `uses`, bei Gleichstand alphabetisch. Bei einem Zyklus nennt die Meldung nur die Module im Zyklus, nicht die dahinter.
 **Nicht gebaut:** keine Graph-Klasse, keine Prüfung von `uses` auf unbekannte Namen, kein Caching.
