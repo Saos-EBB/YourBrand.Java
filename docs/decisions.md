@@ -1,5 +1,14 @@
 # Entscheidungen
 
+## 2026-12-04 — Modulname = Postgres-Bezeichner
+Regel: `^[a-z][a-z0-9_]{1,30}$`, `kernel` ist reserviert. Der Name wird später zugleich DB-Schema, DB-Rolle und Migrations-Ordner. Er muss also ein gültiger unquotierter Postgres-Bezeichner sein (Kleinbuchstaben, beginnt mit einem Buchstaben, unter 63 Zeichen) und darf nicht mit dem Kernel-Schema kollidieren.
+
+## 2026-12-04 — ModuleContext ist eine Klasse, kein Interface
+Es gibt genau eine Implementierung, und Module sollen sie nur benutzen, nicht implementieren. Eine finale Klasse hält die Oberfläche klein: neue Methoden (Routen, DB, Jobs) kommen später dazu, ohne dass irgendwo ein Interface mitgezogen werden muss.
+
+## 2026-12-04 — Deterministische Topo-Sortierung
+Startreihenfolge nach Kahn über `requires` + aktive `uses`. Von allen startbereiten Modulen kommt das alphabetisch erste zuerst. Damit ist die Reihenfolge bei gleicher `tenant.json` immer gleich, egal in welcher Reihenfolge `ServiceLoader` die Module liefert oder wie `modules` sortiert ist. Das macht Logs und Fehler reproduzierbar. Bei einem Zyklus nennt die Meldung nur die Module im Zyklus.
+
 ## 2026-12-04 — Javalin: neueste stabile 7.x, jetzt 7.3.0
 Regel: neueste stabile 7.x, kein Pre-release. Geprüft auf Maven Central (`release` = 7.3.0, seit 2026-11-22) und GitHub (Release `javalin-parent-7.3.0`, `prerelease: false`). Pre-releases werden übersprungen (Beispiel: 7.2.1 war als unstabil markiert). javalin.io nennt noch 7.2.4, die Seite ist veraltet.
 
