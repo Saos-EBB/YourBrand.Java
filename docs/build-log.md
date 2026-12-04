@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — fix(test): Logger für die Kernel-Tests
+**Was:** In den Kernel-Tests fehlte ein SLF4J-Provider (Logback steckt nur in `app`). Javalin gab deshalb pro Start einen Hinweis-Block aus, und SLF4J fiel auf NOP zurück, Log-Ausgaben gingen verloren. Jetzt hängt `logback-classic` mit Scope `test` am Kernel, und `logback-test.xml` steht auf WARN. Sichtbar bleiben nur die gewollten ERROR-Zeilen der Tests mit dem kaputten Modul `broken`.
+**Nicht gebaut:** kein Logging-Setup für `mod-demo`- und `app`-Tests (dort keine Warnung), keine Tests auf Log-Ausgaben.
+
 ## 2026-12-04 — feat(db)!: Login-Rolle und Pool pro Modul
 **Was:** Schließt die Injection-Lücke des SET-ROLE-Modells (Details in decisions.md). Der Migrator legt pro Modul eine Login-Rolle an und setzt bei jedem Start das HMAC-Passwort aus `ModulePasswords`. `Db` öffnet nach dem Migrator einen Kernel-Pool (`yb_kernel`, fest 2) und einen Pool pro Modul (`ApplicationName=yb-<slug>-<modul>`). `tx` macht kein `SET ROLE` mehr, Abbruch und `stop()` schließen alle Pools. Die Config ist umbenannt: `YB_DB_KERNEL_PASSWORD`, neu `YB_DB_MODULE_SECRET` (≥ 32 Zeichen), `db.poolSizePerModule` (1–20). Neue Tests: Rollenwechsel und Injection scheitern, `yb_kernel` liest nichts, keine Mitgliedschaften, Migrator nur ADMIN, `ModulePasswordsTest`, alle Pools nach Modulfehler zu.
 **Nicht gebaut:** keine Umstellung alter DBs, kein `CONNECTION LIMIT`, kein RLS, kein clientseitiges SCRAM-Hashing. Der Kommentar in `db/demo/001.sql` nennt noch `yb_app`, bleibt aber, weil angewendete Migrationen nicht geändert werden.
