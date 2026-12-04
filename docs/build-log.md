@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — chore(ci): GitHub-Actions-Build
+**Was:** Bei jedem Push und PR: Checkout, Temurin 25, Maven-Cache, `mvn -B verify`.
+**Nicht gebaut:** keine Matrix, keine Artefakte, kein Release-Job.
+
 ## 2026-12-04 — test(kernel): ConfigLoader- und Health-Tests
 **Was:** 6 Fälle für `ConfigLoader` (gültig, Slug, unbekanntes Feld, doppeltes Modul, config-Key ohne Modul, fehlende Datei). `HealthTest` startet den Kernel auf Port 0 und prüft `/health` per `java.net.http.HttpClient`.
 **Nicht gebaut:** kein AssertJ, keine Test-Helper, keine Tests für Port und Name (nicht verlangt).
