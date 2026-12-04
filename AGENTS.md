@@ -58,7 +58,7 @@ ctx.route(HandlerType.GET, "/demo/me", RouteClass.NORMAL, Access.USER,
 - Der Kernel wickelt jeden Handler ein: Principal → Access → Handler → Fehler-Mapping.
 - `Access.PUBLIC` prüft nichts. `Access.USER` ohne Principal ergibt 401. `Access.role("x")` ohne Principal ergibt 401, ohne die Rolle 403.
 - Den Principal lesen: `Http.principal(c)` (Optional) oder `Http.requirePrincipal(c)` (sonst 401). Ohne `PrincipalResolver` (später Modul auth) gibt es nie einen.
-- Startfehler: Pfad ohne führendes `/`, Methode plus Pfad doppelt, `/health` (reserviert), ein zweiter `PrincipalResolver`.
+- Startfehler: keine HTTP-Methode (z. B. `BEFORE`), Pfad ohne führendes `/`, mit `/` am Ende oder mit `//`, Methode plus Pfad doppelt, `/health` (reserviert), ein zweiter `PrincipalResolver`.
 
 ## Migrationen und DB-Zugriff
 

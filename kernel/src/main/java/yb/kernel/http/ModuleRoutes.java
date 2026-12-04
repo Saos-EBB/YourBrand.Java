@@ -36,8 +36,17 @@ public final class ModuleRoutes {
         Objects.requireNonNull(routeClass, "routeClass");
         Objects.requireNonNull(access, "access");
         Objects.requireNonNull(handler, "handler");
+        if (!method.isHttpMethod()) {
+            throw new ModuleException("Modul '" + module + "': " + method.name()
+                    + " ist keine HTTP-Methode, Module registrieren nur Routen");
+        }
         if (path == null || !path.startsWith("/")) {
             throw new ModuleException("Modul '" + module + "': Pfad muss mit / beginnen, ist '" + path + "'");
+        }
+        // Javalin kann / am Ende und // ignorieren. Solche Pfade würden den Text-Vergleich unten umgehen.
+        if ((path.length() > 1 && path.endsWith("/")) || path.contains("//")) {
+            throw new ModuleException("Modul '" + module + "': Pfad darf nicht auf / enden und kein // enthalten, ist '"
+                    + path + "'");
         }
         if (path.equals(HEALTH)) {
             throw new ModuleException("Modul '" + module + "': " + HEALTH + " ist für den Kernel reserviert");

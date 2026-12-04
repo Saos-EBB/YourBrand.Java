@@ -147,6 +147,29 @@ class KernelRoutesTest extends PostgresTest {
         assertTrue(e.getMessage().contains("Pfad muss mit / beginnen"), e.getMessage());
     }
 
+    @Test
+    void nonHttpHandlerTypeIsRejected() {
+        for (HandlerType type : List.of(HandlerType.BEFORE, HandlerType.AFTER, HandlerType.WEBSOCKET_BEFORE_UPGRADE)) {
+            Module m = new M("hooker", ctx -> ctx.route(type, "/x", RouteClass.LIGHT, Access.PUBLIC, c -> { }));
+
+            ModuleException e = assertThrows(ModuleException.class,
+                    () -> Kernel.start(tenant("hook", List.of("hooker")), secrets(), List.of(m)));
+            assertTrue(e.getMessage().contains("ist keine HTTP-Methode"), e.getMessage());
+        }
+    }
+
+    /** Sonst würde POST /health/ die Reservierung umgehen und /x neben /x/ den Duplikat-Check. */
+    @Test
+    void trailingOrDoubleSlashIsRejected() {
+        for (String path : List.of("/health/", "/x/", "/a//b")) {
+            Module m = new M("slashy", ctx -> ctx.route(HandlerType.POST, path, RouteClass.LIGHT, Access.PUBLIC, c -> { }));
+
+            ModuleException e = assertThrows(ModuleException.class,
+                    () -> Kernel.start(tenant("slashy", List.of("slashy")), secrets(), List.of(m)), path);
+            assertTrue(e.getMessage().contains("darf nicht auf / enden und kein // enthalten"), e.getMessage());
+        }
+    }
+
     private static HttpResponse<String> get(String path, UUID user, String roles) throws Exception {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + kernel.port() + path));
         if (user != null) {
