@@ -4,18 +4,22 @@ import io.javalin.config.RoutesConfig;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
 import io.javalin.http.HandlerType;
+import yb.kernel.config.TenantConfig;
 import yb.kernel.module.ModuleException;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Semaphore;
 
 /**
  * Sammelt Routen und den PrincipalResolver der Module, während sie starten, und prüft die Regeln.
- * Danach hängt {@link #install} jede Route eingewickelt in Javalin ein: Principal → Access → Handler.
+ * Danach hängt {@link #install} jede Route eingewickelt in Javalin ein: LoadGuard → Principal → Access → Handler.
+ * Der LoadGuard kommt zuerst, damit Überlast keine Arbeit im Resolver (später DB) mehr auslöst.
  */
 public final class ModuleRoutes {
 
@@ -68,9 +72,28 @@ public final class ModuleRoutes {
         resolver = r;
     }
 
-    public void install(RoutesConfig config) {
+    /** Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}. */
+    public void install(RoutesConfig config, TenantConfig.Limits limits) {
+        Map<RouteClass, Semaphore> guards = new EnumMap<>(RouteClass.class);
+        guards.put(RouteClass.LIGHT, new Semaphore(limits.light()));
+        guards.put(RouteClass.NORMAL, new Semaphore(limits.normal()));
+        guards.put(RouteClass.HEAVY, new Semaphore(limits.heavy()));
         for (Route r : routes) {
-            config.addHttpHandler(r.method(), r.path(), ctx -> handle(r, ctx));
+            Semaphore guard = guards.get(r.routeClass());
+            config.addHttpHandler(r.method(), r.path(), ctx -> guarded(guard, r, ctx));
+        }
+    }
+
+    /** LoadGuard: ohne Warten. Ist die Lastklasse voll, sofort 503 mit Retry-After. */
+    private void guarded(Semaphore guard, Route r, Context ctx) throws Exception {
+        if (!guard.tryAcquire()) {
+            ctx.header("Retry-After", "1");
+            throw new ApiError(503, "http.overloaded");
+        }
+        try {
+            handle(r, ctx);
+        } finally {
+            guard.release();
         }
     }
 

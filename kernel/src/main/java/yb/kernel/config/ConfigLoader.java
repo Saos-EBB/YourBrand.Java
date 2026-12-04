@@ -95,6 +95,13 @@ public final class ConfigLoader {
             fail(path, "http.maxRequestBytes", "muss zwischen " + MAX_REQUEST_BYTES_MIN + " und "
                     + MAX_REQUEST_BYTES_MAX + " liegen, ist " + maxRequestBytes);
         }
+        TenantConfig.Limits limits = cfg.http().limits();
+        if (limits == null) {
+            fail(path, "http.limits", "fehlt");
+        }
+        checkLimit(path, "light", limits.light());
+        checkLimit(path, "normal", limits.normal());
+        checkLimit(path, "heavy", limits.heavy());
         if (cfg.db() == null) {
             fail(path, "db", "fehlt");
         }
@@ -126,6 +133,12 @@ public final class ConfigLoader {
             if (!seen.contains(key)) {
                 fail(path, "config." + key, "kein passender Eintrag in modules");
             }
+        }
+    }
+
+    private static void checkLimit(Path path, String name, int value) {
+        if (value < 1 || value > 10000) {
+            fail(path, "http.limits." + name, "muss zwischen 1 und 10000 liegen, ist " + value);
         }
     }
 
