@@ -1,5 +1,8 @@
 # Entscheidungen
 
+## 2026-12-04 — Module besitzen keine Ressourcen, kein stop() am Modul
+Pools, Scheduler, HTTP und WebSockets gehören dem Kernel. Module bekommen sie über den `ModuleContext`, besitzen sie aber nicht. Deshalb gibt es kein `stop()` am Modul. Ab Kernel-Schritt 3 räumt der Kernel selbst auf, in umgekehrter Startreihenfolge, auch wenn der Start mittendrin abbricht. Bis dahin wird dafür nichts gebaut.
+
 ## 2026-12-04 — Modulname = Postgres-Bezeichner
 Regel: `^[a-z][a-z0-9_]{1,30}$`, `kernel` ist reserviert. Der Name wird später zugleich DB-Schema, DB-Rolle und Migrations-Ordner. Er muss also ein gültiger unquotierter Postgres-Bezeichner sein (Kleinbuchstaben, beginnt mit einem Buchstaben, unter 63 Zeichen) und darf nicht mit dem Kernel-Schema kollidieren.
 

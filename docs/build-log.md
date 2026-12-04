@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — docs(module): Ressourcen gehören dem Kernel
+**Was:** Entscheidung festgehalten: kein `stop()` am Modul, der Kernel räumt ab Schritt 3 in umgekehrter Reihenfolge auf.
+**Nicht gebaut:** kein Aufräum-Code (kommt ab Schritt 3).
+
 ## 2026-12-04 — docs(module): Modul-Anleitung und Entscheidungen
 **Was:** In AGENTS.md: Struktur nachgezogen, neuer Abschnitt „Neues Modul anlegen“. In decisions.md: Namensregel, ModuleContext als Klasse, deterministische Sortierung.
 **Nicht gebaut:** kein Modul-Generator, keine Doku zu Port-Konventionen (kommt mit dem ersten echten Port).
