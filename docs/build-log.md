@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(module): ModuleLoader.resolve
+**Was:** Reine Logik ohne ServiceLoader. Prüft Namen (Postgres-Bezeichner, `kernel` reserviert, keine Duplikate), aktiv ↔ gefunden und `requires`. Danach Kahn-Sortierung über `requires` + aktive `uses`, bei Gleichstand alphabetisch. Bei einem Zyklus nennt die Meldung nur die Module im Zyklus, nicht die dahinter.
+**Nicht gebaut:** keine Graph-Klasse, keine Prüfung von `uses` auf unbekannte Namen, kein Caching.
+
 ## 2026-12-04 — feat(module): Modul-SPI mit Ports
 **Was:** `Module` (name, requires, uses, start), `ModuleContext` als finale Klasse (eigener Config-Block, nie null; provide/port/optionalPort), `Ports` als Registry mit genau einem Anbieter pro Port und `ModuleException`.
 **Nicht gebaut:** keine Routen/DB/Jobs im Context, kein `stop()` am Modul, keine Port-Metadaten.
