@@ -4,6 +4,7 @@ import io.javalin.http.HandlerType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.http.Access;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** LoadGuard mit Limit 1 pro Lastklasse: ein blockierter Request füllt seine Klasse. */
@@ -73,6 +75,12 @@ class LoadGuardTest extends PostgresTest {
         client.close();
     }
 
+    /** Kein Permit aus einem früheren Test darf ein "angekommen" vortäuschen. */
+    @BeforeEach
+    void resetEntered() {
+        ENTERED.drainPermits();
+    }
+
     @AfterEach
     void openGate() {
         gate.countDown();
@@ -95,6 +103,7 @@ class LoadGuardTest extends PostgresTest {
                 second.body());
         assertTrue(millis < 1000, "503 kam nicht sofort, sondern nach " + millis + " ms");
         assertEquals(resolverCallsBefore, RESOLVER_CALLS.get(), "Resolver lief trotz Überlast");
+        assertFalse(first.isDone(), "erster Request war schon fertig, die Klasse also nicht voll");
 
         gate.countDown();
         assertEquals(200, first.get(5, TimeUnit.SECONDS).statusCode());
