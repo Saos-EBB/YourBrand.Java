@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(config): Pflicht-Block db und DB-Secrets aus Env
+**Was:** `tenant.json` hat jetzt den Pflicht-Block `db` (url `jdbc:postgresql://`, poolSize 1–100, statementTimeoutMs 100–60000). `ConfigLoader.dbSecrets(env)` liest `YB_DB_MIGRATOR_PASSWORD` und `YB_DB_APP_PASSWORD`; die Fehlermeldung nennt nur die Variable. Der `toString()` von `DbSecrets` verbirgt die Werte, damit kein Log sie zeigt. Usernamen sind fest.
+**Nicht gebaut:** keine Usernamen in der Config, keine weiteren Pool-Optionen, keine Secret-Datei.
+
 ## 2026-12-04 — chore(db): Dev-DB per Compose mit Rollen-Skript
 **Was:** `compose.dev.yml` mit `postgres:19`, nur an 127.0.0.1:5432 gebunden, DB `yb`, benanntes Volume. Secrets kommen aus `.env`, committet ist nur `.env.example`. `deploy/db/init/00-roles.sh` legt `yb_migrator` (LOGIN CREATEROLE NOINHERIT) und `yb_app` (LOGIN NOINHERIT) an, macht `yb_migrator` zum Owner der DB und entzieht PUBLIC alles. Passwörter gehen nur als psql-Variablen rein.
 **Nicht gebaut:** kein App-Container in Compose, kein Healthcheck, kein pgAdmin.

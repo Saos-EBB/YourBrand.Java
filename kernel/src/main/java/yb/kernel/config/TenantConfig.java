@@ -10,9 +10,14 @@ public record TenantConfig(
         String slug,
         String name,
         Http http,
+        Db db,
         List<String> modules,
         Map<String, JsonNode> config) {
 
     public record Http(int port) {
+    }
+
+    /** Verbindung zur Mandanten-DB. Usernamen sind fest, Passwörter kommen aus {@link DbSecrets}. */
+    public record Db(String url, int poolSize, int statementTimeoutMs) {
     }
 }

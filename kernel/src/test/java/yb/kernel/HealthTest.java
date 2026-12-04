@@ -18,7 +18,8 @@ class HealthTest {
 
     @Test
     void healthReturnsStatusTenantAndVersion() throws Exception {
-        TenantConfig cfg = new TenantConfig("test", "Test", new TenantConfig.Http(0), List.of(), Map.of());
+        TenantConfig cfg = new TenantConfig("test", "Test", new TenantConfig.Http(0),
+                new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 1, 1000), List.of(), Map.of());
         Kernel kernel = Kernel.start(cfg);
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(

@@ -29,7 +29,8 @@ class KernelModuleTest {
     }
 
     private static TenantConfig tenant(List<String> modules) {
-        return new TenantConfig("test", "Test", new TenantConfig.Http(0), modules, Map.of());
+        return new TenantConfig("test", "Test", new TenantConfig.Http(0),
+                new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 1, 1000), modules, Map.of());
     }
 
     @Test
