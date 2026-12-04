@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(module): Modul-SPI mit Ports
+**Was:** `Module` (name, requires, uses, start), `ModuleContext` als finale Klasse (eigener Config-Block, nie null; provide/port/optionalPort), `Ports` als Registry mit genau einem Anbieter pro Port und `ModuleException`.
+**Nicht gebaut:** keine Routen/DB/Jobs im Context, kein `stop()` am Modul, keine Port-Metadaten.
+
 ## 2026-12-04 — chore(deps): Javalin 7.3.0, JUnit 6.1.3
 **Was:** Javalin nach der Regel „neueste stabile 7.x“, JUnit 6 nach Entscheidung des Users. Build, 7 Tests und Smoke-Test mit `/health` sind grün.
 **Nicht gebaut:** keine weiteren Updates nebenbei.
