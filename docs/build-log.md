@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — chore(db): Dev-DB per Compose mit Rollen-Skript
+**Was:** `compose.dev.yml` mit `postgres:19`, nur an 127.0.0.1:5432 gebunden, DB `yb`, benanntes Volume. Secrets kommen aus `.env`, committet ist nur `.env.example`. `deploy/db/init/00-roles.sh` legt `yb_migrator` (LOGIN CREATEROLE NOINHERIT) und `yb_app` (LOGIN NOINHERIT) an, macht `yb_migrator` zum Owner der DB und entzieht PUBLIC alles. Passwörter gehen nur als psql-Variablen rein.
+**Nicht gebaut:** kein App-Container in Compose, kein Healthcheck, kein pgAdmin.
+
 ## 2026-12-04 — fix(module): unbekannte Namen in requires/uses
 **Was:** `resolve` bricht ab, wenn `requires` oder `uses` eines gefundenen Moduls einen Namen enthält, den kein Modul trägt. Bisher wurde ein Tippfehler in `uses` still ignoriert. Dazu zwei Tests.
 **Nicht gebaut:** keine „meintest du …“-Vorschläge.

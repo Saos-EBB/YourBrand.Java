@@ -1,0 +1,17 @@
+# Lokale Dev-DB. Secrets kommen aus .env (siehe .env.example).
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_DB: yb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?in .env setzen}
+      YB_DB_MIGRATOR_PASSWORD: ${YB_DB_MIGRATOR_PASSWORD:?in .env setzen}
+      YB_DB_APP_PASSWORD: ${YB_DB_APP_PASSWORD:?in .env setzen}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - yb-db:/var/lib/postgresql
+      - ./deploy/db/init:/docker-entrypoint-initdb.d:ro
+
+volumes:
+  yb-db:
