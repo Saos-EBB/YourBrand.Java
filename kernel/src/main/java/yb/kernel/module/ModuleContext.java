@@ -2,6 +2,7 @@ package yb.kernel.module;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import yb.kernel.db.ModuleDb;
 
 import java.util.Optional;
 
@@ -14,12 +15,14 @@ public final class ModuleContext {
     private final String moduleName;
     private final JsonNode config;
     private final Ports ports;
+    private final ModuleDb db;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
-    public ModuleContext(String moduleName, JsonNode config, Ports ports) {
+    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
+        this.db = db;
     }
 
     public String moduleName() {
@@ -29,6 +32,11 @@ public final class ModuleContext {
     /** Der eigene Block aus tenant.json, nie {@code null} (fehlt er: leeres Objekt). */
     public JsonNode config() {
         return config;
+    }
+
+    /** Daten nur über {@code db().tx(...)}: läuft unter der Rolle dieses Moduls. */
+    public ModuleDb db() {
+        return db;
     }
 
     public <P> void provide(Class<P> port, P impl) {
