@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — chore(deps): Javalin 7.3.0, JUnit 6.1.3
+**Was:** Javalin nach der Regel „neueste stabile 7.x“, JUnit 6 nach Entscheidung des Users. Build, 7 Tests und Smoke-Test mit `/health` sind grün.
+**Nicht gebaut:** keine weiteren Updates nebenbei.
+
 ## 2026-12-04 — docs: JDK-Fix nachgetragen
 **Was:** `java-25-openjdk-devel` ist installiert, der Build läuft ohne `JAVA_HOME`. `errors.md` und `AGENTS.md` angepasst.
 **Nicht gebaut:** —
