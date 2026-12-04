@@ -6,7 +6,7 @@ services:
       POSTGRES_DB: yb
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?in .env setzen}
       YB_DB_MIGRATOR_PASSWORD: ${YB_DB_MIGRATOR_PASSWORD:?in .env setzen}
-      YB_DB_APP_PASSWORD: ${YB_DB_APP_PASSWORD:?in .env setzen}
+      YB_DB_KERNEL_PASSWORD: ${YB_DB_KERNEL_PASSWORD:?in .env setzen}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:

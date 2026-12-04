@@ -18,6 +18,6 @@ public record TenantConfig(
     }
 
     /** Verbindung zur Mandanten-DB. Usernamen sind fest, Passwörter kommen aus {@link DbSecrets}. */
-    public record Db(String url, int poolSize, int statementTimeoutMs) {
+    public record Db(String url, int poolSizePerModule, int statementTimeoutMs) {
     }
 }
