@@ -1,5 +1,8 @@
 # Entscheidungen
 
+## 2026-12-04 — Ein logischer Step = ein PR, gemerged wird nur per Squash
+Jeder logische Step kommt als eigener PR (Code, Tests und Doku zusammen, Richtwert höchstens ~400 Zeilen). Kevin reviewt und merged, CC pusht nur Feature-Branches, nie `main`. Das Repo erlaubt nur Squash-Merges, der Squash-Commit trägt den PR-Titel (`squash_merge_commit_title = PR_TITLE`), und der Head-Branch wird nach dem Merge gelöscht. Warum Squash: Auf `main` steht pro Step genau ein Commit im Conventional-Format. Damit lässt sich ein Step mit einem `git revert` zurücknehmen, und `main` bleibt linear. Review-Fixes landen als Zwischen-Commits auf dem Branch, ohne dass `main` sie sieht. Deshalb ist auch kein Force-Push nötig. Merge-Commits (wie bei PR #1) und Rebase-Merges sind abgeschaltet.
+
 ## 2026-12-04 — Rollenmodell: yb_app hat nichts, Module-Rollen nur per SET ROLE
 Zwei Login-Rollen: `yb_migrator` (Owner der DB, CREATEROLE, NOINHERIT) und `yb_app` (NOINHERIT, nur CONNECT). Pro Modul gibt es eine NOLOGIN-Rolle und ein Schema gleichen Namens, dazu `GRANT <modul> TO yb_app WITH INHERIT FALSE, SET TRUE` (ab PG16). `yb_app` hat die Rechte eines Moduls also nur nach `SET ROLE`, und das macht ausschließlich `tx()`. Wer `tx()` vergisst, bekommt „permission denied“. `yb_migrator` darf die Rollen vergeben, weil eine CREATEROLE-Rolle ab PG16 ADMIN auf selbst angelegte Rollen bekommt. Wegen `createrole_self_grant = ''` (Default) bekommt sie aber weder INHERIT noch SET, kann die Modul-Rollen also selbst nicht annehmen. Deshalb vergeben Migrationen die Rechte per explizitem GRANT.
 
