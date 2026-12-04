@@ -1,0 +1,144 @@
+package yb.kernel.http;
+
+import io.javalin.Javalin;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import yb.kernel.config.TenantConfig;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class HttpServerTest {
+
+    private static final String PROBLEM = "application/problem+json";
+    private static final String SECRET = "geheimer-text-4711";
+
+    private static Javalin app;
+    private static HttpClient client;
+
+    @BeforeAll
+    static void start() {
+        app = HttpServer.start(new TenantConfig.Http(0, 1024), routes -> {
+            routes.get("/ok", ctx -> ctx.result("ok"));
+            routes.get("/missing", ctx -> {
+                throw new ApiError(404, "demo.not_found");
+            });
+            routes.get("/boom", ctx -> {
+                throw new IllegalStateException(SECRET);
+            });
+            routes.post("/echo", ctx -> ctx.result(ctx.body()));
+        });
+        client = HttpClient.newHttpClient();
+    }
+
+    @AfterAll
+    static void stop() {
+        app.stop();
+        client.close();
+    }
+
+    /** 404 mit eigenem Code: Javalins 404-Mapping darf ihn nicht überschreiben. */
+    @Test
+    void apiErrorBecomesProblemJson() throws Exception {
+        HttpResponse<String> res = send(get("/missing"));
+
+        assertEquals(404, res.statusCode());
+        assertEquals(PROBLEM, contentType(res));
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"demo.not_found\",\"status\":404,\"code\":\"demo.not_found\"}",
+                res.body());
+    }
+
+    @Test
+    void unexpectedExceptionIs500WithoutDetails() throws Exception {
+        HttpResponse<String> res = send(get("/boom"));
+
+        assertEquals(500, res.statusCode());
+        assertEquals(PROBLEM, contentType(res));
+        assertFalse(res.body().contains(SECRET), res.body());
+        assertFalse(res.body().contains("IllegalStateException"), res.body());
+        assertFalse(res.body().contains("at yb."), res.body());
+        assertTrue(res.body().matches(
+                "\\{\"type\":\"about:blank\",\"title\":\"http.internal\",\"status\":500,\"code\":\"http.internal\","
+                        + "\"logId\":\"[0-9a-f-]{36}\"}"), res.body());
+    }
+
+    @Test
+    void unknownPathIs404Problem() throws Exception {
+        HttpResponse<String> res = send(get("/gibtsnicht"));
+
+        assertEquals(404, res.statusCode());
+        assertEquals(PROBLEM, contentType(res));
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.not_found\",\"status\":404,\"code\":\"http.not_found\"}",
+                res.body());
+    }
+
+    @Test
+    void wrongMethodIs405Problem() throws Exception {
+        HttpResponse<String> res = send(request("/ok").DELETE().build());
+
+        assertEquals(405, res.statusCode());
+        assertEquals(PROBLEM, contentType(res));
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.method_not_allowed\",\"status\":405,"
+                + "\"code\":\"http.method_not_allowed\"}", res.body());
+    }
+
+    @Test
+    void tooLargeBodyIs413Problem() throws Exception {
+        HttpResponse<String> ok = send(request("/echo").POST(HttpRequest.BodyPublishers.ofString("x".repeat(1024))).build());
+        assertEquals(200, ok.statusCode());
+
+        HttpResponse<String> res = send(request("/echo").POST(HttpRequest.BodyPublishers.ofString("x".repeat(1025))).build());
+        assertEquals(413, res.statusCode());
+        assertEquals(PROBLEM, contentType(res));
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.too_large\",\"status\":413,\"code\":\"http.too_large\"}",
+                res.body());
+    }
+
+    @Test
+    void securityHeadersOnEveryResponse() throws Exception {
+        Map<String, String> expected = Map.of(
+                "X-Content-Type-Options", "nosniff",
+                "Referrer-Policy", "no-referrer",
+                "X-Frame-Options", "DENY");
+        for (String path : List.of("/ok", "/gibtsnicht", "/boom")) {
+            HttpResponse<String> res = send(get(path));
+            expected.forEach((name, value) ->
+                    assertEquals(value, res.headers().firstValue(name).orElse(null), path + " " + name));
+        }
+    }
+
+    @Test
+    void invalidCodeIsRejected() {
+        for (String code : List.of("Demo.x", "ab", "demo.with space", "demo.\nx", "demo-x", "1demo")) {
+            assertThrows(IllegalArgumentException.class, () -> new ApiError(400, code), code);
+        }
+        assertThrows(IllegalArgumentException.class, () -> new ApiError(200, "demo.ok"));
+    }
+
+    private static HttpRequest get(String path) {
+        return request(path).build();
+    }
+
+    private static HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path));
+    }
+
+    private static HttpResponse<String> send(HttpRequest request) throws Exception {
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** Nur der Medientyp, ohne Parameter wie charset. */
+    private static String contentType(HttpResponse<String> res) {
+        return res.headers().firstValue("Content-Type").orElse("").split(";")[0].trim();
+    }
+}
