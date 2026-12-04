@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(kernel): DB im Startablauf und in /health
+**Was:** Start: Module auflösen → migrieren → Pool öffnen → Module starten → HTTP. Scheitert etwas nach dem Pool, schließt der Kernel ihn, bevor die Exception rausgeht. `stop()` beendet erst HTTP, dann den Pool. `/health` macht `SELECT 1` mit höchstens 1 s Wartezeit und antwortet mit 200 `"db":"ok"` oder 503 `"db":"down"`. `ModuleContext.db()` liefert `ModuleDb`. `Main` liest die DB-Secrets und bricht bei Config-, Modul- oder DB-Fehler mit einer Zeile ab. HikariCP loggt erst ab WARN. Test-Basisklasse `PostgresTest` (Testcontainers, `postgres:19`, echtes `00-roles.sh`) schon hier, damit `HealthTest` und `KernelModuleTest` grün bleiben.
+**Nicht gebaut:** kein Retry bei fehlender DB beim Start, kein Health-Cache, keine Trennung von Readiness und Liveness.
+
 ## 2026-12-04 — feat(db): App-Pool mit tx() und ModuleDb
 **Was:** `Db` hält den HikariCP-Pool als `yb_app` (autoCommit=false, ApplicationName `yb-<slug>`). `tx(module, user, fn)` prüft, ob das Modul aktiv ist, setzt `SET LOCAL ROLE`, setzt `app.user_id` und `statement_timeout` per parametrisiertem `set_config`, bindet die Verbindung per `ScopedValue` (so wird ein tx in tx erkannt) und macht Commit bzw. bei jeder Exception Rollback. `ModuleDb` bindet den Modulnamen fest. Gegen die Dev-DB geprüft.
 **Nicht gebaut:** kein `TxDataSource`, kein Read-only-tx, keine Retries, kein zweiter Pool, keine Query-Helfer.

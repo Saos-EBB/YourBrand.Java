@@ -3,7 +3,11 @@ package yb.kernel;
 import io.javalin.Javalin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import yb.kernel.config.DbSecrets;
 import yb.kernel.config.TenantConfig;
+import yb.kernel.db.Db;
+import yb.kernel.db.Migrator;
+import yb.kernel.db.ModuleDb;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
@@ -13,47 +17,61 @@ import yb.kernel.module.Ports;
 import java.util.List;
 import java.util.ServiceLoader;
 
-/** Startet den HTTP-Server für genau einen Mandanten. */
+/** Startet einen Mandanten: Module auflösen, migrieren, Pool öffnen, Module starten, HTTP starten. */
 public final class Kernel {
 
     private static final Logger LOG = LoggerFactory.getLogger(Kernel.class);
 
     private final Javalin app;
+    private final Db db;
 
-    private Kernel(Javalin app) {
+    private Kernel(Javalin app, Db db) {
         this.app = app;
+        this.db = db;
     }
 
-    public static Kernel start(TenantConfig cfg) {
-        return start(cfg, ServiceLoader.load(Module.class));
+    public static Kernel start(TenantConfig cfg, DbSecrets secrets) {
+        return start(cfg, secrets, ServiceLoader.load(Module.class));
     }
 
-    /** Wie {@link #start(TenantConfig)}, aber mit vorgegebenen Modulen (für Tests). */
-    public static Kernel start(TenantConfig cfg, Iterable<Module> found) {
+    /** Wie {@link #start(TenantConfig, DbSecrets)}, aber mit vorgegebenen Modulen (für Tests). */
+    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Iterable<Module> found) {
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
-        startModules(modules, cfg);
         List<String> names = modules.stream().map(Module::name).toList();
 
-        String version = version();
-        Health health = new Health("ok", cfg.slug(), version, names);
+        Migrator.run(cfg.db().url(), secrets.migratorPassword(), names);
+        Db db = Db.open(cfg.slug(), cfg.db(), secrets.appPassword(), names);
+        try {
+            startModules(modules, cfg, db);
+            String version = version();
+            Javalin app = startHttp(cfg, db, version, names);
+            LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
+            return new Kernel(app, db);
+        } catch (RuntimeException e) {
+            db.close();
+            throw e;
+        }
+    }
 
-        Javalin app = Javalin.create(config -> {
+    private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules) {
+        return Javalin.create(config -> {
             config.concurrency.useVirtualThreads = true;
             config.startup.showJavalinBanner = false;
             config.jetty.port = cfg.http().port();
-            config.routes.get("/health", ctx -> ctx.json(health));
+            config.routes.get("/health", ctx -> {
+                boolean dbOk = db.ping();
+                String state = dbOk ? "ok" : "down";
+                ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
+            });
         }).start();
-
-        LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
-        return new Kernel(app);
     }
 
     /** Startet die Module in Reihenfolge. Wirft eins, bricht der Start ab. */
-    private static void startModules(List<Module> modules, TenantConfig cfg) {
+    private static void startModules(List<Module> modules, TenantConfig cfg, Db db) {
         Ports ports = new Ports();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name())));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);
@@ -61,8 +79,10 @@ public final class Kernel {
         }
     }
 
+    /** Erst HTTP, dann der Pool. */
     public void stop() {
         app.stop();
+        db.close();
     }
 
     /** Tatsächlich gebundener Port, z. B. wenn mit Port 0 gestartet wurde. */
@@ -76,6 +96,6 @@ public final class Kernel {
         return v == null ? "dev" : v;
     }
 
-    private record Health(String status, String tenant, String version, List<String> modules) {
+    private record Health(String status, String tenant, String version, List<String> modules, String db) {
     }
 }

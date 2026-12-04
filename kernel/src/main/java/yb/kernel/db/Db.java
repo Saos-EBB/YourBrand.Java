@@ -11,6 +11,10 @@ import java.sql.Statement;
 import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Der eine App-Pool. Login-Rolle ist {@value #USER}, die selbst keine Rechte hat.
@@ -85,6 +89,31 @@ public final class Db implements AutoCloseable {
             }
         } catch (SQLException e) {
             throw new DbException("tx für Modul '" + module + "' fehlgeschlagen: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * {@code SELECT 1} als yb_app, höchstens 1 s Wartezeit. Läuft in einem eigenen virtuellen Thread,
+     * weil eine hängende DB sonst schon beim Holen der Verbindung blockiert.
+     */
+    public boolean ping() {
+        CompletableFuture<Boolean> ok = new CompletableFuture<>();
+        Thread.ofVirtual().start(() -> {
+            try (Connection c = pool.getConnection(); Statement s = c.createStatement()) {
+                c.setNetworkTimeout(Runnable::run, 2000);
+                s.execute("SELECT 1");
+                ok.complete(true);
+            } catch (SQLException | RuntimeException e) {
+                ok.complete(false);
+            }
+        });
+        try {
+            return ok.get(1, TimeUnit.SECONDS);
+        } catch (TimeoutException | ExecutionException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

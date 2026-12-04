@@ -10,17 +10,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-class HealthTest {
+class HealthTest extends PostgresTest {
 
     @Test
     void healthReturnsStatusTenantAndVersion() throws Exception {
-        TenantConfig cfg = new TenantConfig("test", "Test", new TenantConfig.Http(0),
-                new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 1, 1000), List.of(), Map.of());
-        Kernel kernel = Kernel.start(cfg);
+        TenantConfig cfg = tenant("test", List.of());
+        Kernel kernel = Kernel.start(cfg, secrets(), List.of());
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(
                     URI.create("http://localhost:" + kernel.port() + "/health")).build();
@@ -32,6 +30,7 @@ class HealthTest {
             assertEquals("ok", body.get("status").asText());
             assertEquals("test", body.get("tenant").asText());
             assertEquals("dev", body.get("version").asText());
+            assertEquals("ok", body.get("db").asText());
         } finally {
             kernel.stop();
         }
