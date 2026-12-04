@@ -1,5 +1,8 @@
 # Entscheidungen
 
+## 2026-12-05 — PRs als Stack, Review-Agent vor jedem PR
+Die PRs eines Handoffs werden gestapelt: Der erste hat `main` als Base, jeder weitere den Branch darunter. CC wartet nicht auf Merges, Kevin merged von unten nach oben. Werkzeug ist die Extension `github/gh-stack`. Vor jedem PR prüft ein Review-Sub-Agent mit frischem Kontext (höchstens Sonnet) den Diff gegen den Handoff. Er kennt die Überlegungen des Bauenden nicht und sieht deshalb, was fehlt oder vom Handoff abweicht. Force-Push ist nur beim Rebase des Stacks erlaubt, wenn sich ein PR darunter geändert hat. Ersetzt das Warten auf jeden Merge aus „Ein logischer Step = ein PR“, Squash-Merge bleibt.
+
 ## 2026-12-04 — Modul-Routen: Principal → Access → Handler
 Module registrieren Routen über `ctx.route(method, path, routeClass, access, handler)` und benutzen Javalins `Context` und `Handler` direkt. Module starten vor HTTP: `ModuleRoutes` sammelt die Routen beim Start, prüft dabei die Regeln (Pfad mit `/`, Methode plus Pfad eindeutig, `/health` reserviert, höchstens ein `PrincipalResolver`) und hängt sie danach in Javalin ein. Pro Request läuft erst der Resolver, dessen Ergebnis als Attribut am `Context` liegt, dann der Access-Check, dann der Handler. Ohne Resolver gibt es nie einen Principal, `USER`-Routen antworten dann mit 401. Der Kernel kennt nur das Interface `Principal`, gefüllt wird es später vom Modul auth. Pfade werden als Text verglichen: `/a/{id}` und `/a/{x}` gelten nicht als doppelt.
 

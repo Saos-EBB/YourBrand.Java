@@ -84,18 +84,21 @@ ctx.route(HandlerType.GET, "/demo/me", RouteClass.NORMAL, Access.USER,
 
 ## Arbeitsweise
 
-- **Ein logischer Step = ein PR.** Kevin reviewt und merged. CC merged nie selbst und pusht nie auf `main`. Feature-Branches dürfen gepusht werden.
+- **Ein logischer Step = ein PR, die PRs eines Handoffs bilden einen Stack.** Der erste PR hat `main` als Base, jeder weitere den Branch des PRs darunter. Kevin reviewt und merged von unten nach oben. CC merged nie selbst und pusht nie auf `main`.
+- **Nicht auf Merges warten.** Der nächste Step baut auf dem Branch des vorigen auf. Gestoppt wird erst am Ende des Handoffs, mit den PR-Links in Merge-Reihenfolge.
 - Ein logischer Step ist fachlich abgeschlossen und allein grün, also Code plus Tests plus Doku dazu. Reine Test- oder Doku-Steps gehören in den PR des zugehörigen Codes.
 - Richtwert: höchstens ~400 geänderte Zeilen. Ausnahme: Der PR lässt sich nicht teilen, ohne dass etwas rot wird. Das steht dann im PR.
-- Ablauf:
-  1. `git switch main && git pull`
+- Ablauf pro Step:
+  1. Erster Step: `git switch main && git pull`. Weitere Steps: vom Branch des vorigen Steps abzweigen.
   2. Branch `<typ>/<kurz>` anlegen
   3. Commits im Conventional-Commit-Format
   4. `mvn -B verify` grün
-  5. `git push -u origin HEAD`
-  6. `gh pr create`, Titel im Conventional-Format (er wird der Squash-Commit)
-  7. **STOPP:** PR-Link melden und auf den Merge warten
-  8. Nach dem Merge: `main` pullen, Branch löschen, nächster PR
-- Review-Fixes kommen als neue Commits auf denselben Branch. Kein Force-Push.
+  5. **Review vor dem PR:** ein Sub-Agent mit frischem Kontext (höchstens Sonnet) prüft den Diff gegen den Handoff. Findings fixen, als neue Commits.
+  6. `git push -u origin HEAD`
+  7. `gh pr create --base <Branch darunter>`, Titel im Conventional-Format (er wird der Squash-Commit). Danach den Stack verlinken: `gh stack` (Extension `github/gh-stack`). Geht das nicht: manuell gestapelt, die Base ist der Branch darunter.
+  8. Nächster Step
+- Wird ein PR unten im Stack geändert (Review-Fix), werden die Branches darüber neu darauf gesetzt (`gh stack rebase`). **Force-Push nur bei diesem Stack-Rebase**, sonst nie. Review-Fixes kommen als neue Commits.
+- Sub-Agents zum Bauen nur für wirklich unabhängige Teile, je in einem eigenen Worktree. Abhängige Steps baut CC selbst nacheinander.
+- Nach dem Merge: `main` pullen, gemergte Branches löschen.
 - Neue Dependencies: neueste stabile Version, Versionen nur im Parent-POM.
 - Wenn ein Step scheitert: stoppen und melden.
