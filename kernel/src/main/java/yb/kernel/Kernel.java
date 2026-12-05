@@ -31,11 +31,13 @@ public final class Kernel {
     private final Javalin app;
     private final Jobs jobs;
     private final Db db;
+    private final WebSockets ws;
 
-    private Kernel(Javalin app, Jobs jobs, Db db) {
+    private Kernel(Javalin app, Jobs jobs, Db db, WebSockets ws) {
         this.app = app;
         this.jobs = jobs;
         this.db = db;
+        this.ws = ws;
     }
 
     public static Kernel start(TenantConfig cfg, DbSecrets secrets) {
@@ -64,7 +66,7 @@ public final class Kernel {
             String version = version();
             Javalin app = startHttp(cfg, db, version, names, routes, ws);
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
-            return new Kernel(app, jobs, db);
+            return new Kernel(app, jobs, db, ws);
         } catch (RuntimeException e) {
             jobs.stop();
             db.close();
@@ -112,6 +114,11 @@ public final class Kernel {
                 db.close();
             }
         }
+    }
+
+    /** Der WebSocket-Hub (Tests). */
+    WebSockets webSockets() {
+        return ws;
     }
 
     /** Tatsächlich gebundener Port, z. B. wenn mit Port 0 gestartet wurde. */
