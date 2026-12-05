@@ -232,7 +232,7 @@ ctx.route(HandlerType.POST, "/demo/greet", RouteClass.NORMAL, Access.PUBLIC, c -
 
 ## Modul auth
 
-Konten: Registrierung, Login, Geräte, Sessions, Principal (Reset und Konto-Seite folgen). `requires()` ist `legal`, `dbUses` sind `legal.record_consent(uuid, text[])` und `legal.current_versions()`. Braucht `mail` in `tenant.json` und mindestens einen Eintrag in `http.allowedOrigins` (der erste ist die Basis der Links in Mails).
+Konten: Registrierung, Login, Geräte, Sessions, Principal, Passwort-Reset, Konto-Seite `/account`, Admin-Rolle. `requires()` ist `legal`, `dbUses` sind `legal.record_consent(uuid, text[])` und `legal.current_versions()`. Braucht `mail` in `tenant.json` und mindestens einen Eintrag in `http.allowedOrigins` (der erste ist die Basis der Links in Mails).
 
 ```json
 "auth": { "argon2": { "memoryKiB": 19456, "iterations": 2, "parallelism": 1 },
