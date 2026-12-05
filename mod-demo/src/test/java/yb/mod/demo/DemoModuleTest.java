@@ -13,6 +13,7 @@ import yb.kernel.events.Events;
 import yb.kernel.jobs.Jobs;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.Ports;
+import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
 import yb.kernel.ws.WebSockets;
 
@@ -54,7 +55,7 @@ class DemoModuleTest {
         ws = new WebSockets(WS, List.of(ORIGIN), texts);
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");
         new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes, jobs,
-                new Events(jobs, null, List.of("demo")), ws, texts));
+                new Events(jobs, null, List.of("demo")), ws, texts, new Settings(null)));
         TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5), List.of(ORIGIN));
         // Ohne auth-Modul: Der Test-Resolver liest den User aus X-Test-User, nur für das WebSocket-Upgrade.
         app = HttpServer.start(http, texts, ws::configure, r -> {
