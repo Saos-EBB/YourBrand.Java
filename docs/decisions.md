@@ -1,5 +1,22 @@
 # Entscheidungen
 
+## 2026-12-06 — media Upload: HEIC abgelehnt, Dauer vorläufig 0, 404 statt 403, Transcoder zuerst ein No-op
+**HEIC/HEIF wird mit 415 abgelehnt.** `vips` liest HEIC nur mit libheif (HEVC, Patente), das wollen wir nicht mitliefern. Der Fehlertext sagt, dass JPEG oder PNG hochgeladen werden sollen. Preis: iPhone-Nutzer müssen "Kompatibel" statt "Effizient" wählen oder der Browser wandelt um.
+
+**Die Dauer ist beim Upload 0.** Die Angabe des Clients zählt nicht, und vor dem Transkodieren gibt es keine verlässliche. Das Profil-Budget prüft deshalb im Upload nur Bytes. Die gemessene Dauer prüft PR B nach dem Transkodieren erneut und lehnt dort ab, was das Audio- oder Video-Limit sprengt. Bis dahin ist der Upload-Pfad nur bei Bytes dicht.
+
+**Nicht sichtbare Dateien geben 404, nie 403.** Ein 403 verriete, dass die Id existiert. Ein abgelaufener Eintrag, den der User nicht sehen darf, ist ebenfalls 404, 410 gibt es nur für Berechtigte.
+
+**Der Transcoder ist bis PR B ein No-op.** Der Job `media.transcode` ist schon da und ruft ein Interface, damit PR A und PR B getrennt gebaut werden können. Folge: Jede Datei bleibt `pending` und ist nur für Besitzer und Admin sichtbar. Im Betrieb ist `media` also erst mit PR B nutzbar.
+
+**Erst speichern, dann reservieren.** Der Upload schreibt in den Storage, bevor die tx mit dem Advisory Lock beginnt. Sonst hielte ein langsamer Client den Lock und eine Pool-Verbindung während des ganzen Uploads. Preis: Ein Absturz zwischen beiden lässt eine Waise in `media/tmp`, die das Aufräumen (PR C) entfernt.
+
+**Eigene Range-Auslieferung statt `writeSeekableStream`.** Javalins Methode antwortet nur für Audio und Video mit 206, bei Bildern mit 200, und läuft über `ctx.async`. Der Vertrag verlangt 206 für alle Arten, die Handler sollen synchron bleiben.
+
+**Das Tageslimit zählt Zeilen, nicht Uploads.** Wer Chat-Dateien löscht, kann am selben Tag mehr hochladen. Offen, solange das Löschen nur den Besitzer kostet (Speicher wird freigegeben, der Aufwand bleibt am Upload-Limit der Route hängen).
+
+**`uses()` ist leer.** Der Entwurf nennt `security`, das Modul gibt es noch nicht, und `ModuleLoader` lehnt unbekannte Namen ab (auch in `uses`). Der Eintrag kommt mit PR B, wenn `security` existiert.
+
 ## 2026-12-05 — auth Login: Review-Fixes (Aussperren, Cookie-Namen, absolute Laufzeit)
 **Das Account-Limit zählt nur falsche Passwörter und gilt nicht für bestätigte Geräte des Users.** Vorher zählte jeder Versuch: Ein Fremder konnte mit 5 Anfragen jeden Account für 15 min aussperren. Jetzt sperren 5 Fehlversuche nur Anmeldungen ohne bestätigtes Gerät dieses Users. Preis: Wer das Gerät wechselt, während jemand den Account angreift, muss warten. Das IP-Limit zählt weiterhin jeden Versuch. Der Versuch wird vor dem langsamen Hash reserviert und bei Erfolg zurückgegeben, damit parallele Requests das Limit nicht überholen. Bleibt ein kleiner Laufzeitunterschied: Ist ein Account gesperrt und wird ein Geräte-Cookie mitgeschickt, prüft auth das Gerät nur für existierende Accounts (Antwort in beiden Fällen 429).
 

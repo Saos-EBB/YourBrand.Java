@@ -29,6 +29,7 @@ kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + e
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 mod-legal/             yb.mod.legal – Dokumente (terms/privacy/imprint, versioniert), Einwilligungen (nur anhängen), Seiten /legal/*
 mod-auth/              yb.mod.auth – Konten: Registrierung, E-Mail-Bestätigung, Setup-Token, Login, Geräte, Sessions, PrincipalResolver, Argon2id, Leak-Prüfung
+mod-media/             yb.mod.media – Fotos, Audio, Video: Upload (Magic Bytes, Budget, Tageslimit), Auslieferung mit Range, Löschen, Ports file_info und claim
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
@@ -260,6 +261,29 @@ Konten: Registrierung, Login, Geräte, Sessions, Principal (Reset und Konto-Seit
 - **Tokens:** 32 Bytes SecureRandom, Base64url, in der DB nur SHA-256 der Rohbytes (nur die kanonische Schreibweise gilt). Verify 24 h, Setup 1 h, einmalig. Ohne Owner legt der Start ein Setup-Token an und loggt `…/register?setup=<token>` einmal auf WARN (Logger `yb.mod.auth.setup`). Mit gültigem Token wird der neue User `owner`, höchstens einer (partieller Unique-Index).
 - **Daten:** E-Mail AES-GCM (AAD `auth.users.email_enc:<id>`) plus Such-Hash (Kontext `auth.users.email`, `strip().toLowerCase(Locale.ROOT)`). Mails über Job `auth.mail`, dessen Daten Adresse und Link verschlüsselt tragen.
 - **DSGVO:** Export (Handle, E-Mail, Rolle, `created_at`, `verified_at`), Löschen als Grabstein (Handle `deleted_<letzte 8 Hex der UUID>`, E-Mail NULL, Credentials, Geräte, Sessions, Tokens weg, `deleted_at` gesetzt).
+
+## Modul media
+
+Fotos, Audio und Video (PR A: Upload, Budget, Auslieferung; Transkodierung und Aufräumen folgen). `requires()` ist `auth`, `dbPorts` sind `media.file_info(uuid)` und `media.claim(uuid, uuid, text)`. Braucht `storage` in `tenant.json` (sonst Startfehler). `uses()` ist leer, bis `security` existiert (der Kernel verlangt, dass jedes genannte Modul geladen ist).
+
+```json
+"media": { "maxUploadBytes": 26214400, "profileBudgetBytes": 10485760, "profileAudioMaxMs": 60000,
+           "profileVideoMaxMs": 15000, "chatDailyUploads": 20, "chatRetentionDays": 7 }
+```
+
+Alles optional (Werte oben sind die Defaults), Werte ganzzahlig und > 0, `maxUploadBytes` höchstens 4 GiB, sonst Startfehler. `profileAudioMaxMs` und `profileVideoMaxMs` braucht erst die Transkodierung.
+
+- **Upload:** `POST /media/upload?kind=photo|audio|video&purpose=profile|chat`, Body = rohe Datei (kein Multipart), `Content-Length` und `Origin` Pflicht, `Access.USER`, `HEAVY`. Falsche oder fehlende Parameter: 400 `media.bad_request`. Der `Content-Type` des Clients wird ignoriert, die ersten 64 Bytes bestimmen den Container (`MagicBytes`), er muss zur `kind` passen, sonst 415 `media.unsupported_type`. Erlaubt: Foto JPEG, PNG, WebP. Audio MP3, Ogg, M4A, WebM. Video MP4/MOV, WebM. **HEIC/HEIF ist nicht erlaubt** (415).
+- **Ablauf:** Original nach `media/tmp/<uuidv7>` (gestreamt, nie ganz im Speicher), dann **eine** tx: `media.reserve(...)` (Advisory Lock pro Owner, dann Prüfung und INSERT), Job `media.transcode` einplanen. Schlägt die Reservierung fehl, löscht der Handler die Datei wieder. Antwort 201 `{"id":"…","status":"pending"}`.
+- **Budget (`purpose=profile`):** Summe `bytes` der eigenen `profile`-Dateien mit Status `pending` oder `approved` plus neue Bytes über `profileBudgetBytes`: 413 `media.budget_exceeded`. Die Dauer ist bis zur Transkodierung 0.
+- **Tageslimit (`purpose=chat`):** mehr als `chatDailyUploads` eigene Chat-Uploads seit Mitternacht UTC: 429 `media.daily_limit`. `expires_at` = jetzt + `chatRetentionDays`. Chat zählt nicht ins Budget. Gelöschte Uploads zählen nicht mehr mit.
+- **Auslieferung:** `GET /media/{id}` (`Access.USER`). Freigegebene Dateien sieht jeder eingeloggte User, `pending` und `rejected` nur der Besitzer und Rollen `admin`/`owner`. Keine UUID, unbekannt oder nicht sichtbar: **404 `media.not_found`, nie 403**. Danach `expires_at <= now()`: 410 `media.expired` (auch für den Besitzer). Header: `Content-Type` aus der DB, `Content-Disposition: inline`, `Cache-Control: private, max-age=3600`, `X-Content-Type-Options: nosniff`, `Accept-Ranges: bytes`.
+- **Range:** ein Bereich (`a-b`, `a-`, `-n`) gibt 206 mit `Content-Range` für **alle** Arten (Javalins `writeSeekableStream` tut das nur für Audio/Video und läuft async, darum eigene Auslieferung). Hinter dem Ende: 416 `media.range_invalid` mit `Content-Range: bytes */<n>`. Mehrere Bereiche, andere Einheit oder kaputte Syntax: ignoriert, 200 mit allem.
+- **Löschen:** `POST /media/{id}/delete`, nur der Besitzer (sonst 404), löscht Zeile und Datei in einer tx, 204. Gibt das Budget frei.
+- **Ports** (SECURITY DEFINER): `media.file_info(uuid)` liefert `owner_id, kind, purpose, status, expires_at` (leer für unbekannt). `media.claim(file, user, purpose)` ist wahr, wenn die Datei `user` gehört, `purpose` passt, nicht `rejected` und nicht abgelaufen ist. Ein anderes Modul ruft `claim` auf, bevor es eine Datei-Id speichert.
+- **`Transcoder`:** Der Job `media.transcode` ruft `Transcoder.process(fileId, c)` (idempotent). In PR A tut die Implementierung nichts, die Datei bleibt `pending` (also nur für Besitzer und Admin sichtbar). `new MediaModule(Transcoder)` für Tests und PR B.
+- **GDPR:** Export: Metadaten (`id, kind, purpose, status, bytes, created_at`, kein Storage-Key). Löschen: alle eigenen Dateien aus DB und Storage, idempotent.
+- **Tests:** `mod-media` testet gegen `StubAuth` (`X-Test-User: <uuid>` macht den User aus `auth.users` zum Principal, Tabelle in `src/test/resources/db/auth/001.sql`), weil ein Modul kein anderes `mod-*` kennen darf.
 
 ## Rechtliches (Modul legal)
 
