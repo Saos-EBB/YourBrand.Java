@@ -35,7 +35,7 @@ final class Templates {
 
     /**
      * Templates aus den Quellordnern, relativ zu {@code workDir}: {@code kernel} nach {@code kernel/src/main/jte},
-     * Modul X nach {@code mod-X/src/main/jte}. Die Klassen landen in einem temporären Ordner. Der Kernel-Ordner muss
+     * Modul X nach {@code mod-X/src/main/jte}. Die Klassen landen in einem temporären Ordner (Temp-Verzeichnis des Systems, ein Shutdown-Hook löscht ihn rekursiv). Der Kernel-Ordner muss
      * existieren, sonst wurde nicht im Repo-Root gestartet.
      */
     static Templates dev(Path workDir, Collection<String> modules) {
@@ -54,11 +54,20 @@ final class Templates {
         }
         try {
             Path classes = Files.createTempDirectory("yb-jte-");
-            classes.toFile().deleteOnExit();
+            // deleteOnExit löscht keine gefüllten Ordner, deshalb ein Shutdown-Hook, der rekursiv aufräumt.
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> deleteRecursively(classes)));
             return new Templates(TemplateEngine.create(new ByModule(roots), classes, ContentType.Html,
                     Templates.class.getClassLoader()));
         } catch (IOException e) {
             throw new ConfigException("http.devTemplates: temporärer Ordner nicht anlegbar: " + e.getMessage());
+        }
+    }
+
+    private static void deleteRecursively(Path dir) {
+        try (var files = Files.walk(dir)) {
+            files.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+        } catch (IOException | RuntimeException e) {
+            // beim Beenden nichts mehr zu tun
         }
     }
 

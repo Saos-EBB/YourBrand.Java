@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -40,6 +41,7 @@ class WebPagesTest extends PostgresTest {
     private static final String BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
     private static final UUID USER = UUID.randomUUID();
 
+    private static final AtomicInteger RESOLVES = new AtomicInteger();
     private static Kernel kernel;
     private static HttpClient client;
 
@@ -53,6 +55,7 @@ class WebPagesTest extends PostgresTest {
     @BeforeAll
     static void start() {
         Module auth = new M("testauth", ctx -> ctx.principalResolver(c -> {
+            RESOLVES.incrementAndGet();
             String user = c.header("X-Test-User");
             if (user == null) {
                 return Optional.empty();
@@ -139,10 +142,21 @@ class WebPagesTest extends PostgresTest {
                 () -> Kernel.start(tenant("navkey", List.of("navkey")), secrets(), crypto(), List.of(foreignKey)));
         assertTrue(e.getMessage().contains("nav-Text-Key muss mit 'navkey.' beginnen"), e.getMessage());
 
-        Module badPath = new M("navpath", ctx -> ctx.nav("navpath.x", "http://evil.example/", Access.PUBLIC, 1));
-        e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("navpath", List.of("navpath")), secrets(), crypto(), List.of(badPath)));
-        assertTrue(e.getMessage().contains("nav-Pfad"), e.getMessage());
+        for (String path : List.of("http://evil.example/", "//evil.example/x", "//x", "/a//b", "/.", "/..", "/a/./b",
+                "/a/../b", "/x/", "x", "/a b", "/a?x=1")) {
+            Module badPath = new M("navpath", ctx -> ctx.nav("navpath.x", path, Access.PUBLIC, 1));
+            e = assertThrows(ModuleException.class,
+                    () -> Kernel.start(tenant("navpath", List.of("navpath")), secrets(), crypto(), List.of(badPath)), path);
+            assertTrue(e.getMessage().contains("nav-Pfad"), path + ": " + e.getMessage());
+        }
+    }
+
+    @Test
+    void validNavPathsAreAccepted() {
+        for (String path : List.of("/", "/a", "/a/b-c/d_e.f~g")) {
+            Module m = new M("navok", ctx -> ctx.nav("navok.x", path, Access.PUBLIC, 1));
+            Kernel.start(tenant("navok", List.of("navok")), secrets(), crypto(), List.of(m)).stop();
+        }
     }
 
     @Test
@@ -254,6 +268,64 @@ class WebPagesTest extends PostgresTest {
         assertProblem(send(req("/static/kernel/")), 404, "http.not_found", "dir");
         assertProblem(send(req("/static/kernel/gibtsnicht.js")), 404, "http.not_found", "missing");
         assertProblem(send(req("/static/kernel/%2e%2e%2fapp.js")), 404, "http.not_found", "encoded");
+    }
+
+    @Test
+    void errorPageTitleHasStatusTitleAndTenant() throws Exception {
+        String body = send(req("/gibtsnicht").header("Accept", BROWSER)).body();
+
+        assertTrue(body.contains("<title>404 – Nicht gefunden. – Test</title>"), body);
+        assertTrue(send(req("/")).body().contains("<title>Test</title>"));
+    }
+
+    @Test
+    void errorResponsesAreVariedAndNotCached() throws Exception {
+        for (String accept : new String[] {BROWSER, "application/json"}) {
+            for (String path : List.of("/w/gone", "/gibtsnicht", "/w/boom")) {
+                HttpResponse<String> res = send(req(path).header("Accept", accept));
+                assertEquals("Accept, X-Requested-With", res.headers().firstValue("Vary").orElse(null), path + " " + accept);
+                assertEquals("private, no-store", res.headers().firstValue("Cache-Control").orElse(null), path + " " + accept);
+            }
+        }
+        assertTrue(send(req("/")).headers().firstValue("Vary").orElse("").contains("Accept"));
+    }
+
+    @Test
+    void resolverRunsOnceForStartPageButNeverForUnmatchedErrorPages() throws Exception {
+        int before = RESOLVES.get();
+        send(req("/").header("X-Test-User", USER.toString()));
+        assertEquals(before + 1, RESOLVES.get(), "Startseite: genau ein Resolver-Aufruf, unter dem LoadGuard");
+
+        before = RESOLVES.get();
+        for (int i = 0; i < 5; i++) {
+            assertEquals(404, send(req("/gibtsnicht" + i).header("Accept", BROWSER).header("X-Test-User", USER.toString())).statusCode());
+            assertEquals(404, send(req("/static/kernel/nix.js").header("Accept", BROWSER)).statusCode());
+        }
+        assertEquals(before, RESOLVES.get(), "unbekannte Pfade lösen den Resolver nie aus");
+    }
+
+    @Test
+    void unmatchedErrorPageShowsOnlyPublicNav() throws Exception {
+        String body = send(req("/gibtsnicht").header("Accept", BROWSER).header("X-Test-User", USER.toString())).body();
+
+        assertTrue(body.contains("Öffentlich"), body);
+        assertFalse(body.contains("Mein Bereich"), body);
+    }
+
+    @Test
+    void appJsGuardsAreInPlace() throws Exception {
+        String js = send(req("/static/kernel/app.js")).body();
+
+        assertTrue(js.lines().count() <= 70, "app.js zu lang: " + js.lines().count());
+        for (String needed : new String[] {"AbortController", "formaction", "formmethod", "URLSearchParams", "sameOrigin",
+                "textContent", "AbortError"}) {
+            assertTrue(js.contains(needed), needed);
+        }
+        // kein automatisches Wiederholen und kein Navigieren per Skript
+        assertFalse(js.contains("form.submit("), js);
+        assertFalse(js.contains("location.assign"), js);
+        assertFalse(js.contains("eval("), js);
+        assertFalse(js.contains("innerHTML"), js);
     }
 
     // --- CSP und Security-Header ---

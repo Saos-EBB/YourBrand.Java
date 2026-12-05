@@ -30,7 +30,7 @@ public final class ModuleRoutes {
     /** Der WebSocket-Endpunkt des Kernels, siehe {@code WebSockets}. */
     public static final String WS = "/ws";
 
-    private static final java.util.regex.Pattern NAV_PATH = java.util.regex.Pattern.compile("^/[A-Za-z0-9._~/-]*$");
+    private static final java.util.regex.Pattern NAV_PATH = java.util.regex.Pattern.compile("^/([A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*)?$");
 
     private record Route(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                          Handler handler, long uploadMax) {
@@ -105,7 +105,8 @@ public final class ModuleRoutes {
             throw new ModuleException("Modul '" + module + "': nav-Text-Key muss mit '" + module + ".' beginnen, ist '"
                     + textKey + "'");
         }
-        if (path == null || !NAV_PATH.matcher(path).matches()) {
+        if (path == null || !NAV_PATH.matcher(path).matches() || java.util.Arrays.asList(path.split("/")).stream()
+                .anyMatch(s -> s.equals(".") || s.equals(".."))) {
             throw new ModuleException("Modul '" + module + "': nav-Pfad muss auf " + NAV_PATH.pattern()
                     + " passen, ist '" + path + "'");
         }
@@ -115,6 +116,15 @@ public final class ModuleRoutes {
     /** Die angemeldeten Navigationseinträge, nach {@code order} und dann Anmeldereihenfolge sortiert. */
     public synchronized List<NavEntry> navEntries() {
         return navEntries.stream().sorted(java.util.Comparator.comparingInt(NavEntry::order)).toList();
+    }
+
+    /**
+     * Eine Route des Kernels selbst (Startseite): wie Modul-Routen mit LoadGuard, Principal und Access, aber ohne die
+     * Reservierungsprüfung. Nur vor {@link #install}.
+     */
+    public synchronized void kernelRoute(String path, RouteClass routeClass, Access access, Handler handler) {
+        requireNotInstalled("kernel", "kernelRoute()");
+        routes.add(new Route("kernel", HandlerType.GET, path, routeClass, access, handler, 0));
     }
 
     public synchronized void principalResolver(String module, PrincipalResolver r) {

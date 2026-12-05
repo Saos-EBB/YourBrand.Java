@@ -203,8 +203,9 @@ ctx.nav("demo.nav.page", "/demo/page", Access.PUBLIC, 10);   // nur in start(ctx
 - **Statisch:** `src/main/resources/static/<modul>/…`, ausgeliefert unter `/static/<modul>/…`. Nur reguläre Dateien, kein Listing, `..` und Kodiertes sind 404. Mit passendem `?v=<hash>` (von `page.asset`) `immutable` für ein Jahr, sonst `no-cache`. Kernel: `app.js`, `base.css`, `theme.css` (aus `theme` in `tenant.json`, nur Hex-Farben, optional).
 - **Progressive Enhancement:** Formular oder Link mit `data-post`/`data-get` und `data-target="<CSS-Selektor>"` lädt per fetch und ersetzt den Inhalt des Ziels durch das HTML der Antwort. Ohne JS geht alles als normales Formular oder Link.
 - Fehler: Verlangt der Client HTML (`Accept` nennt `text/html` vor JSON, kein fetch-Marker), rendert der Kernel eine Fehlerseite mit Status, Titel und ggf. `logId`, sonst problem+json.
-- Prod nutzt vorübersetzte Templates (`jte-maven-plugin`, im Modul-POM `<plugin>` ohne Version eintragen). Dev: `"http": {"devTemplates": true}` lädt `kernel/src/main/jte` und `mod-<name>/src/main/jte` aus dem Arbeitsordner (Repo-Root) neu, braucht das JDK.
-- `/` (Startseite) und `/static/…` gehören dem Kernel und sind für Module reserviert.
+- Prod nutzt vorübersetzte Templates (`jte-maven-plugin`, im Modul-POM `<plugin>` ohne Version eintragen). Dev: `"http": {"devTemplates": true}` lädt `kernel/src/main/jte` und `mod-<name>/src/main/jte` aus dem Arbeitsordner (Repo-Root) neu, braucht das JDK und ist **nur im Mandanten `dev` erlaubt** (jeder andere Slug ist ein Startfehler der Config). Die übersetzten Klassen liegen in einem Temp-Ordner des Systems, den ein Shutdown-Hook rekursiv löscht.
+- `/` (Startseite) und `/static/…` gehören dem Kernel und sind für Module reserviert. Die Startseite läuft wie eine Modul-Route durch den LoadGuard (LIGHT) und den Resolver. Fehlerseiten rufen den Resolver nie auf (unbekannte Pfade, 429, 503 zeigen nur die öffentliche Navigation), sie nutzen nur einen schon gesetzten Principal.
+- `ctx.nav`-Pfade: `^/([A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*)?$`, ohne `//`, `.` und `..`.
 
 ## Texte
 
@@ -343,7 +344,7 @@ byte[] h = ctx.crypto().search().hash("auth.user.email", email.strip().toLowerCa
 
 ## Regeln
 
-- **CSRF:** Jeder POST, PUT, PATCH und DELETE (auch Modul-APIs und Uploads) braucht einen `Origin` aus `http.allowedOrigins`. Fehlt `Origin`, genügt `Sec-Fetch-Site: same-origin`, sonst 403 `http.csrf`. Der Kernel prüft das global. Session-Cookies (Modul auth) müssen `SameSite=Lax` oder strenger sein.
+- **CSRF:** Jeder POST, PUT, PATCH und DELETE (auch Modul-APIs und Uploads) braucht einen `Origin` aus `http.allowedOrigins`. Fehlt `Origin`, genügt `Sec-Fetch-Site: same-origin`, sonst 403 `http.csrf`. Der Kernel prüft das global. **Clients außerhalb des Browsers (curl, Apps) müssen bei jedem schreibenden Request einen passenden `Origin` mitsenden**, sonst 403. Session-Cookies (Modul auth) müssen `SameSite=Lax` oder strenger sein. **Keine Zustandsänderung über GET**, denn GET wird nicht geprüft.
 - **CSP:** Jede Antwort trägt eine strenge `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self'`, …). Also kein Inline-JS, kein `style=` und kein Inline-`<style>` in Templates, Farben über CSS-Variablen.
 - Jede Route braucht eine explizite `Access`-Angabe, es gibt keinen Default.
 - Fehler aus Handlern immer als `throw new ApiError(status, "modul.grund")`, nie selbst einen Fehler-Body bauen. Der Kernel macht daraus `application/problem+json`.

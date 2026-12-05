@@ -17,13 +17,15 @@ public final class Page {
     private final Texts texts;
     private final String lang;
     private final String tenantName;
+    private final String title;
     private final StaticAssets assets;
     private final List<NavLink> nav;
 
-    Page(Texts texts, String tenantName, StaticAssets assets, List<NavLink> nav) {
+    Page(Texts texts, String tenantName, String title, StaticAssets assets, List<NavLink> nav) {
         this.texts = texts;
         this.lang = texts.defaultLanguage();
         this.tenantName = tenantName;
+        this.title = title;
         this.assets = assets;
         this.nav = List.copyOf(nav);
     }
@@ -41,6 +43,11 @@ public final class Page {
     /** Der Name des Mandanten aus {@code tenant.json}. */
     public String tenantName() {
         return tenantName;
+    }
+
+    /** Der Inhalt von {@code <title>}: der Mandantenname, bei Fehlerseiten {@code status – titel – mandant}. */
+    public String title() {
+        return title;
     }
 
     /**

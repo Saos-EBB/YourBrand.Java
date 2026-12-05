@@ -5,7 +5,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${page.tenantName()}</title>
+    <title>${page.title()}</title>
     <link rel="stylesheet" href="${page.asset("kernel/base.css")}">
     <link rel="stylesheet" href="${page.themeUrl()}">
     <script src="${page.asset("kernel/app.js")}" defer></script>

@@ -20,7 +20,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
@@ -41,20 +40,16 @@ public final class WebRuntime {
     private final String tenantName;
     private final Texts texts;
     private final List<NavEntry> nav;
-    private final Function<Context, Optional<Principal>> principal;
     private final Templates templates;
     private final StaticAssets assets;
 
     /**
      * {@code loaders}: Modulname → ClassLoader mit seinen {@code static/<modul>/}-Dateien, inklusive {@code kernel}.
-     * {@code principal}: wie der Request seinen Principal bekommt (der Resolver, ohne Modul leer).
      */
-    public WebRuntime(TenantConfig cfg, Texts texts, Map<String, ClassLoader> loaders, List<NavEntry> nav,
-                      Function<Context, Optional<Principal>> principal) {
+    public WebRuntime(TenantConfig cfg, Texts texts, Map<String, ClassLoader> loaders, List<NavEntry> nav) {
         this.tenantName = cfg.name();
         this.texts = texts;
         this.nav = List.copyOf(nav);
-        this.principal = principal;
         boolean dev = cfg.http().devTemplates();
         this.templates = dev ? Templates.dev(Path.of(System.getProperty(DEV_ROOT_PROPERTY, "")), cfg.modules()) : Templates.precompiled();
         this.assets = new StaticAssets(loaders, cfg.themeOrDefault(), dev);
@@ -63,17 +58,24 @@ public final class WebRuntime {
         }
     }
 
-    /** Hängt Startseite {@code /}, {@code /static/*} und das Request-Attribut für {@link Web#render} ein. */
+    /** Hängt {@code /static/*} und das Request-Attribut für {@link Web#render} ein. */
     public void install(RoutesConfig routes) {
         routes.before(ctx -> ctx.attribute(ATTR, this));
-        routes.get("/", ctx -> respond(ctx, "kernel/start.jte", null));
         routes.get("/static/*", assets::serve);
+    }
+
+    /**
+     * Die Startseite {@code /}. Sie hängt als Kernel-Route in {@code ModuleRoutes} (LoadGuard LIGHT, Principal),
+     * damit der Resolver nie ohne Limit läuft.
+     */
+    public void startPage(Context ctx) {
+        respond(ctx, "kernel/start.jte", null);
     }
 
     /** Die HTML-Fehlerseite für {@code HttpServer}: immer im Layout, Status und Titel aus den Texten. */
     public ErrorPages errorPages() {
         return (ctx, status, title, logId) -> {
-            Page page = page(ctx);
+            Page page = page(ctx, status + " – " + title + " – " + tenantName);
             return layout(page, templates.render("kernel/error.jte",
                     params(page, new ErrorView(status, title, logId))));
         };
@@ -89,12 +91,12 @@ public final class WebRuntime {
     }
 
     private void respond(Context ctx, String template, Object model) {
-        Page page = page(ctx);
+        Page page = page(ctx, null);
         String body = templates.render(template, params(page, model));
         // Ein fetch von app.js will nur das Fragment, ein normaler Aufruf die ganze Seite.
         String html = Negotiation.isFetch(ctx) ? body : layout(page, body);
         ctx.header("Cache-Control", "private, no-cache");
-        ctx.header("Vary", Negotiation.FETCH_HEADER);
+        ctx.header("Vary", "Accept, " + Negotiation.FETCH_HEADER);
         ctx.contentType("text/html; charset=utf-8").result(html);
     }
 
@@ -113,22 +115,18 @@ public final class WebRuntime {
         return params;
     }
 
-    private Page page(Context ctx) {
-        Optional<Principal> p = Http.principal(ctx);
-        if (p.isEmpty()) {
-            try {
-                p = principal.apply(ctx);
-            } catch (RuntimeException e) {
-                LOG.debug("Principal für Seite nicht auflösbar", e);
-                p = Optional.empty();
-            }
-        }
-        Optional<Principal> user = p;
+    /**
+     * Der Principal kommt nur aus dem Request-Attribut, das der Kernel nach dem LoadGuard setzt. Der Resolver läuft
+     * hier nie: Fehlerseiten für 404 (unbekannter Pfad), 429 und 503 zeigen nur die öffentliche Navigation, so erreichen
+     * unangemeldete Fluten die DB nicht.
+     */
+    private Page page(Context ctx, String title) {
+        Optional<Principal> user = Http.principal(ctx);
         List<Page.NavLink> links = nav.stream()
                 .filter(e -> visible(e.access(), user))
                 .map(e -> new Page.NavLink(texts.get(texts.defaultLanguage(), e.textKey()), e.path()))
                 .toList();
-        return new Page(texts, tenantName, assets, links);
+        return new Page(texts, tenantName, title == null ? tenantName : title, assets, links);
     }
 
     /** Dieselbe Regel wie beim Zugriff auf die Route: PUBLIC immer, USER mit Principal, Rolle mit der Rolle. */

@@ -13,7 +13,9 @@ import yb.kernel.db.ModuleDb;
 import yb.kernel.events.Events;
 import yb.kernel.gdpr.GdprRegistry;
 import yb.kernel.gdpr.GdprService;
+import yb.kernel.http.Access;
 import yb.kernel.http.HttpServer;
+import yb.kernel.http.RouteClass;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.jobs.JobSettings;
 import yb.kernel.jobs.Jobs;
@@ -120,7 +122,8 @@ public final class Kernel {
         Map<String, ClassLoader> assetLoaders = new LinkedHashMap<>();
         assetLoaders.put(Texts.KERNEL, Kernel.class.getClassLoader());
         assetLoaders.putAll(loaders);
-        WebRuntime web = new WebRuntime(cfg, texts, assetLoaders, moduleRoutes.navEntries(), moduleRoutes::principal);
+        WebRuntime web = new WebRuntime(cfg, texts, assetLoaders, moduleRoutes.navEntries());
+        moduleRoutes.kernelRoute("/", RouteClass.LIGHT, Access.PUBLIC, web::startPage);
         return HttpServer.start(cfg.http(), texts, ws::configure, moduleRoutes.maxUploadBytes(), web.errorPages(),
                 routes -> {
             routes.get(ModuleRoutes.HEALTH, ctx -> {

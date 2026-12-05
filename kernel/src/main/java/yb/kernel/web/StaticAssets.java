@@ -48,13 +48,13 @@ final class StaticAssets {
             Map.entry("txt", "text/plain; charset=utf-8"));
 
     private final Map<String, ClassLoader> loaders;
-    private final byte[] theme;
+    private final Asset theme;
     private final boolean dev;
     private final Map<String, Asset> cache = new ConcurrentHashMap<>();
 
     StaticAssets(Map<String, ClassLoader> loaders, TenantConfig.Theme theme, boolean dev) {
         this.loaders = Map.copyOf(loaders);
-        this.theme = themeCss(theme.withDefaults()).getBytes(StandardCharsets.UTF_8);
+        this.theme = asset(themeCss(theme.withDefaults()).getBytes(StandardCharsets.UTF_8), THEME);
         this.dev = dev;
     }
 
@@ -74,7 +74,7 @@ final class StaticAssets {
             return null;
         }
         if (name.equals(THEME)) {
-            return asset(theme, name);
+            return theme;
         }
         if (!dev) {
             Asset cached = cache.get(name);

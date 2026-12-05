@@ -100,6 +100,9 @@ public final class ConfigLoader {
         if (port < 1 || port > 65535) {
             fail(path, "http.port", "muss zwischen 1 und 65535 liegen, ist " + port);
         }
+        if (cfg.http().devTemplates() && !"dev".equals(cfg.slug())) {
+            fail(path, "http.devTemplates", "ist nur im Mandanten 'dev' erlaubt (kompiliert Templates zur Laufzeit, Assets ohne Cache)");
+        }
         long maxRequestBytes = cfg.http().maxRequestBytes();
         if (maxRequestBytes < MAX_REQUEST_BYTES_MIN || maxRequestBytes > MAX_REQUEST_BYTES_MAX) {
             fail(path, "http.maxRequestBytes", "muss zwischen " + MAX_REQUEST_BYTES_MIN + " und "

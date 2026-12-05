@@ -154,6 +154,9 @@ public final class HttpServer {
 
     private static void problem(Context ctx, Texts texts, ErrorPages errorPages, int status, String code, String logId) {
         String title = texts.get(texts.defaultLanguage(), code);
+        // Fehler hängen vom Accept des Clients ab und gehören nie in einen gemeinsamen Cache.
+        ctx.header("Vary", "Accept, X-Requested-With");
+        ctx.header("Cache-Control", "private, no-store");
         if (errorPages != null && Negotiation.prefersHtml(ctx)) {
             try {
                 String html = errorPages.html(ctx, status, title, logId);
