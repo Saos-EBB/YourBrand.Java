@@ -5,6 +5,7 @@ import yb.kernel.config.ConfigException;
 import yb.kernel.config.ConfigLoader;
 import yb.kernel.config.DbSecrets;
 import yb.kernel.config.TenantConfig;
+import yb.kernel.crypto.Crypto;
 import yb.kernel.db.DbException;
 import yb.kernel.module.ModuleException;
 
@@ -17,7 +18,8 @@ public final class Main {
             Path path = ConfigLoader.pathFromEnv();
             TenantConfig cfg = ConfigLoader.load(path);
             DbSecrets secrets = ConfigLoader.dbSecrets(System.getenv());
-            Kernel.start(cfg, secrets, path.toAbsolutePath().getParent());
+            Crypto crypto = Crypto.fromEnv(System.getenv());
+            Kernel.start(cfg, secrets, crypto, path.toAbsolutePath().getParent());
         } catch (ConfigException | ModuleException | DbException e) {
             System.err.println("Start abgebrochen: " + e.getMessage());
             System.exit(1);

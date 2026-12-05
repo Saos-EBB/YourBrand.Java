@@ -18,7 +18,7 @@ class HealthTest extends PostgresTest {
     @Test
     void healthReturnsStatusTenantAndVersion() throws Exception {
         TenantConfig cfg = tenant("test", List.of());
-        Kernel kernel = Kernel.start(cfg, secrets(), List.of());
+        Kernel kernel = Kernel.start(cfg, secrets(), crypto(), List.of());
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(
                     URI.create("http://localhost:" + kernel.port() + "/health")).build();

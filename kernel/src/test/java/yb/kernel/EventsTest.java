@@ -122,7 +122,7 @@ class EventsTest extends PostgresTest {
             });
             ctx.events().on(Stamped.class, (e, c) -> STAMPED.put(e.id(), e.at()));
         });
-        kernel = Kernel.start(tenant("events", List.of("testa", "testb")), secrets(), List.of(a, b), FAST);
+        kernel = Kernel.start(tenant("events", List.of("testa", "testb")), secrets(), crypto(), List.of(a, b), FAST);
     }
 
     @AfterAll

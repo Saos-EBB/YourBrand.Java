@@ -57,7 +57,7 @@ class WsRoomsTest extends PostgresTest {
             }
             return Set.of("testslow:x");
         }));
-        kernel = Kernel.start(tenant("wsrooms", List.of("testauth", "testroom", "testbroken", "testslow")), secrets(),
+        kernel = Kernel.start(tenant("wsrooms", List.of("testauth", "testroom", "testbroken", "testslow")), secrets(), crypto(),
                 List.of(auth, room, broken, slow));
         http = HttpClient.newHttpClient();
         hub = kernel.webSockets().forModule("testroom");
