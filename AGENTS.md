@@ -27,6 +27,7 @@ kernel/src/main/resources/static/kernel/ app.js, base.css (theme.css wird erzeug
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + en
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
+mod-legal/             yb.mod.legal – Dokumente (terms/privacy/imprint, versioniert), Einwilligungen (nur anhängen), Seiten /legal/*
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
@@ -227,6 +228,22 @@ ctx.route(HandlerType.POST, "/demo/greet", RouteClass.NORMAL, Access.PUBLIC, c -
 - Prod nutzt vorübersetzte Templates (`jte-maven-plugin`, im Modul-POM `<plugin>` ohne Version eintragen). Dev: `"http": {"devTemplates": true}` lädt `kernel/src/main/jte` und `mod-<name>/src/main/jte` aus dem Arbeitsordner (Repo-Root) neu, braucht das JDK und ist **nur im Mandanten `dev` erlaubt** (jeder andere Slug ist ein Startfehler der Config). Die übersetzten Klassen liegen in einem Temp-Ordner des Systems, den ein Shutdown-Hook rekursiv löscht.
 - `/` (Startseite) und `/static/…` gehören dem Kernel und sind für Module reserviert. Die Startseite läuft wie eine Modul-Route durch den LoadGuard (LIGHT) und den Resolver. Fehlerseiten rufen den Resolver nie auf (unbekannte Pfade, 429, 503 zeigen nur die öffentliche Navigation), sie nutzen nur einen schon gesetzten Principal.
 - `ctx.nav`-Pfade: `^/([A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*)?$`, ohne `//`, `.` und `..`.
+
+## Rechtliches (Modul legal)
+
+Dokumente liegen in `tenants/<slug>/legal/<kind>.<lang>.md` (`terms`, `privacy`, `imprint`, je Sprache aus `texts.languages`). Beim Start legt `legal` bei geändertem SHA-256 eine neue Version an. Ohne `terms` und `privacy` in der Standardsprache startet es nicht (Mandant `dev`: Platzhalter). `imprint` darf fehlen (Seite 404). Seiten `/legal/terms|privacy|imprint` zeigen Text, Version und Datum.
+
+Für auth (Registrierung) bietet `legal` zwei DB-Ports. Wer sie nutzt: `requires()` oder `uses()` mit `legal` und in `dbUses()`:
+
+```java
+Set.of("legal.current_versions()", "legal.record_consent(uuid, text[])")
+// in der tx des Registrierens, unter der Rolle des Aufrufers:
+// SELECT legal.record_consent(?, ?)   -- (userId, Array ['terms','privacy'])
+```
+
+- `record_consent` trägt für jede `kind` die aktuelle Version der Standardsprache ein, in der tx des Aufrufers. Unbekannte `kind`, `kind` ohne Dokument, NULL-User oder leere Liste werfen, dann wird nichts geschrieben.
+- `current_versions()` liefert `(kind, version)` der Standardsprache, z. B. um zu prüfen, ob ein User zustimmen muss.
+- `legal.consents` ist nur zum Anhängen und bleibt bei der DSGVO-Löschung stehen (Nachweis, Art. 7 Abs. 1).
 
 ## Texte
 
