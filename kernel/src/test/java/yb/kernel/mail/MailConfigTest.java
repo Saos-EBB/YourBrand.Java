@@ -130,7 +130,7 @@ class MailConfigTest {
         TenantConfig base = ConfigLoader.load(VALID);
         TenantConfig cfg = new TenantConfig("prod", base.name(), base.http(),
                 new TenantConfig.Db("jdbc:postgresql://127.0.0.1:1/none", 1, 1000), base.jobs(), base.ws(),
-                base.texts(), List.of(), Map.of(), new TenantConfig.Mail("log", "noreply@localhost"));
+                base.texts(), List.of(), Map.of(), new TenantConfig.Mail("log", "noreply@localhost"), null);
         Crypto crypto = Crypto.fromEnv(Map.of(
                 Crypto.ENV_KEYS, "1:" + Base64.getEncoder().encodeToString(new byte[32]),
                 Crypto.ENV_ACTIVE, "1",

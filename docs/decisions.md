@@ -1,5 +1,18 @@
 # Entscheidungen
 
+## 2026-12-05 — Storage: Pfad-Schutz in LocalDiskStorage
+Module geben Keys nicht frei, sie bauen sie selbst als `<modul>/…`. Der Port prüft jeden Key gegen eine Whitelist-Regex und bindet ihn an das Präfix des Moduls, das `ctx.storage()` aufruft. Eine Blacklist für `..` und Sonderzeichen wäre schwächer, denn jede vergessene Zeichenklasse wäre ein Loch. So kann ein Modul auch mit einem bösartigen Key nicht in den Bereich eines anderen schreiben.
+
+Die Whitelist allein reicht nicht. `LocalDiskStorage` löst den Zielpfad auf, normalisiert ihn und prüft mit `startsWith`, dass er unter dem Root liegt. Symlinks im Pfad würden das umgehen. Deshalb prüft der Port jede Komponente einzeln mit `NOFOLLOW_LINKS`, denn `NOFOLLOW_LINKS` gilt nur für die letzte Komponente, ein Link in der Mitte fiele sonst durch. Verzeichnisse legt der Port selbst an, Komponente für Komponente mit 0700. `createDirectories` folgt Links und wird deshalb nicht benutzt.
+
+Geschrieben wird über eine Temp-Datei im selben Verzeichnis: schreiben, fsync, dann `ATOMIC_MOVE`. `rename(2)` ersetzt einen Link am Ziel, ohne ihm zu folgen. Ein direktes Schreiben würde ihm folgen. Die Größe zählt der Port beim Kopieren mit, statt den Angaben des Moduls blind zu vertrauen, und der Zähler ist überlaufsicher. Passt sie nicht, bleibt das Ziel unberührt.
+
+Ein Restrisiko bleibt: Zwischen Prüfung und Zugriff kann ein anderer Prozess Pfade umbiegen (TOCTOU). In reinem Java lässt sich das nicht vollständig schließen. Deshalb muss der Root nur für den App-User schreibbar sein. Das ist eine Betriebsvorgabe und steht in AGENTS.md.
+
+Die Modulnamen `http`, `ws` und `storage` sind reserviert, weil der Kernel die Text-Präfixe `http.`, `ws.` und `storage.` besitzt. Ein Modul mit diesem Namen könnte sonst Kernel-Texte überschreiben.
+
+Eine `maxBytes`-Konfiguration gibt es nicht, sie stand nicht im Handoff. Das Modul begrenzt die Größe selbst, etwa gegen `http.maxRequestBytes`. Der Storage hat bewusst keine Obergrenze. Später kommt RustFS oder S3 hinter denselben Port, ohne dass Module sich ändern.
+
 ## 2026-12-05 — Mail: Port mit LogMail, in Prod verboten
 Mail ist ein Port (`Mail` mit `send(MailMessage)`), und Module rufen nur `ctx.mail()` auf. Welche Implementierung läuft, steht in `mail.type` der `tenant.json`. Ein SMTP-Versand kommt später als neue Implementierung, ohne dass Module sich ändern. Bisher gibt es nur `LogMail`, der die Mail ins Log schreibt und nichts verschickt. Er ist ausschließlich für den Mandanten `dev` erlaubt. Jeder andere Mandant mit `type: log` scheitert beim Start, und zwar ganz vorn, bevor eine Migration läuft oder die DB angefasst wird. So geht kein Mandant live, der Mails nur ins Log schreibt, und niemand bemerkt es erst, wenn Kunden keine Mails bekommen.
 

@@ -14,8 +14,9 @@ public final class ModuleLoader {
 
     /** Gültiger unquotierter Postgres-Bezeichner: der Name wird Schema, Rolle und Migrations-Ordner. */
     public static final Pattern NAME = Pattern.compile("^[a-z][a-z0-9_]{1,30}$");
-    /** {@code kernel} ist das Kernel-Schema, {@code user} das Präfix der WS-Räume {@code user:<uuid>}. */
-    private static final Set<String> RESERVED = Set.of("kernel", "user");
+    /** {@code kernel} ist das Kernel-Schema, {@code user} das Präfix der WS-Räume {@code user:<uuid>}, {@code http}, {@code ws} und {@code storage}
+     * sind Text-Präfixe des Kernels. */
+    private static final Set<String> RESERVED = Set.of("kernel", "user", "http", "ws", "storage");
 
     private ModuleLoader() {
     }

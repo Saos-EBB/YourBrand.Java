@@ -20,6 +20,7 @@ import yb.kernel.jobs.OneTimeJob;
 import yb.kernel.jobs.RecurringJob;
 import yb.kernel.mail.Mail;
 import yb.kernel.settings.ModuleSettings;
+import yb.kernel.storage.Storage;
 import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
 import yb.kernel.ws.WebSockets;
@@ -53,19 +54,21 @@ public final class ModuleContext {
     private final Crypto crypto;
     private final GdprRegistry gdpr;
     private final Mail mail;
+    private final Storage storage;
 
-    /** Ohne GDPR und Mail (Tests): {@link #gdpr} und {@link #mail} werfen dann eine {@link ModuleException}. */
+    /** Ohne GDPR, Mail und Storage (Tests): {@link #gdpr}, {@link #mail} und {@link #storage} werfen dann eine {@link ModuleException}. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
                          Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto) {
-        this(moduleName, config, ports, db, routes, jobs, events, webSockets, texts, settings, crypto, null, null);
+        this(moduleName, config, ports, db, routes, jobs, events, webSockets, texts, settings, crypto, null, null, null);
     }
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
                          Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto,
-                         GdprRegistry gdpr, Mail mail) {
+                         GdprRegistry gdpr, Mail mail, Storage storage) {
         this.gdpr = gdpr;
         this.mail = mail;
+        this.storage = storage;
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -193,6 +196,14 @@ public final class ModuleContext {
             throw new ModuleException("Modul '" + moduleName + "' nutzt ctx.mail(), aber es gibt kein mail in tenant.json");
         }
         return mail;
+    }
+
+    /** Dateiablage, an dieses Modul gebunden (Keys beginnen mit {@code <modul>/}). Braucht {@code storage} in tenant.json. */
+    public Storage storage() {
+        if (storage == null) {
+            throw new ModuleException("Modul '" + moduleName + "': kein storage in tenant.json konfiguriert");
+        }
+        return storage;
     }
 
     public <P> void provide(Class<P> port, P impl) {
