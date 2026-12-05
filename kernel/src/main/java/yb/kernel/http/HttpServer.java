@@ -5,6 +5,7 @@ import io.javalin.Javalin;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.ContentType;
 import io.javalin.http.Context;
+import io.javalin.http.HttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yb.kernel.config.TenantConfig;
@@ -34,31 +35,48 @@ public final class HttpServer {
 
             config.routes.before(HttpServer::securityHeaders);
             config.routes.exception(ApiError.class, (e, ctx) -> problem(ctx, e.status(), e.code(), null));
+            config.routes.exception(HttpResponseException.class, HttpServer::javalinResponse);
             config.routes.exception(Exception.class, (e, ctx) -> {
                 String logId = UUID.randomUUID().toString();
                 LOG.error("Unerwarteter Fehler bei {} {}, logId={}", ctx.method(), ctx.path(), logId, e);
                 problem(ctx, 500, "http.internal", logId);
             });
-            // Javalin meldet 404, 405 und 413 selbst. Ein ApiError mit demselben Status bleibt unangetastet.
-            config.routes.error(404, ctx -> problemUnlessSet(ctx, "http.not_found"));
-            config.routes.error(405, ctx -> problemUnlessSet(ctx, "http.method_not_allowed"));
-            config.routes.error(413, ctx -> problemUnlessSet(ctx, "http.too_large"));
 
             routes.accept(config.routes);
         }).start();
+    }
+
+    /**
+     * Javalins eigene Antwort-Exceptions: die eigenen 404/405/413 (unbekannter Pfad, falsche Methode, Body zu groß)
+     * und alles, was ein Handler wirft (BadRequestResponse usw.). Ihre Message kann Nutzereingaben enthalten
+     * und geht deshalb nur auf DEBUG ins Log, nie in die Antwort. Unter 400 (Redirects usw.) nur der Status.
+     */
+    private static void javalinResponse(HttpResponseException e, Context ctx) {
+        LOG.debug("{} {}: {} {}", ctx.method(), ctx.path(), e.getStatus(), e.getMessage());
+        if (e.getStatus() < 400) {
+            ctx.status(e.getStatus());
+            return;
+        }
+        problem(ctx, e.getStatus(), codeFor(e.getStatus()), null);
+    }
+
+    private static String codeFor(int status) {
+        return switch (status) {
+            case 400 -> "http.bad_request";
+            case 401 -> "http.unauthorized";
+            case 403 -> "http.forbidden";
+            case 404 -> "http.not_found";
+            case 405 -> "http.method_not_allowed";
+            case 409 -> "http.conflict";
+            case 413 -> "http.too_large";
+            default -> "http.status_" + status;
+        };
     }
 
     private static void securityHeaders(Context ctx) {
         ctx.header("X-Content-Type-Options", "nosniff");
         ctx.header("Referrer-Policy", "no-referrer");
         ctx.header("X-Frame-Options", "DENY");
-    }
-
-    private static void problemUnlessSet(Context ctx, String code) {
-        String current = ctx.res().getContentType();
-        if (current == null || !current.startsWith(ContentType.APPLICATION_PROBLEM_JSON.getMimeType())) {
-            problem(ctx, ctx.statusCode(), code, null);
-        }
     }
 
     private static void problem(Context ctx, int status, String code, String logId) {

@@ -9,6 +9,7 @@ import yb.kernel.db.Db;
 import yb.kernel.db.Migrator;
 import yb.kernel.db.ModuleDb;
 import yb.kernel.http.HttpServer;
+import yb.kernel.http.ModuleRoutes;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
@@ -43,9 +44,9 @@ public final class Kernel {
         Migrator.run(cfg.db().url(), secrets, names);
         Db db = Db.open(cfg.slug(), cfg.db(), secrets, names);
         try {
-            startModules(modules, cfg, db);
+            ModuleRoutes routes = startModules(modules, cfg, db);
             String version = version();
-            Javalin app = startHttp(cfg, db, version, names);
+            Javalin app = startHttp(cfg, db, version, names, routes);
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
             return new Kernel(app, db);
         } catch (RuntimeException e) {
@@ -54,25 +55,31 @@ public final class Kernel {
         }
     }
 
-    private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules) {
-        return HttpServer.start(cfg.http(), routes -> routes.get("/health", ctx -> {
-            boolean dbOk = db.ping();
-            String state = dbOk ? "ok" : "down";
-            ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
-        }));
+    private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules,
+                                     ModuleRoutes moduleRoutes) {
+        return HttpServer.start(cfg.http(), routes -> {
+            routes.get(ModuleRoutes.HEALTH, ctx -> {
+                boolean dbOk = db.ping();
+                String state = dbOk ? "ok" : "down";
+                ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
+            });
+            moduleRoutes.install(routes);
+        });
     }
 
-    /** Startet die Module in Reihenfolge. Wirft eins, bricht der Start ab. */
-    private static void startModules(List<Module> modules, TenantConfig cfg, Db db) {
+    /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
+    private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db) {
         Ports ports = new Ports();
+        ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name())));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);
             }
         }
+        return routes;
     }
 
     /** Erst HTTP, dann alle Pools. */
