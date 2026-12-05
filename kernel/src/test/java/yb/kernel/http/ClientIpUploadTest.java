@@ -178,6 +178,20 @@ class ClientIpUploadTest {
     }
 
     @Test
+    void formWithoutAnyLengthHeaderIs413() throws Exception {
+        // wie HTTP/2: weder Content-Length noch Transfer-Encoding, aber ein Form-Content-Type
+        for (String ct : List.of("multipart/form-data; boundary=x", "Application/X-WWW-Form-Urlencoded")) {
+            try (java.net.Socket s = new java.net.Socket("127.0.0.1", trusted.port())) {
+                s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: " + ct
+                        + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                String status = new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII)
+                        .lines().findFirst().orElse("");
+                assertEquals("HTTP/1.1 413 Payload Too Large", status, ct);
+            }
+        }
+    }
+
+    @Test
     void readerIsLimited() throws Exception {
         // Reader über den begrenzten Stream: über dem Limit gibt es 413 statt einer Antwort
         assertEquals(200, post(trusted, "/reader", sized(100)).statusCode());

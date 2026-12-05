@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -174,11 +175,20 @@ public final class ModuleRoutes {
             if (limit instanceof BodyLimitFilter.Limit l) {
                 l.max = r.uploadMax();
             }
-        } else if (len > maxRequestBytes
-                || (len < 0 && ctx.req().getHeader("Transfer-Encoding") != null)) {
-            // Chunked ohne Länge: Form- und Multipart-Parsing von Jetty läuft am Filter vorbei, also gar nicht erst.
+        } else if (len > maxRequestBytes || (len < 0 && (ctx.req().getHeader("Transfer-Encoding") != null
+                || isFormOrMultipart(ctx.req().getContentType())))) {
+            // Ohne Länge: Form- und Multipart-Parsing von Jetty läuft am Filter vorbei, also gar nicht erst.
+            // HTTP/2 hat kein Transfer-Encoding, deshalb zusätzlich über den Content-Type.
             throw new ApiError(413, "http.too_large");
         }
+    }
+
+    private static boolean isFormOrMultipart(String contentType) {
+        if (contentType == null) {
+            return false;
+        }
+        String ct = contentType.strip().toLowerCase(Locale.ROOT);
+        return ct.startsWith("multipart/") || ct.startsWith("application/x-www-form-urlencoded");
     }
 
     private static void checkAccess(Access access, Optional<Principal> principal) {
