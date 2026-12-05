@@ -18,6 +18,7 @@ import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
 import yb.kernel.module.ModuleLoader;
 import yb.kernel.module.Ports;
+import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
 import yb.kernel.ws.WebSockets;
 
@@ -78,7 +79,9 @@ public final class Kernel {
         WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins(), texts);
         try {
             Events events = new Events(jobs, db, names);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts);
+            Settings settings = new Settings(db);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings);
+            settings.start();
             events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
             String version = version();
@@ -108,12 +111,12 @@ public final class Kernel {
 
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
-                                             Events events, WebSockets ws, Texts texts) {
+                                             Events events, WebSockets ws, Texts texts, Settings settings) {
         Ports ports = new Ports();
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);

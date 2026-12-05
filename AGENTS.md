@@ -13,6 +13,7 @@ kernel/                yb.kernel – Bibliothek
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
   jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
   events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
+  settings/            Settings (kernel.settings, Cache 5 s, Audit per Trigger), ModuleSettings
   texts/               Texts (Texte pro Modul und Sprache, Overrides pro Mandant, Platzhalter {0})
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
@@ -162,16 +163,32 @@ String text = ctx.texts().get("de", "chat.greeting", name, count);
 - Overrides pro Mandant: `tenants/<slug>/texts/<sprache>.properties` (neben der `tenant.json`) überschreibt einzelne Keys. Ein Override für einen Key, den es in der Standardsprache nicht gibt, wird ignoriert, mit Warnung (Tippfehler).
 - Der `title` in problem+json und im WS-Fehler-Frame ist der Text zum `code` in der Standardsprache. Für eigene `ApiError`-Codes also einen Text anlegen, sonst ist der `title` der Code.
 
+## Settings
+
+Live änderbare Einstellungen eines Moduls, in `kernel.settings` (pro Modul und Name eine Zeile, Wert als JSON). Deklariert wird in `start(ctx)`:
+
+```java
+ctx.setting("max_upload_mb", Integer.class, 10);
+
+int max = ctx.settings().get("max_upload_mb");        // DB-Wert oder Default, 5 s gecacht
+ctx.settings().set("max_upload_mb", 20, adminUserId);  // eigene tx, Audit per Trigger
+```
+
+- Name: `^[a-z][a-z0-9_.]{1,60}$`, je Modul einmal. Typ: alles, was Jackson (de)serialisieren kann, Default nicht null.
+- `get` liest über den Kernel-Pool, deshalb geht es auch innerhalb von `db().tx(...)`. Ein undeklarierter Name ist eine `ModuleException`. Passt der Wert in der DB nicht zum Typ, gibt es eine Warnung und den Default.
+- `set` öffnet eine **eigene** tx des Moduls, also nicht innerhalb von `db().tx(...)` aufrufen (tx in tx). Danach sieht dieselbe JVM den neuen Wert sofort, eine andere nach höchstens 5 s.
+- Jede Änderung, auch ein direktes `UPDATE` des Moduls, landet per Trigger in `kernel.settings_audit` (`old`, `new`, `by` = `updated_by`). Module haben darauf keine Rechte.
+
 ## Migrationen und DB-Zugriff
 
-**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` dient dem Health-Check und betreibt den Job-Scheduler: Er hat `CONNECT`, `USAGE` auf Schema `kernel` und volle Rechte auf `kernel.scheduled_tasks`, sonst nichts. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
+**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` dient dem Health-Check und betreibt den Job-Scheduler: Er hat `CONNECT`, `USAGE` auf Schema `kernel`, volle Rechte auf `kernel.scheduled_tasks` und `SELECT` auf `kernel.settings`, sonst nichts. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
 
 - Dateien: `src/main/resources/db/<modul>/001.sql`, `002.sql`, … **ohne Lücken**. Der Migrator hört bei der ersten fehlenden Nummer auf.
 - Die erste Zeile ist ein Kommentar mit der Beschreibung: `-- legt Tabelle x an`.
 - Eine angewendete Datei **nie ändern**, sondern eine neue anlegen. Weicht die Checksumme ab, startet der Kernel nicht.
 - Jede Migration läuft mit `search_path` auf das eigene Schema. Tabellen gehören `yb_migrator`.
 - Jeder Zugriff wird per explizitem `GRANT … TO <modul>` an die Modul-Rolle vergeben, sonst hat das Modul keinen.
-- Vom Kernel bekommt jede Modul-Rolle nur `USAGE` auf Schema `kernel` und `SELECT, INSERT` auf `kernel.scheduled_tasks`. Dort lässt RLS nur Zeilen mit dem eigenen Präfix zu. `kernel.current_user_id()` ist für alle ausführbar.
+- Vom Kernel bekommt jede Modul-Rolle nur `USAGE` auf Schema `kernel`, `SELECT, INSERT` auf `kernel.scheduled_tasks` und `SELECT, INSERT, UPDATE` auf `kernel.settings`. In beiden Tabellen lässt RLS nur die eigenen Zeilen zu. Auf `kernel.settings_audit` hat kein Modul Rechte. `kernel.current_user_id()` ist für alle ausführbar.
 - Daten nur über `ctx.db().tx(user, c -> …)`. Das läuft auf dem Pool des Moduls und setzt `app.user_id` (lesbar über `kernel.current_user_id()`). Ein tx in einem tx ist ein Fehler.
 
 ## Regeln
