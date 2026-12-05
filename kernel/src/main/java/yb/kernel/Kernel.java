@@ -20,6 +20,7 @@ import yb.kernel.module.ModuleLoader;
 import yb.kernel.module.Ports;
 import yb.kernel.ws.WebSockets;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.ServiceLoader;
 
@@ -32,6 +33,9 @@ public final class Kernel {
     private final Jobs jobs;
     private final Db db;
     private final WebSockets ws;
+
+    /** So lange wartet stop(), bis die Clients den Close-Frame beantwortet haben. */
+    private static final Duration WS_CLOSE_WAIT = Duration.ofSeconds(2);
 
     private Kernel(Javalin app, Jobs jobs, Db db, WebSockets ws) {
         this.app = app;
@@ -57,9 +61,9 @@ public final class Kernel {
         Migrator.run(cfg.db().url(), secrets, names);
         Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());
         Jobs jobs = new Jobs();
+        WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins());
         try {
             Events events = new Events(jobs, db, names);
-            WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins());
             ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws);
             events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
@@ -68,6 +72,7 @@ public final class Kernel {
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
             return new Kernel(app, jobs, db, ws);
         } catch (RuntimeException e) {
+            ws.closeAll(Duration.ZERO); // stoppt den Ping-Thread, falls HTTP danach scheiterte
             jobs.stop();
             db.close();
             throw e;
@@ -103,8 +108,19 @@ public final class Kernel {
         return routes;
     }
 
-    /** Erst HTTP, dann der Scheduler (laufende Jobs dürfen kurz zu Ende laufen), dann alle Pools. */
+    /**
+     * Erst die WebSocket-Verbindungen (1012, die Clients verbinden sich neu), dann HTTP, dann der Scheduler
+     * (laufende Jobs dürfen kurz zu Ende laufen), dann alle Pools.
+     */
     public void stop() {
+        try {
+            ws.closeAll(WS_CLOSE_WAIT);
+        } finally {
+            stopHttpJobsDb();
+        }
+    }
+
+    private void stopHttpJobsDb() {
         try {
             app.stop();
         } finally {

@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — feat(ws): 1012 beim Shutdown
+**Was:** `Kernel.stop()` ruft vor HTTP `WebSockets.closeAll`: alle Verbindungen mit 1012, danach keine neuen (503 `ws.restarting`, bei einem Wettlauf Close 1012), höchstens 2 s Warten auf die Clients. Nach dem Review statt Javalins automatischer Pings ein eigener Ping-Thread, der stumme Verbindungen nach dem Idle-Timeout schließt (Javalins Pings hätten den Idle-Timer immer wieder zurückgesetzt). `WsShutdownTest`: `stop()` → beide Clients bekommen 1012 (ohne `closeAll` 1006), nach `closeAll` 503, stummer Client wird geschlossen. `ws.maxMessagesPerSecond` mindestens 5, weil Pongs mitzählen.
+**Nicht gebaut:** kein eigenes Ping-Intervall in der Config, kein Draining laufender Handler.
+
 ## 2026-12-05 — feat(ws): Räume aus den Modulen, publish, join/leave, disconnect
 **Was:** `ctx.rooms(user -> Set<String>)` wird bei jeder Verbindung für jedes Modul aufgerufen, dazu `user:<uuid>`. Fremdes Präfix → verworfen mit Warnung, Exception → Verbindung ohne diese Räume, Log mit `logId`. `ctx.wsHub()` mit `publish`, `join`, `leave`, `disconnect`. Raum-Map ohne leere Räume. Modulname `user` reserviert. `mod-demo`: `demo.echo` und `demo:all`. `WsRoomsTest` und `DemoModuleTest`. Nach dem Review: `user:<uuid>` sofort bei der Anmeldung, `leave` während `rooms` bleibt wirksam, ein Sendefehler bricht `publish` nicht ab.
 **Nicht gebaut:** kein Broker, keine Persistenz von Nachrichten oder Räumen, keine Liste der Räume für Module, kein Limit für ausgehende Frames.
