@@ -156,7 +156,8 @@ String text = ctx.texts().get("de", "chat.greeting", name, count);
 ```
 
 - **Key-Präfix:** Jeder Key beginnt mit dem eigenen Modulnamen (`chat.`), sonst Startfehler. Der Kernel vergibt `http.`, `ws.` und `kernel.`. Derselbe Key aus zwei Quellen ist ein Startfehler.
-- **Kein `MessageFormat`:** Platzhalter `{0}`, `{1}` … ersetzt der Kernel selbst. Apostrophe bleiben, wie sie sind. Ein Platzhalter ohne Argument bleibt stehen.
+- **Kein `MessageFormat`:** Platzhalter `{0}`, `{1}` … ersetzt der Kernel selbst. Apostrophe bleiben, wie sie sind. Ein Platzhalter ohne Argument bleibt stehen, ohne `args` kommt der Text unverändert.
+- Sprachen sind zwei Kleinbuchstaben (`de`, `en`), keine Regionen wie `en-GB`. Jede Datei liegt genau einmal im Classpath, sonst Startfehler. Das Modul liest seine Texte über seinen eigenen ClassLoader.
 - Fehlt ein Key in einer Sprache, kommt der Text der Standardsprache (`texts.default`). Fehlt er auch dort, kommt der Key selbst, mit einer Warnung pro Key. Ein Key, der in einer Sprache steht, aber nicht in der Standardsprache, ist ein Startfehler. Fehlende Keys pro Sprache gibt es beim Start als eine Warnung pro Sprache.
 - Overrides pro Mandant: `tenants/<slug>/texts/<sprache>.properties` (neben der `tenant.json`) überschreibt einzelne Keys. Ein Override für einen Key, den es in der Standardsprache nicht gibt, wird ignoriert, mit Warnung (Tippfehler).
 - Der `title` in problem+json und im WS-Fehler-Frame ist der Text zum `code` in der Standardsprache. Für eigene `ApiError`-Codes also einen Text anlegen, sonst ist der `title` der Code.

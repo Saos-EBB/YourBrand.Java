@@ -31,7 +31,7 @@ class HttpServerTest {
     private static final String SECRET = "geheimer-text-4711";
 
     /** Nur die Kernel-Texte, Standardsprache de. */
-    static final Texts TEXTS = Texts.load(HttpServerTest.class.getClassLoader(), List.of(),
+    static final Texts TEXTS = Texts.load(Map.of(),
             new TenantConfig.Texts("de", List.of("de", "en")), null);
 
     private static Javalin app;

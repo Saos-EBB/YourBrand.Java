@@ -22,6 +22,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -48,7 +49,7 @@ class DemoModuleTest {
     static void start() {
         ModuleRoutes routes = new ModuleRoutes();
         Jobs jobs = new Jobs();
-        Texts texts = Texts.load(DemoModuleTest.class.getClassLoader(), List.of("demo"),
+        Texts texts = Texts.load(Map.of("demo", DemoModule.class.getClassLoader()),
                 new TenantConfig.Texts("de", List.of("de", "en")), null);
         ws = new WebSockets(WS, List.of(ORIGIN), texts);
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");

@@ -73,7 +73,7 @@ public abstract class PostgresTest {
         return KERNEL_TEXTS.get("de", code);
     }
 
-    private static final Texts KERNEL_TEXTS = Texts.load(PostgresTest.class.getClassLoader(), List.of(), TEXTS, null);
+    private static final Texts KERNEL_TEXTS = Texts.load(Map.of(), TEXTS, null);
 
     protected static Connection connectAs(String user, String password) throws SQLException {
         return DriverManager.getConnection(PG.getJdbcUrl(), user, password);

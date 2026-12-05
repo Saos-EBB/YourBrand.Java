@@ -23,7 +23,9 @@ import yb.kernel.ws.WebSockets;
 
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.ServiceLoader;
 
 /** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, Scheduler starten, HTTP starten. */
@@ -66,8 +68,9 @@ public final class Kernel {
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
         List<String> names = modules.stream().map(Module::name).toList();
         // Vor der DB: ein Fehler in den Texten bricht den Start ab, ohne dass migriert wurde.
-        Texts texts = Texts.load(Kernel.class.getClassLoader(), names, cfg.texts(),
-                tenantDir == null ? null : tenantDir.resolve("texts"));
+        Map<String, ClassLoader> loaders = new LinkedHashMap<>();
+        modules.forEach(m -> loaders.put(m.name(), m.getClass().getClassLoader()));
+        Texts texts = Texts.load(loaders, cfg.texts(), tenantDir == null ? null : tenantDir.resolve("texts"));
 
         Migrator.run(cfg.db().url(), secrets, names);
         Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());

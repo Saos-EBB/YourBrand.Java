@@ -16,7 +16,11 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -125,7 +129,7 @@ class TextsTest {
 
     @Test
     void formatOnlyReplacesNumericPlaceholders() {
-        assertEquals("a {x} {} {-1} b", Texts.format("a {x} {} {-1} {0}", "b"));
+        assertEquals("a {x} {} {-1} {00} {01} b", Texts.format("a {x} {} {-1} {00} {01} {0}", "b"));
         assertEquals("{0", Texts.format("{0", "b"));
         assertEquals("$1\\", Texts.format("{0}", "$1\\"));
     }
@@ -140,9 +144,70 @@ class TextsTest {
         assertTrue(e.getMessage().contains("Text-Key http.x ist doppelt: 'kernel' und 'http'"), e.getMessage());
     }
 
+    @Test
+    void sameFileTwiceOnClasspathFailsStart() throws Exception {
+        Path a = Files.createDirectories(dir.resolve("a/texts/chat"));
+        Path b = Files.createDirectories(dir.resolve("b/texts/chat"));
+        Files.writeString(a.resolve("de.properties"), "chat.a=A\n");
+        Files.writeString(b.resolve("de.properties"), "chat.a=B\n");
+        try (URLClassLoader loader = new URLClassLoader(
+                new URL[]{dir.resolve("a").toUri().toURL(), dir.resolve("b").toUri().toURL()}, null)) {
+            ModuleException e = assertThrows(ModuleException.class,
+                    () -> Texts.load(loader, Map.of("chat", loader), DE_EN, null));
+            assertTrue(e.getMessage().contains("texts/chat/de.properties liegen mehrfach im Classpath"), e.getMessage());
+        }
+    }
+
+    @Test
+    void overrideFilesForUnknownLanguageOrWithoutSuffixWarn() throws Exception {
+        write("texts/chat/de.properties", "chat.a=A\n");
+        Path overrides = Files.createDirectories(dir.resolve("tenant/texts"));
+        Files.writeString(overrides.resolve("fr.properties"), "chat.a=Le A\n");
+        Files.writeString(overrides.resolve("de.property"), "chat.a=Tippfehler\n");
+
+        Texts texts = load(List.of("chat"), overrides);
+
+        assertEquals("A", texts.get("de", "chat.a"));
+        assertTrue(warnings().stream().anyMatch(w -> w.contains("Sprache 'fr' steht nicht in texts.languages")),
+                warnings().toString());
+        assertTrue(warnings().stream().anyMatch(w -> w.contains("de.property endet nicht auf .properties")),
+                warnings().toString());
+    }
+
+    @Test
+    void nullLanguageMeansDefault() throws Exception {
+        write("texts/chat/de.properties", "chat.a=A\n");
+        write("texts/chat/en.properties", "chat.a=A-en\n");
+
+        assertEquals("A", load(List.of("chat"), null).get(null, "chat.a"));
+    }
+
+    /** Die echten Kernel-Texte: de und en haben dieselben Keys, und jeder Code, den der Kernel ausgibt, hat einen Text. */
+    @Test
+    void kernelTextsCoverAllCodesInBothLanguages() throws Exception {
+        Set<String> de = keys("texts/kernel/de.properties");
+        Set<String> en = keys("texts/kernel/en.properties");
+        assertEquals(de, en);
+        assertTrue(de.containsAll(Set.of("http.bad_request", "http.unauthorized", "http.forbidden", "http.not_found",
+                "http.method_not_allowed", "http.conflict", "http.too_large", "http.internal", "http.overloaded",
+                "ws.origin_forbidden", "ws.too_many_connections", "ws.restarting", "ws.bad_message", "ws.unknown_type",
+                "ws.internal", "ws.rate_limited", "ws.text_only", "ws.disconnected", "ws.idle")), de.toString());
+        Texts.load(Map.of(), DE_EN, null); // lädt ohne Fehler
+    }
+
+    private static Set<String> keys(String resource) throws Exception {
+        Properties p = new Properties();
+        try (var in = Texts.class.getClassLoader().getResourceAsStream(resource)) {
+            p.load(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
+        }
+        return p.stringPropertyNames();
+    }
+
     private Texts load(List<String> modules, Path overrides) throws Exception {
         try (URLClassLoader loader = new URLClassLoader(new URL[]{dir.resolve("cp").toUri().toURL()}, null)) {
-            return Texts.load(loader, modules, DE_EN, overrides);
+            Map<String, ClassLoader> loaders = new LinkedHashMap<>();
+            modules.forEach(m -> loaders.put(m, loader));
+            return Texts.load(loader, loaders, DE_EN, overrides);
         }
     }
 

@@ -1,7 +1,7 @@
 # Build-Log
 
 ## 2026-12-05 — feat(texts): Texte pro Modul mit Overrides pro Mandant
-**Was:** `Texts` lädt `texts/<quelle>/<sprache>.properties` für Kernel und Module, prüft Präfix, Doppelte und die Vollständigkeit der Standardsprache, wendet `tenants/<slug>/texts/` an (über das neue `Kernel.start(cfg, secrets, tenantDir)`). `get(lang, key, args…)` mit Fallback und eigenem `{n}`-Ersetzen. `tenant.json` hat `texts` als Pflichtfeld. Kernel-Texte für alle `http.*`- und `ws.*`-Codes in de und en. `title` in problem+json und im WS-Fehler-Frame aus den Texten. `ctx.texts()`. `TextsTest` und angepasste HTTP- und WS-Tests.
+**Was:** `Texts` lädt `texts/<quelle>/<sprache>.properties` für Kernel und Module, prüft Präfix, Doppelte und die Vollständigkeit der Standardsprache, wendet `tenants/<slug>/texts/` an (über das neue `Kernel.start(cfg, secrets, tenantDir)`). `get(lang, key, args…)` mit Fallback und eigenem `{n}`-Ersetzen. `tenant.json` hat `texts` als Pflichtfeld. Kernel-Texte für alle `http.*`- und `ws.*`-Codes in de und en. `title` in problem+json und im WS-Fehler-Frame aus den Texten. `ctx.texts()`. `TextsTest` und angepasste HTTP- und WS-Tests. Nach dem Review: ClassLoader pro Modul, dieselbe Datei zweimal im Classpath ist ein Startfehler, `null` als Sprache heißt Standardsprache, Platzhalter nur `{0}`–`{999}` ohne führende Null, Warnung für Override-Dateien ohne `.properties`, Test über die Vollständigkeit der Kernel-Texte.
 **Nicht gebaut:** kein `Accept-Language`, kein Plural, keine Zahl- oder Datumsformate, kein Neuladen zur Laufzeit, keine Texte für `mod-demo` (es hat keine eigenen Codes), keine Übernahme alter Übersetzungen, keine Texte für dynamische Codes wie `http.status_418`.
 
 ## 2026-12-05 — feat(ws): 1012 beim Shutdown
