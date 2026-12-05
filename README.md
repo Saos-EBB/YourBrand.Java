@@ -1,6 +1,33 @@
+[![CI](https://github.com/Saos-EBB/YourBrand.Java/actions/workflows/ci.yml/badge.svg)](https://github.com/Saos-EBB/YourBrand.Java/actions/workflows/ci.yml)
+
 # yb-java
 
-Java-Neubau von YourBrand: ein schlanker Kernel, der pro Mandant in einer eigenen JVM läuft, Module per `ServiceLoader` lädt und jedem Modul ein eigenes Postgres-Schema mit eigener Rolle gibt.
+Java-Neubau von YourBrand: ein schlanker Kernel, der pro Mandant in einer eigenen JVM läuft, Module per `ServiceLoader` lädt und jedem Modul ein eigenes Postgres-Schema mit eigener Rolle gibt. Jeder Mandant wählt Module, Texte und Theme in seiner [`tenant.json`](tenants/dev/tenant.json).
+
+**Stack:** Java 25 · Maven · Javalin 7 (Jetty 12, Virtual Threads) · jte · Postgres 19 · HikariCP · db-scheduler · Testcontainers
+
+**Kurzüberblick in 5 Minuten:** [docs/overview.md](docs/overview.md)
+
+## Module
+
+| Modul | Was es macht | Code | Doku |
+|---|---|---|---|
+| `ports` | nur Interfaces und Records (Ports, Event-Typen) | [`ports/`](ports/) | [AGENTS.md → Struktur](AGENTS.md#struktur) |
+| `kernel` | Start, HTTP, DB-Rollen und Migrationen, Jobs, Events, WebSocket, Seiten, Texte, Settings, DSGVO, Mail, Storage, Crypto | [`kernel/`](kernel/src/main/java/yb/kernel/) | [AGENTS.md](AGENTS.md#neues-modul-anlegen) |
+| `demo` | Vorlage für neue Module (Route, Seite, Job, WebSocket) | [`mod-demo/`](mod-demo/) | [AGENTS.md → Seiten anlegen](AGENTS.md#seiten-anlegen) |
+| `legal` | AGB, Datenschutz, Impressum versioniert, Einwilligungen nur anhängen | [`mod-legal/`](mod-legal/) | [AGENTS.md → Rechtliches](AGENTS.md#rechtliches-modul-legal) |
+| `auth` | Registrierung, Mail-Bestätigung, Login, Geräte, Sessions | [`mod-auth/`](mod-auth/) | [AGENTS.md → Modul auth](AGENTS.md#modul-auth) |
+| `app` | nur `Main`: Config laden, Kernel starten, baut `app.jar` | [`Main.java`](app/src/main/java/yb/app/Main.java) | – |
+
+Aktiv ist ein Modul, wenn es in `modules` der `tenant.json` steht.
+
+## Dokumentation
+
+- [docs/overview.md](docs/overview.md) — Kurzüberblick mit Fallen und Links
+- [AGENTS.md](AGENTS.md) — Regeln und Anleitungen für Module (Routen, Jobs, DB-Ports, Seiten …)
+- [docs/decisions.md](docs/decisions.md) — Entscheidungen mit Begründung
+- [docs/build-log.md](docs/build-log.md) — was wann gebaut wurde und was bewusst nicht
+- [docs/errors.md](docs/errors.md) — Fehler, die mehr als einen Versuch gekostet haben
 
 ## Voraussetzungen
 
@@ -39,7 +66,7 @@ mvn verify
 
 ```sh
 curl localhost:7070/health
-# {"status":"ok","tenant":"dev","version":"0.1.0-SNAPSHOT","modules":["demo"],"db":"ok"}
+# {"status":"ok","tenant":"dev","version":"0.1.0-SNAPSHOT","modules":["demo","legal","auth"],"db":"ok"}
 ```
 
 Ist die DB nicht erreichbar, antwortet `/health` mit 503 und `"db":"down"`.
