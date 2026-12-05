@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — docs: README nach dem Muster von YourBrand.0.1, Kurzüberblick docs/overview.md
+**Was:** Die README hat jetzt CI-Badge, Stack, eine Modultabelle mit Links auf Code und Doku und eine Doku-Liste. Neu ist `docs/overview.md`, ein Überblick, den man in 5 Minuten liest: Befehle, Aufbau, Fallen und Links. Er wird bei jeder sichtbaren Änderung nachgezogen (docmode).
+**Nicht gebaut:** kein Umschreiben von AGENTS.md oder decisions.md, keine englische Fassung.
+
 ## 2026-12-05 — feat(auth): Passwort-Reset, Konto-Seite, DSGVO-Export und -Löschung, Admin-Rolle
 **Was:** `db/auth/003.sql` (`UPDATE (role)` für `auth`, Trigger gegen Owner-Wechsel). `GET/POST /reset` (Job `auth.reset_request`, immer gleiche Antwort), `GET/POST /reset/confirm` (alle Sessions weg, `verified_at` gesetzt), `/account` mit Geräteliste und "Gerät abmelden" (löscht das Gerät, 404 bei fremdem), Passwort ändern (andere Sessions weg), `GET /account/export` (ZIP über `GdprService`), `POST /account/delete` (Owner nicht), `POST /account/admin` (nur Owner, `admin` vergeben und entziehen). Texte de + en, Nav "Konto". Hook (Export mit Geräten, Grabstein) war schon in PR A/B. Tests: `AuthAccountTest` (28) und `AuthAccountSpecTest` (22, vom Test-Autor). Angepasst: PR-A-Test zur `role`-Sperre (Owner-Eskalation, Owner ändern, `banned_until` bleiben gesperrt), Spaltenrecht-Test in `AuthLoginTest`, `StubLegal` mit GDPR-Hook.
 **Review-Fixes:** Limit pro IP und billige Token-Prüfung vor Argon2 bei `/reset/confirm`, eigenes Limit für Passwort ändern/Löschen, Admin-Ziel bestätigt und nicht gesperrt, Reset macht alle Tokens ungültig und löscht alle Geräte, Passwortänderung macht Reset-Tokens ungültig, Reset-Job ohne Giftjob und mit Freigabe des Limits, `delete_requested_at` sperrt nach der Löschanfrage, INSERT-Trigger gegen `admin`, Tests ohne `sleep` für "keine Mail".
