@@ -216,7 +216,8 @@ final class AccountRoutes {
                 try (PreparedStatement p = conn.prepareStatement(
                         "UPDATE auth.users SET role = ? WHERE lower(handle) = lower(?) AND deleted_at IS NULL AND role <> 'owner'"
                                 + ("admin".equals(role)
-                                        ? " AND verified_at IS NOT NULL AND (banned_until IS NULL OR banned_until <= now())" : ""))) {
+                                        ? " AND verified_at IS NOT NULL AND delete_requested_at IS NULL"
+                                                + " AND (banned_until IS NULL OR banned_until <= now())" : ""))) {
                     p.setString(1, role);
                     p.setString(2, handle);
                     return p.executeUpdate();

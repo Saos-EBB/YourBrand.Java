@@ -772,10 +772,12 @@ class AuthAccountTest extends PostgresTest {
         String unverified = user();
         String banned = user();
         String fine = user();
+        String leaving = user();
         exec("UPDATE auth.users SET verified_at = NULL WHERE handle = '" + unverified + "'");
+        exec("UPDATE auth.users SET delete_requested_at = now() WHERE handle = '" + leaving + "'");
         exec("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE handle = '" + banned + "'");
         Browser o = loggedIn(own);
-        for (String t : List.of(unverified, banned)) {
+        for (String t : List.of(unverified, banned, leaving)) {
             HttpResponse<String> r = o.post("/account/admin", Map.of("handle", t, "action", "grant"));
             assertEquals(400, r.statusCode(), t);
             assertEquals("auth.admin_invalid", code(r));

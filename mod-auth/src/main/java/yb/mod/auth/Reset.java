@@ -141,8 +141,9 @@ final class Reset {
         // Maßgeblich bleibt das atomare UPDATE ... RETURNING unten.
         boolean open = ctx.db().tx(null, conn -> {
             try (PreparedStatement p = conn.prepareStatement(
-                    "SELECT 1 FROM auth.tokens WHERE token_hash = ? AND purpose = 'reset' AND used_at IS NULL "
-                            + "AND expires_at > now()")) {
+                    "SELECT 1 FROM auth.tokens t JOIN auth.users u ON u.id = t.user_id WHERE t.token_hash = ? "
+                            + "AND t.purpose = 'reset' AND t.used_at IS NULL AND t.expires_at > now() "
+                            + "AND u.deleted_at IS NULL AND u.delete_requested_at IS NULL")) {
                 p.setBytes(1, tokenHash);
                 try (ResultSet rs = p.executeQuery()) {
                     return rs.next();
