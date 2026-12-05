@@ -133,6 +133,14 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>${surefire-plugin.version}</version>
+                    <configuration>
+                        <systemPropertyVariables>
+                            <!-- Nach einer frühen Ablehnung (403, 413) schließt Jetty die Verbindung. Der JDK-HttpClient
+                                 nimmt dann für den nächsten POST evtl. eine tote Verbindung aus dem Pool und wiederholt
+                                 nur GETs. Browser wiederholen auch POSTs auf toten Keep-Alive-Verbindungen. -->
+                            <jdk.httpclient.enableAllMethodRetry>true</jdk.httpclient.enableAllMethodRetry>
+                        </systemPropertyVariables>
+                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
