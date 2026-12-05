@@ -30,7 +30,8 @@ class DemoModuleTest {
         ModuleRoutes routes = new ModuleRoutes();
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");
         new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes));
-        app = HttpServer.start(new TenantConfig.Http(0, 1024 * 1024), routes::install);
+        TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5));
+        app = HttpServer.start(http, r -> routes.install(r, http.limits()));
         client = HttpClient.newHttpClient();
     }
 

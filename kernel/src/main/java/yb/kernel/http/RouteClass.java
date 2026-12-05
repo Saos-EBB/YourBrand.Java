@@ -1,6 +1,9 @@
 package yb.kernel.http;
 
-/** Lastklasse einer Route. Noch ohne Wirkung, der LoadGuard kommt in Kernel-Schritt 5, PR 3. */
+/**
+ * Lastklasse einer Route. Pro Klasse begrenzt der LoadGuard die gleichzeitigen Requests
+ * ({@code http.limits} in tenant.json). Ist die Klasse voll, gibt es sofort 503.
+ */
 public enum RouteClass {
     LIGHT, NORMAL, HEAVY
 }

@@ -1,5 +1,11 @@
 # Entscheidungen
 
+## 2026-12-05 — LoadGuard pro RouteClass, vor Principal und Access
+Pro `RouteClass` gibt es eine `Semaphore` mit der Größe aus `http.limits` (Pflichtfeld, je 1–10000). Der Kernel wickelt jede Modul-Route ein: **LoadGuard → Principal → Access → Handler → Fehler-Mapping**. Der LoadGuard ruft `tryAcquire()` ohne Warten auf. Klappt das nicht, gibt es sofort 503 `http.overloaded` mit `Retry-After: 1`. Freigegeben wird im `finally`, also auch bei Exceptions. Er kommt zuerst, damit Überlast keine Arbeit mehr im Resolver auslöst: Der wird später Sessions aus der DB lesen, und genau die soll unter Last nicht noch zusätzlich belastet werden. Ohne Warten, weil wartende Requests bei Überlast nur Speicher und Verbindungen binden. Der Client soll es nach `Retry-After` erneut versuchen. Gilt für synchrone Handler. Ein Handler mit `ctx.future()` würde die Semaphore zu früh freigeben, das gibt es bisher nicht.
+
+## 2026-12-05 — /health ist vom LoadGuard ausgenommen
+`/health` ist eine Kernel-Route und läuft nicht durch den LoadGuard. Caddy muss den Health-Check auch unter Volllast erreichen, sonst nimmt er eine ausgelastete, aber gesunde Instanz aus der Rotation und verschärft die Last auf den anderen.
+
 ## 2026-12-05 — PRs als Stack, Review-Agent vor jedem PR
 Die PRs eines Handoffs werden gestapelt: Der erste hat `main` als Base, jeder weitere den Branch darunter. CC wartet nicht auf Merges, Kevin merged von unten nach oben. Werkzeug ist die Extension `github/gh-stack`. Vor jedem PR prüft ein Review-Sub-Agent mit frischem Kontext (höchstens Sonnet) den Diff gegen den Handoff. Er kennt die Überlegungen des Bauenden nicht und sieht deshalb, was fehlt oder vom Handoff abweicht. Force-Push ist nur beim Rebase des Stacks erlaubt, wenn sich ein PR darunter geändert hat. Ersetzt das Warten auf jeden Merge aus „Ein logischer Step = ein PR“, Squash-Merge bleibt.
 

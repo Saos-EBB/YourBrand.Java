@@ -34,7 +34,7 @@ class HttpServerTest {
 
     @BeforeAll
     static void start() {
-        app = HttpServer.start(new TenantConfig.Http(0, 1024), routes -> {
+        app = HttpServer.start(new TenantConfig.Http(0, 1024, new TenantConfig.Limits(200, 50, 5)), routes -> {
             routes.get("/ok", ctx -> ctx.result("ok"));
             routes.get("/missing", ctx -> {
                 throw new ApiError(404, "demo.not_found");
