@@ -73,6 +73,10 @@ public final class ModuleRoutes {
         Objects.requireNonNull(routeClass, "routeClass");
         Objects.requireNonNull(access, "access");
         Objects.requireNonNull(handler, "handler");
+        if (access instanceof Access.Guest) {
+            throw new ModuleException("Modul '" + module + "': Access.GUEST gilt nur für ctx.nav, nicht für die Route "
+                    + method.name() + " " + path);
+        }
         if (!method.isHttpMethod()) {
             throw new ModuleException("Modul '" + module + "': " + method.name()
                     + " ist keine HTTP-Methode, Module registrieren nur Routen");
@@ -243,6 +247,8 @@ public final class ModuleRoutes {
                     throw new ApiError(403, "http.forbidden");
                 }
             }
+            // Nicht erreichbar: add() lehnt GUEST für Routen ab. Sicherheitshalber kein Zugriff.
+            case Access.Guest g -> throw new ApiError(403, "http.forbidden");
         }
     }
 }

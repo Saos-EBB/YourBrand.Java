@@ -1,13 +1,19 @@
 package yb.kernel.http;
 
 /** Wer eine Route aufrufen darf. Jede Route gibt das explizit an, es gibt keinen Default. */
-public sealed interface Access permits Access.Public, Access.User, Access.Role {
+public sealed interface Access permits Access.Public, Access.User, Access.Role, Access.Guest {
 
     /** Jeder, ohne Prüfung. */
     Access PUBLIC = new Public();
 
     /** Nur mit Principal, sonst 401. */
     Access USER = new User();
+
+    /**
+     * Nur für {@code ctx.nav}: der Eintrag ist sichtbar, wenn es keinen Principal gibt (z. B. "Anmelden").
+     * Für eine Route ist {@code GUEST} ein Startfehler ({@code ModuleException}): Der Kernel sperrt Angemeldete nie aus.
+     */
+    Access GUEST = new Guest();
 
     /** Nur mit Principal (sonst 401) und dieser Rolle (sonst 403). */
     static Access role(String name) {
@@ -18,6 +24,9 @@ public sealed interface Access permits Access.Public, Access.User, Access.Role {
     }
 
     record User() implements Access {
+    }
+
+    record Guest() implements Access {
     }
 
     record Role(String name) implements Access {

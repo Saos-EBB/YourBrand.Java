@@ -8,7 +8,7 @@ import java.util.Map;
 
 /** Config-Block {@code config.auth}. Alles optional, Fehler sind Startfehler. */
 record AuthConfig(int memoryKiB, int iterations, int parallelism, boolean leakCheck, String leakCheckUrl,
-                  int maxParallelHashes) {
+                  int maxParallelHashes, boolean devTrustNewDevices) {
 
     static final String DEFAULT_LEAK_URL = "https://api.pwnedpasswords.com/range/";
 
@@ -52,7 +52,22 @@ record AuthConfig(int memoryKiB, int iterations, int parallelism, boolean leakCh
         if (max < 1 || max > 64) {
             throw new ModuleException("auth.maxParallelHashes muss zwischen 1 und 64 liegen");
         }
-        return new AuthConfig(mem, it, par, leak, url, max);
+        boolean trust = false;
+        JsonNode t = cfg.get("devTrustNewDevices");
+        if (t != null && !t.isNull()) {
+            if (!t.isBoolean()) {
+                throw new ModuleException("auth.devTrustNewDevices muss true oder false sein");
+            }
+            trust = t.asBoolean();
+        }
+        return new AuthConfig(mem, it, par, leak, url, max, trust);
+    }
+
+    /** {@code devTrustNewDevices} schaltet die Gerätebestätigung ab und ist deshalb nur im Mandanten {@code dev} erlaubt. */
+    void checkTenant(String slug) {
+        if (devTrustNewDevices && !"dev".equals(slug)) {
+            throw new ModuleException("auth.devTrustNewDevices ist nur im Mandanten dev erlaubt (Gerätebestätigung entfällt)");
+        }
     }
 
     /** Alle gleichzeitigen Hashes zusammen dürfen höchstens die Hälfte des Heaps belegen, sonst Startfehler. */

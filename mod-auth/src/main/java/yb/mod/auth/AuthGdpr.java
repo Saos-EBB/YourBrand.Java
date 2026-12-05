@@ -1,6 +1,7 @@
 package yb.mod.auth;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import yb.kernel.crypto.Crypto;
@@ -52,6 +53,26 @@ final class AuthGdpr implements GdprHook {
                     out.putNull("verified_at");
                 } else {
                     out.put("verified_at", verified.toString());
+                }
+            }
+        }
+        // Geräte: Bezeichnung und Zeiten, nie Token-Hashes.
+        ArrayNode devices = out.putArray("devices");
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT label, created_at, last_seen_at, confirmed_at FROM auth.devices WHERE user_id = ? ORDER BY created_at, id")) {
+            p.setObject(1, user);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    ObjectNode d = devices.addObject();
+                    d.put("label", rs.getString(1));
+                    d.put("created_at", rs.getObject(2, OffsetDateTime.class).toString());
+                    d.put("last_seen_at", rs.getObject(3, OffsetDateTime.class).toString());
+                    OffsetDateTime confirmed = rs.getObject(4, OffsetDateTime.class);
+                    if (confirmed == null) {
+                        d.putNull("confirmed_at");
+                    } else {
+                        d.put("confirmed_at", confirmed.toString());
+                    }
                 }
             }
         }

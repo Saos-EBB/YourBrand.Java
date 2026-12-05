@@ -12,6 +12,6 @@
   "modules": ["demo", "legal", "auth"],
   "config": {
     "demo": { "greeting": "servus" },
-    "auth": { "leakCheck": true }
+    "auth": { "leakCheck": true, "devTrustNewDevices": true }
   }
 }

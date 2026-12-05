@@ -1,5 +1,33 @@
 # Entscheidungen
 
+## 2026-12-05 — auth Login: Review-Fixes (Aussperren, Cookie-Namen, absolute Laufzeit)
+**Das Account-Limit zählt nur falsche Passwörter und gilt nicht für bestätigte Geräte des Users.** Vorher zählte jeder Versuch: Ein Fremder konnte mit 5 Anfragen jeden Account für 15 min aussperren. Jetzt sperren 5 Fehlversuche nur Anmeldungen ohne bestätigtes Gerät dieses Users. Preis: Wer das Gerät wechselt, während jemand den Account angreift, muss warten. Das IP-Limit zählt weiterhin jeden Versuch. Der Versuch wird vor dem langsamen Hash reserviert und bei Erfolg zurückgegeben, damit parallele Requests das Limit nicht überholen. Bleibt ein kleiner Laufzeitunterschied: Ist ein Account gesperrt und wird ein Geräte-Cookie mitgeschickt, prüft auth das Gerät nur für existierende Accounts (Antwort in beiden Fällen 429).
+
+**Cookies heißen außerhalb von `dev` `__Host-yb_session` und `__Host-yb_device`.** Das Präfix zwingt den Browser zu Secure, Path=/ und ohne Domain: Eine Subdomain kann kein gleichnamiges Cookie setzen (Cookie Tossing, Session-Fixation über Geschwisterdomains). In `dev` (HTTP, kein Secure) bleiben die einfachen Namen.
+
+**Sessions haben eine absolute Laufzeit von 90 Tagen ab `created_at`.** Die gleitende Verlängerung (30 Tage) ist darauf gedeckelt, der Resolver lehnt ältere Sessions ab. Sonst hielte ein gestohlenes Token ewig, solange es benutzt wird.
+
+**`start_session` prüft den User in der gesperrten tx noch einmal** (gelöscht, gesperrt, unbestätigt, SQLSTATE `YB003`/`YB001`/`YB002`) und löscht die anderen Sessions desselben Geräts. Zwischen Passwortprüfung (Argon2, ~50 ms) und Session kann ein Ban dazwischenkommen. Eine mitgeschickte alte `yb_session` fällt bei jedem Login-Versuch weg, auch bei Fehlern.
+
+**Job `auth.purge_expired` ist eine bewusste Ergänzung.** Der Handoff nennt ihn nicht. Ohne ihn blieben abgelaufene Sessions, Tokens und nie bestätigte Geräte (jeder Login ohne Geräte-Cookie legt eins an) für immer in der DB.
+
+**Der Resolver ist fail-closed.** Fällt die DB aus, wirft er und der Request endet mit 500, auch auf öffentlichen Seiten. Er behandelt den Fehler nicht als anonym: Ein stiller Ausfall würde angemeldete User wie Gäste aussehen lassen.
+
+**`tenants/dev` setzt `devTrustNewDevices: true`:** Der Geräte-Ablauf läuft in Dev nicht. Zum Testen des Ablaufs den Eintrag entfernen.
+
+**`auth.set_ban`, `auth.revoke_sessions`, `auth.role_of` darf nur das Modul security in `dbUses` nennen.** `set_ban` sperrt jeden, auch den Owner, ohne Zielprüfung. Ob eine Schutzregel (Owner nicht sperrbar) in die Funktion oder in security gehört, bleibt für H13 offen. Die Rate-Limiter sind pro JVM und können bei Last verdrängt werden (Caffeine, begrenzte Größe): ein Limit, kein Schutz gegen verteilte Angriffe.
+
+## 2026-12-05 — auth Login: Hinweis-Seite statt Flash, Gerät pro User, Reihenfolge der Fehler
+**Abgemeldetes Gerät: eigene Seite (`#auth-device-removed`) statt Flash auf der Startseite.** Der Kernel hat keine Flash-Nachrichten, und ein Cookie dafür wäre neuer Zustand. Der Login antwortet in diesem Fall mit 200 und einem Link auf `/` statt 303. Kosten: ein Klick mehr, nur in diesem seltenen Fall.
+
+**Ein Geräte-Cookie gehört zu genau einem User.** Passt das Cookie nicht zu einem Gerät des anmeldenden Users, entsteht ein neues Gerät und das Cookie wird überschrieben (das alte Gerät des anderen Users bleibt unberührt, er bekommt es beim nächsten Login nicht zurück und muss erneut bestätigen, wenn sein Browser das Cookie verloren hat). So kann ein Cookie nie ein Gerät eines fremden Kontos "bestätigen". Die Zahl der Geräte pro User ist durch das Account-Rate-Limit und den Job `auth.purge_expired` (unbestätigte nach 7 Tagen) begrenzt.
+
+**Fehlerreihenfolge im Login: erst Passwort, dann Sperre, Verifizierung, Gerät.** Wer das Passwort nicht kennt, erfährt nichts über den Zustand des Kontos (gesperrt, unbestätigt). Preis: ein Gesperrter mit richtigem Passwort sieht die Sperre. Das ist gewollt.
+
+**`auth.start_session` ist SECURITY INVOKER.** Der Kernel verlangt, dass eine nicht deklarierte SECURITY-DEFINER-Funktion an niemanden außer dem Owner vergeben ist, `auth` muss sie aber aufrufen. Als INVOKER läuft sie mit den (schmalen) Rechten der Rolle `auth`, die Sperre pro User kommt über `SELECT … FOR UPDATE` auf `users` (dafür reicht das Spalten-UPDATE-Recht). `002.sql` verengt außerdem die breiten UPDATE-Rechte aus `001.sql` auf Spalten (001 bleibt unverändert).
+
+**Fehlerseiten zeigen auch Angemeldeten die Gast-Navigation.** `Access.GUEST` gilt nur ohne Principal, Fehlerseiten rufen den Resolver aber nie auf (Schutz der DB vor Fluten auf 404). Auf 404, 429 und 503 steht deshalb "Anmelden" statt "Abmelden". Kosmetisch, bewusst.
+
 ## 2026-12-05 — auth: Verify per Formular, Grabstein mit nullbarer E-Mail, Leak-Prüfung fail-open
 **`GET /verify?token=…` zeigt nur ein Formular, erst `POST /verify` ändert den Zustand.** Mail-Scanner und Link-Vorschauen rufen Links per GET auf und würden sonst Tokens verbrauchen. AGENTS.md verbietet Zustandsänderung per GET. Kosten: ein Klick mehr.
 
