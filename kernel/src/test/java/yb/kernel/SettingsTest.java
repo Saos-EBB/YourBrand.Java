@@ -45,6 +45,10 @@ class SettingsTest extends PostgresTest {
                     ctx.setting("audit.me", String.class, "start");
                     ctx.setting("direct", Integer.class, 0);
                     ctx.setting("wrong", Integer.class, 7);
+                    ctx.setting("coerce.a", Integer.class, 1);
+                    ctx.setting("coerce.b", Integer.class, 2);
+                    ctx.setting("coerce.c", String.class, "drei");
+                    ctx.setting("noop", Integer.class, 0);
                     ctxA.set(ctx);
                 }),
                 new M("testb", ctx -> {
@@ -121,9 +125,10 @@ class SettingsTest extends PostgresTest {
         }
     }
 
+    /** Der Akteur ist der User der ändernden tx, nicht der des letzten set: hier ein direktes UPDATE ohne User. */
     @Test
     void directUpdateByModuleStillWritesAudit() throws SQLException {
-        a.set("direct", 1, null);
+        a.set("direct", 1, UUID.randomUUID());
         int before = auditCount("testa", "direct");
 
         try (Connection c = module("testa"); Statement s = c.createStatement()) {
@@ -132,6 +137,69 @@ class SettingsTest extends PostgresTest {
 
         assertEquals(before + 1, auditCount("testa", "direct"));
         assertEquals(List.of("1", "2", "null"), lastAudit("testa", "direct"));
+    }
+
+    @Test
+    void moduleCannotRenameLockTruncateOrDisableTrigger() throws SQLException {
+        a.set("noop", 1, null);
+        try (Connection c = module("testa"); Statement s = c.createStatement()) {
+            for (String sql : List.of(
+                    "UPDATE kernel.settings SET key = 'anders' WHERE module = 'testa' AND key = 'noop'",
+                    "UPDATE kernel.settings SET module = 'testb' WHERE module = 'testa' AND key = 'noop'",
+                    "TRUNCATE kernel.settings",
+                    "ALTER TABLE kernel.settings DISABLE TRIGGER settings_audit",
+                    "CREATE TABLE kernel.fake (x int)",
+                    "CREATE FUNCTION kernel.evil() RETURNS uuid LANGUAGE sql AS 'SELECT NULL::uuid'")) {
+                SQLException e = assertThrows(SQLException.class, () -> s.execute(sql), sql);
+                assertEquals("42501", e.getSQLState(), sql + ": " + e.getMessage());
+            }
+            c.setAutoCommit(false);
+            SQLException lock = assertThrows(SQLException.class,
+                    () -> s.execute("LOCK TABLE kernel.settings IN ACCESS EXCLUSIVE MODE"));
+            assertEquals("42501", lock.getSQLState(), lock.getMessage());
+            c.rollback();
+        }
+        assertEquals(1, (Integer) a.get("noop"));
+    }
+
+    @Test
+    void upsertIntoForeignRowIsRejected() throws SQLException {
+        b.set("secret", "bleibt", null);
+        try (Connection c = module("testa"); Statement s = c.createStatement()) {
+            SQLException e = assertThrows(SQLException.class, () -> s.executeUpdate("""
+                    INSERT INTO kernel.settings (module, key, value) VALUES ('testb', 'secret', '"geklaut"')
+                    ON CONFLICT (module, key) DO UPDATE SET value = EXCLUDED.value"""));
+            assertTrue(e.getMessage().contains("row-level security"), e.getMessage());
+        }
+        try (Connection c = kernel(); Statement s = c.createStatement()) {
+            SQLException e = assertThrows(SQLException.class, () -> s.executeUpdate(
+                    "UPDATE kernel.settings SET value = '1' WHERE module = 'testb'"));
+            assertEquals("42501", e.getSQLState(), "yb_kernel darf Settings nur lesen: " + e.getMessage());
+        }
+        assertEquals("bleibt", b.get("secret"));
+    }
+
+    @Test
+    void updateWithoutNewValueWritesNoAudit() throws SQLException {
+        a.set("noop", 5, null);
+        int before = auditCount("testa", "noop");
+
+        a.set("noop", 5, null);
+
+        assertEquals(before, auditCount("testa", "noop"));
+    }
+
+    /** Jackson wandelt hier nichts um: "5" ist kein Integer, 1.5 auch nicht, 5 ist kein String. */
+    @Test
+    void lenientValuesInDbAreWrongTypes() throws SQLException {
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("""
+                    INSERT INTO kernel.settings (module, key, value) VALUES
+                    ('testa', 'coerce.a', '"5"'), ('testa', 'coerce.b', '1.5'), ('testa', 'coerce.c', '5')""");
+        }
+        assertEquals(1, (Integer) a.get("coerce.a"));
+        assertEquals(2, (Integer) a.get("coerce.b"));
+        assertEquals("drei", a.get("coerce.c"));
     }
 
     @Test
@@ -163,7 +231,7 @@ class SettingsTest extends PostgresTest {
     @Test
     void wrongTypeOnSetIsAnError() {
         ModuleException e = assertThrows(ModuleException.class, () -> a.set("max_items", "zehn", null));
-        assertTrue(e.getMessage().contains("Setting max_items muss ein Integer sein"), e.getMessage());
+        assertTrue(e.getMessage().contains("Setting max_items muss ein Integer und nicht null sein"), e.getMessage());
         assertThrows(ModuleException.class, () -> a.set("max_items", null, null));
     }
 
@@ -176,6 +244,8 @@ class SettingsTest extends PostgresTest {
         assertThrows(ModuleException.class, () -> s.declare("testx", "Bad", Integer.class, 1));
         assertThrows(ModuleException.class, () -> s.declare("testx", "x", Integer.class, 1));
         assertThrows(ModuleException.class, () -> s.declare("testx", "nodefault", Integer.class, null));
+        ModuleException primitive = assertThrows(ModuleException.class, () -> s.declare("testx", "prim", int.class, 1));
+        assertTrue(primitive.getMessage().contains("braucht den Wrapper-Typ"), primitive.getMessage());
         s.start();
         ModuleException late = assertThrows(ModuleException.class, () -> s.declare("testx", "late", Integer.class, 1));
         assertTrue(late.getMessage().contains("setting() nach dem Start"), late.getMessage());

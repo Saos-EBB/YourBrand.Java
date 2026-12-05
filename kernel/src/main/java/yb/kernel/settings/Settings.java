@@ -2,8 +2,13 @@ package yb.kernel.settings;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.type.LogicalType;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -36,10 +41,18 @@ public final class Settings {
     static final Duration TTL = Duration.ofSeconds(5);
 
     private static final Logger LOG = LoggerFactory.getLogger(Settings.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-            .registerModule(new JavaTimeModule())
+    /** Streng: "5" wird kein Integer, 1.5 kein Integer, 5 kein String. Ein falscher Typ ergibt den Default. */
+    private static final ObjectMapper MAPPER = JsonMapper.builder()
+            .addModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-            .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
+            .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .withCoercionConfig(LogicalType.Textual, c -> c
+                    .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
+                    .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
+                    .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
+            .build();
 
     private record Declared(Class<?> type, Object defaultValue) {
     }
@@ -49,6 +62,12 @@ public final class Settings {
 
     private final Db db;
     private final Map<Key, Declared> declared = new HashMap<>();
+    /** Nach {@link #start} unveränderlich, damit {@code get} ohne Lock nachschlägt. */
+    private volatile Map<Key, Declared> live = Map.of();
+    /**
+     * {@code get} lädt in {@code cache.get(key, loader)}, also unter dem Lock des Eintrags. Ein {@code invalidate}
+     * nach {@code set} wartet deshalb auf ein laufendes Laden und entfernt danach auch dessen (alten) Wert.
+     */
     private final Cache<Key, Object> cache = Caffeine.newBuilder().expireAfterWrite(TTL).build();
     private boolean started;
 
@@ -65,9 +84,13 @@ public final class Settings {
             throw new ModuleException("Modul '" + module + "': Setting-Name '" + name + "' muss auf " + NAME.pattern() + " passen");
         }
         Objects.requireNonNull(type, "type");
+        if (type.isPrimitive()) {
+            throw new ModuleException("Modul '" + module + "': Setting " + name + " braucht den Wrapper-Typ, nicht "
+                    + type.getName());
+        }
         if (!type.isInstance(defaultValue)) {
             throw new ModuleException("Modul '" + module + "': Default von Setting " + name + " muss ein "
-                    + type.getSimpleName() + " sein, nicht null");
+                    + type.getSimpleName() + " und nicht null sein");
         }
         if (declared.putIfAbsent(new Key(module, name), new Declared(type, defaultValue)) != null) {
             throw new ModuleException("Modul '" + module + "': Setting " + name + " ist doppelt");
@@ -77,6 +100,7 @@ public final class Settings {
     /** Nach dem Start aller Module: keine Deklarationen mehr. */
     public synchronized void start() {
         started = true;
+        live = Map.copyOf(declared);
     }
 
     /** Der Zugang eines Moduls. */
@@ -98,7 +122,7 @@ public final class Settings {
         Declared d = declaration(key);
         if (!d.type().isInstance(value)) {
             throw new ModuleException("Modul '" + module + "': Setting " + name + " muss ein " + d.type().getSimpleName()
-                    + " sein, nicht null");
+                    + " und nicht null sein");
         }
         String json;
         try {
@@ -106,24 +130,27 @@ public final class Settings {
         } catch (JsonProcessingException e) {
             throw new ModuleException("Modul '" + module + "': Setting " + name + " ist nicht als JSON speicherbar", e);
         }
-        db.tx(module, by, c -> {
-            try (PreparedStatement p = c.prepareStatement("""
-                    INSERT INTO kernel.settings (module, key, value, updated_by) VALUES (?, ?, ?::jsonb, ?)
-                    ON CONFLICT (module, key) DO UPDATE
-                    SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by""")) {
-                p.setString(1, module);
-                p.setString(2, name);
-                p.setString(3, json);
-                p.setObject(4, by);
-                p.executeUpdate();
-            }
-            return null;
-        });
-        cache.invalidate(key);
+        // updated_at und updated_by (= by, über app.user_id der tx) setzt der Trigger settings_stamp.
+        try {
+            db.tx(module, by, c -> {
+                try (PreparedStatement p = c.prepareStatement("""
+                        INSERT INTO kernel.settings (module, key, value) VALUES (?, ?, ?::jsonb)
+                        ON CONFLICT (module, key) DO UPDATE SET value = EXCLUDED.value""")) {
+                    p.setString(1, module);
+                    p.setString(2, name);
+                    p.setString(3, json);
+                    p.executeUpdate();
+                }
+                return null;
+            });
+        } finally {
+            // Auch wenn der Commit beim Server ankam und erst die Antwort fehlte.
+            cache.invalidate(key);
+        }
     }
 
-    private synchronized Declared declaration(Key key) {
-        Declared d = declared.get(key);
+    private Declared declaration(Key key) {
+        Declared d = live.get(key);
         if (d == null) {
             throw new ModuleException("Modul '" + key.module() + "': Setting " + key.name() + " ist nicht deklariert");
         }

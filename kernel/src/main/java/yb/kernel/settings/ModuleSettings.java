@@ -14,7 +14,8 @@ public final class ModuleSettings {
     }
 
     /**
-     * Der Wert aus der DB, sonst der Default. Gecacht für 5 s, eine andere JVM sieht eine Änderung also spätestens
+     * Der Wert aus der DB, sonst der Default. Alle Aufrufer bekommen dasselbe Objekt aus dem Cache, Typen deshalb
+     * unveränderlich wählen (Records, String, Zahlen, {@code List.of}), nie verändern. Gecacht für 5 s, eine andere JVM sieht eine Änderung also spätestens
      * dann. Ein undeklarierter Name ist eine {@code ModuleException}. Passt der Wert in der DB nicht zum Typ,
      * gibt es eine Warnung und den Default.
      */

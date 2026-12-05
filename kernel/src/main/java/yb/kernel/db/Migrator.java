@@ -96,8 +96,9 @@ public final class Migrator {
         execute(c, "GRANT USAGE ON SCHEMA kernel TO " + m);
         // Genau das, was SchedulerClient.scheduleIfNotExists absetzt. RLS lässt nur das eigene Präfix zu (kernel/002.sql).
         execute(c, "GRANT SELECT, INSERT ON kernel.scheduled_tasks TO " + m);
-        // Settings: nur eigene Zeilen (RLS, kernel/003.sql). Kein DELETE, und auf settings_audit gar nichts.
-        execute(c, "GRANT SELECT, INSERT, UPDATE ON kernel.settings TO " + m);
+        // Settings: nur eigene Zeilen (RLS, kernel/003.sql). UPDATE nur auf den Wert, nicht auf module/key.
+        // Kein DELETE, und auf settings_audit gar nichts.
+        execute(c, "GRANT SELECT, INSERT, UPDATE (value, updated_at, updated_by) ON kernel.settings TO " + m);
     }
 
     private static void migrate(Connection c, String module, ClassLoader resources) throws SQLException {

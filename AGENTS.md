@@ -174,10 +174,10 @@ int max = ctx.settings().get("max_upload_mb");        // DB-Wert oder Default, 5
 ctx.settings().set("max_upload_mb", 20, adminUserId);  // eigene tx, Audit per Trigger
 ```
 
-- Name: `^[a-z][a-z0-9_.]{1,60}$`, je Modul einmal. Typ: alles, was Jackson (de)serialisieren kann, Default nicht null.
+- Name: `^[a-z][a-z0-9_.]{1,60}$`, je Modul einmal. Typ: alles, was Jackson (de)serialisieren kann, als Wrapper (`Integer`, nicht `int`), **unveränderlich** (alle Leser teilen sich ein Objekt). Default nicht null. Höchstens 64 KiB.
 - `get` liest über den Kernel-Pool, deshalb geht es auch innerhalb von `db().tx(...)`. Ein undeklarierter Name ist eine `ModuleException`. Passt der Wert in der DB nicht zum Typ, gibt es eine Warnung und den Default.
 - `set` öffnet eine **eigene** tx des Moduls, also nicht innerhalb von `db().tx(...)` aufrufen (tx in tx). Danach sieht dieselbe JVM den neuen Wert sofort, eine andere nach höchstens 5 s.
-- Jede Änderung, auch ein direktes `UPDATE` des Moduls, landet per Trigger in `kernel.settings_audit` (`old`, `new`, `by` = `updated_by`). Module haben darauf keine Rechte.
+- Jede Änderung, auch ein direktes `UPDATE` des Moduls, landet per Trigger in `kernel.settings_audit` (`old`, `new`, `by` = User der ändernden tx). Module haben darauf keine Rechte und können `module` und `key` nicht ändern.
 
 ## Migrationen und DB-Zugriff
 
@@ -188,7 +188,7 @@ ctx.settings().set("max_upload_mb", 20, adminUserId);  // eigene tx, Audit per T
 - Eine angewendete Datei **nie ändern**, sondern eine neue anlegen. Weicht die Checksumme ab, startet der Kernel nicht.
 - Jede Migration läuft mit `search_path` auf das eigene Schema. Tabellen gehören `yb_migrator`.
 - Jeder Zugriff wird per explizitem `GRANT … TO <modul>` an die Modul-Rolle vergeben, sonst hat das Modul keinen.
-- Vom Kernel bekommt jede Modul-Rolle nur `USAGE` auf Schema `kernel`, `SELECT, INSERT` auf `kernel.scheduled_tasks` und `SELECT, INSERT, UPDATE` auf `kernel.settings`. In beiden Tabellen lässt RLS nur die eigenen Zeilen zu. Auf `kernel.settings_audit` hat kein Modul Rechte. `kernel.current_user_id()` ist für alle ausführbar.
+- Vom Kernel bekommt jede Modul-Rolle nur `USAGE` auf Schema `kernel`, `SELECT, INSERT` auf `kernel.scheduled_tasks` und `SELECT, INSERT` und `UPDATE (value, updated_at, updated_by)` auf `kernel.settings`. In beiden Tabellen lässt RLS nur die eigenen Zeilen zu. Auf `kernel.settings_audit` hat kein Modul Rechte. `kernel.current_user_id()` ist für alle ausführbar.
 - Daten nur über `ctx.db().tx(user, c -> …)`. Das läuft auf dem Pool des Moduls und setzt `app.user_id` (lesbar über `kernel.current_user_id()`). Ein tx in einem tx ist ein Fehler.
 
 ## Regeln
