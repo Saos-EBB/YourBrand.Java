@@ -1,5 +1,16 @@
 # Entscheidungen
 
+## 2026-12-05 — auth: Verify per Formular, Grabstein mit nullbarer E-Mail, Leak-Prüfung fail-open
+**`GET /verify?token=…` zeigt nur ein Formular, erst `POST /verify` ändert den Zustand.** Mail-Scanner und Link-Vorschauen rufen Links per GET auf und würden sonst Tokens verbrauchen. AGENTS.md verbietet Zustandsänderung per GET. Kosten: ein Klick mehr.
+
+**E-Mail ist in `auth.users` nullable, mit CHECK.** `email_enc`/`email_hash` dürfen nur NULL sein, wenn `deleted_at` gesetzt ist (Grabstein). So bleibt die UUID für andere Module gültig, die Adresse ist weg und wieder frei. Der Grabstein-Handle nimmt die **letzten** 8 Hex-Zeichen der UUID: uuidv7 beginnt mit einem Zeitstempel, die ersten 8 Zeichen wären für ~65 s gleich und kollidierten am Unique-Index. Bei Kollision (praktisch nie) die ganze UUID.
+
+**Leak-Prüfung ist fail-open.** Fällt die HIBP-Range-API aus (Timeout 2 s, Fehler, Nicht-200), geht die Registrierung durch, mit WARN ohne Passwort und ohne Hash. Ein Ausfall eines Fremddienstes soll keine Registrierung blockieren, die Prüfung ist eine Zusatzhürde. Nur der 5-stellige SHA-1-Prefix verlässt den Server, die Anfrage trägt `Add-Padding: true`.
+
+**Doppelte E-Mail: gleiche Antwort, gleiche Kosten.** Der Argon2-Hash wird immer vor der Entscheidung berechnet. Der Inhaber bekommt "Du hast schon ein Konto". Handles dürfen als vergeben gemeldet werden (öffentlich).
+
+**Mail-Job verschlüsselt Adresse und Link.** Job-Daten stehen als JSON in `kernel.scheduled_tasks`. Deshalb liegt dort nur ein AES-GCM-Blob (AAD `auth.mail.payload:<id>`), kein Klartext von Adresse oder Token-Link. Der Kernel reicht dafür den ersten Eintrag aus `http.allowedOrigins` über `TenantInfo.origin()` an die Module (Link-Basis).
+
 ## 2026-12-05 — legal: Einwilligungen bleiben bei der Löschung, nur anhängen, Version der Standardsprache
 **Einwilligungen bleiben beim Löschen eines Users.** `legal.consents` ist der Nachweis nach Art. 7 Abs. 1 DSGVO (wer hat wann welcher Version zugestimmt). Der `GdprHook.delete` von `legal` tut deshalb nichts (idempotent: kein Fehler, keine Wirkung). Die Zeilen tragen nur die User-UUID, kein weiteres Personendatum. Mit dem Tombstone der User-Zeile in auth sind sie nicht mehr einer Person zuzuordnen. Der Export (`export`) liefert alle Einwilligungen des Users (`kind`, `version`, `given_at`). Aufbewahrungsfristen gibt es noch nicht.
 
