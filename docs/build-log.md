@@ -1,7 +1,7 @@
 # Build-Log
 
 ## 2026-12-05 — feat(ws): /ws mit Login und Origin-Prüfung
-**Was:** `WebSockets` hängt `/ws` ein. `wsBeforeUpgrade` prüft Origin (403), Principal über den HTTP-Resolver (401), Verbindungs-Limits (503). `ctx.ws(type, handler)` mit Präfix-Regel, `WsCall` mit `principal()`, `data()`, `reply()`. Fehler als Frame `{"type":"error","code":…}`. Größe (1009) und Flut (1008) schließen die Verbindung. `tenant.json`: `http.allowedOrigins` und `ws` als Pflichtfelder. `WsTest` gegen den echten Server mit `java.net.http.WebSocket`.
+**Was:** `WebSockets` hängt `/ws` ein. `wsBeforeUpgrade` prüft Origin (403), Principal über den HTTP-Resolver (401), Verbindungs-Limits (503). `ctx.ws(type, handler)` mit Präfix-Regel, `WsCall` mit `principal()`, `data()`, `reply()`. Fehler als Frame `{"type":"error","code":…}`. Größe (1009) und Flut (1008, auch Pings) schließen die Verbindung. `tenant.json`: `http.allowedOrigins` und `ws` als Pflichtfelder. `WsTest` gegen den echten Server mit `java.net.http.WebSocket`.
 **Nicht gebaut:** keine Räume (PR B), kein Graceful Close (PR C), keine Binary-Nachrichten, kein Limit für ausgehende Frames, kein LoadGuard auf `/ws`.
 
 ## 2026-12-05 — feat(events): emit synchron, later als Job

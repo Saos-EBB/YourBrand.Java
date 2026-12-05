@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.http.ApiError;
+import yb.kernel.http.ModuleRoutes;
 import yb.kernel.http.Principal;
 import yb.kernel.http.PrincipalResolver;
 import yb.kernel.module.ModuleException;
@@ -40,7 +41,7 @@ import java.util.regex.Pattern;
  */
 public final class WebSockets {
 
-    public static final String PATH = "/ws";
+    public static final String PATH = ModuleRoutes.WS;
 
     static final Pattern TYPE = Pattern.compile("^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_.]{1,60}$");
 
@@ -158,6 +159,9 @@ public final class WebSockets {
             }
         });
         ws.onMessage(this::message);
+        // Javalin antwortet auf jeden Ping selbst mit einem Pong. Pings und Pongs zählen deshalb mit.
+        ws.onPing(this::countControl);
+        ws.onPong(this::countControl);
         ws.onBinaryMessage(ctx -> ctx.closeSession(WsCloseStatus.UNSUPPORTED_DATA, "ws.text_only"));
         ws.onClose(ctx -> unregister(ctx.session));
         ws.onError(ctx -> unregister(ctx.session));
@@ -183,6 +187,13 @@ public final class WebSockets {
         mine.remove(c);
         if (mine.isEmpty()) {
             byUser.remove(c.principal.userId());
+        }
+    }
+
+    private void countControl(WsContext ctx) {
+        Conn c = conns.get(ctx.session);
+        if (c != null && !c.allow(cfg.maxMessagesPerSecond())) {
+            ctx.closeSession(WsCloseStatus.POLICY_VIOLATION, "ws.rate_limited");
         }
     }
 

@@ -81,6 +81,11 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void rejectsDefaultHttpsPortInOrigin() {
+        assertFails("http-bad-origin-port.json", "Eintrag 'https://app.acme.example:443' hat einen ungültigen Port");
+    }
+
+    @Test
     void rejectsMissingWs() {
         assertFails("ws-missing.json", "Feld 'ws' fehlt");
     }

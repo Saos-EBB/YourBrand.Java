@@ -113,6 +113,7 @@ public final class ConfigLoader {
             if (origin == null || !ORIGIN.matcher(origin).matches()) {
                 fail(path, "http.allowedOrigins", "Eintrag '" + origin + "' muss https://host[:port] oder http://localhost:port sein");
             }
+            checkOriginPort(path, origin);
         }
         if (cfg.db() == null) {
             fail(path, "db", "fehlt");
@@ -167,6 +168,18 @@ public final class ConfigLoader {
     private static void checkLimit(Path path, String name, int value) {
         if (value < 1 || value > 10000) {
             fail(path, "http.limits." + name, "muss zwischen 1 und 10000 liegen, ist " + value);
+        }
+    }
+
+    /** Browser lassen den Standard-Port im Origin weg, {@code https://x:443} würde also nie passen. */
+    private static void checkOriginPort(Path path, String origin) {
+        int colon = origin.lastIndexOf(':');
+        if (colon <= "https:".length()) {
+            return;
+        }
+        int port = Integer.parseInt(origin.substring(colon + 1));
+        if (port < 1 || port > 65535 || (origin.startsWith("https://") && port == 443)) {
+            fail(path, "http.allowedOrigins", "Eintrag '" + origin + "' hat einen ungültigen Port (1–65535, ohne :443)");
         }
     }
 

@@ -4,6 +4,7 @@ import io.javalin.http.HandlerType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import yb.kernel.config.TenantConfig;
 import yb.kernel.http.Access;
 import yb.kernel.http.ApiError;
 import yb.kernel.http.RouteClass;
@@ -13,10 +14,12 @@ import yb.kernel.module.ModuleException;
 import yb.kernel.KernelRoutesTest.M;
 
 import java.net.http.HttpClient;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -75,12 +78,12 @@ class WsTest extends PostgresTest {
     }
 
     @Test
-    void sixthConnectionOfAUserIsRejected() {
+    void sixthConnectionOfAUserIsRejected() throws Exception {
         UUID user = UUID.randomUUID();
         List<WsClient> open = new ArrayList<>();
         try {
             for (int i = 0; i < WS.maxConnectionsPerUser(); i++) {
-                open.add(WsClient.connect(http, kernel.port(), ORIGIN, user));
+                open.add(registered(WsClient.connect(http, kernel.port(), ORIGIN, user)));
             }
             assertEquals(503, WsClient.rejected(http, kernel.port(), ORIGIN, user));
             // Ein anderer User ist davon nicht betroffen.
@@ -88,6 +91,75 @@ class WsTest extends PostgresTest {
         } finally {
             open.forEach(WsClient::close);
         }
+    }
+
+    @Test
+    void closedConnectionFreesItsSlot() throws Exception {
+        UUID user = UUID.randomUUID();
+        List<WsClient> open = new ArrayList<>();
+        try {
+            for (int i = 0; i < WS.maxConnectionsPerUser(); i++) {
+                open.add(registered(WsClient.connect(http, kernel.port(), ORIGIN, user)));
+            }
+            open.removeFirst().socket.sendClose(1000, "").join();
+            // Der Server trägt die Verbindung beim Close-Frame aus, das kann kurz dauern.
+            long until = System.currentTimeMillis() + 5000;
+            WsClient again = null;
+            while (again == null && System.currentTimeMillis() < until) {
+                try {
+                    again = WsClient.connect(http, kernel.port(), ORIGIN, user);
+                } catch (CompletionException e) {
+                    Thread.sleep(50);
+                }
+            }
+            assertTrue(again != null, "Platz wurde nach dem Schließen nicht frei");
+            open.add(again);
+        } finally {
+            open.forEach(WsClient::close);
+        }
+    }
+
+    @Test
+    void globalLimitRejectsAnyUser() throws Exception {
+        TenantConfig t = tenant("wsglobal", List.of("testauth", "testws3"));
+        TenantConfig small = new TenantConfig(t.slug(), t.name(), t.http(), t.db(), t.jobs(),
+                new TenantConfig.Ws(2, 2, 16384, 20, 60), t.modules(), t.config());
+        Kernel k = Kernel.start(small, secrets(), List.of(
+                new M("testauth", ctx -> ctx.principalResolver(KernelRoutesTest::testPrincipal)),
+                new M("testws3", ctx -> ctx.ws("testws3.echo", call -> call.reply("testws3.echo", null)))));
+        List<WsClient> open = new ArrayList<>();
+        try {
+            for (int i = 0; i < 2; i++) {
+                WsClient c = WsClient.connect(http, k.port(), ORIGIN, UUID.randomUUID());
+                open.add(c);
+                c.send("{\"type\":\"testws3.echo\"}");
+                c.next();
+            }
+            assertEquals(503, WsClient.rejected(http, k.port(), ORIGIN, UUID.randomUUID()));
+        } finally {
+            open.forEach(WsClient::close);
+            k.stop();
+        }
+    }
+
+    @Test
+    void pingFloodClosesWithPolicyViolation() throws Exception {
+        WsClient c = WsClient.connect(http, kernel.port(), ORIGIN, UUID.randomUUID());
+        for (int i = 0; i < WS.maxMessagesPerSecond() * 3 && !c.closed.isDone(); i++) {
+            try {
+                c.socket.sendPing(ByteBuffer.wrap(new byte[]{1})).join();
+            } catch (RuntimeException e) {
+                break;
+            }
+        }
+        assertEquals(1008, c.closeCode());
+    }
+
+    /** Wartet per Echo, bis der Server die Verbindung in onConnect eingetragen hat. */
+    private static WsClient registered(WsClient c) throws InterruptedException {
+        c.send("{\"type\":\"testws.echo\"}");
+        c.next();
+        return c;
     }
 
     @Test
