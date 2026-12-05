@@ -102,10 +102,11 @@ ctx.db().tx(user, c -> {
 });
 ```
 
-- `emit`: Alle Abonnenten laufen synchron auf der Verbindung des Auslösers, also **unter dessen Rolle**. Wirft einer, wird die ganze tx zurückgerollt.
-- `later`: Jeder Abonnent läuft später in seiner eigenen tx unter seiner eigenen Rolle. Wirft einer, wird der ganze Job wiederholt. **`later`-Handler müssen idempotent sein**, sie können mehrfach laufen.
+- `emit`: Alle Abonnenten laufen synchron auf der Verbindung des Auslösers, also **unter dessen Rolle und mit dessen Rechten**. Ein fremder Abonnent darf dort deshalb nur das tun, was er auch im Auslöser-Modul dürfte. Eigene Daten schreibt er über `later`. Wirft ein Abonnent, sind die Wirkungen aller Abonnenten dieses `emit` zurückgerollt (Savepoint), auch wenn der Auslöser die Exception fängt. Fängt er sie nicht, rollt die ganze tx zurück.
+- `later`: Jeder Abonnent läuft später in seiner eigenen tx unter seiner eigenen Rolle. Wirft einer, wird der ganze Job wiederholt, und die Abonnenten danach warten so lange. **`later`-Handler müssen idempotent sein**, sie können mehrfach laufen. Dauerfehler fängt der Handler selbst ab, sonst blockiert er die anderen.
+- **Ein Event ist Eingabe des Auslösers.** Jedes Modul kann jeden registrierten Typ mit beliebigem Inhalt auslösen. Abonnenten prüfen den Inhalt wie einen Request.
 - **Events sind Records** und werden als JSON gespeichert, nie per Java-Serialisierung. Aufgelöst werden nur Typen, die jemand mit `on` abonniert hat.
-- Der Job-Name `<modul>.event` ist für jedes Modul reserviert. Ohne Abonnenten tun `emit` und `later` nichts.
+- Der Job-Name `<modul>.event` ist für jedes Modul reserviert. `emit` und `later` gehen nur in `ctx.db().tx(...)`. Ohne Abonnenten tun sie nichts.
 
 ## Migrationen und DB-Zugriff
 

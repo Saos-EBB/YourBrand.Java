@@ -64,6 +64,7 @@ public final class Jobs {
     private volatile SchedulerClient client;
 
     public synchronized void register(String module, OneTimeJob<?> job) {
+        checkReserved(module, job.name());
         checkName(module, job.name());
         oneTime.put(job.name(), new OneTime(module, job, true));
     }
@@ -79,8 +80,16 @@ public final class Jobs {
     }
 
     public synchronized void register(String module, RecurringJob job) {
+        checkReserved(module, job.name());
         checkName(module, job.name());
         recurring.put(job.name(), new Recurring(module, job));
+    }
+
+    /** {@code <modul>.event} gehört dem Kernel (Events). */
+    private static void checkReserved(String module, String name) {
+        if (name.equals(module + ".event")) {
+            throw new ModuleException("Modul '" + module + "': Job-Name " + name + " ist für Events reserviert");
+        }
     }
 
     private void checkName(String module, String name) {

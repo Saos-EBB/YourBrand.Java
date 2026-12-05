@@ -1,7 +1,10 @@
 package yb.kernel.events;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import yb.kernel.db.Db;
 import yb.kernel.db.DbException;
 import yb.kernel.jobs.Jobs;
@@ -9,6 +12,7 @@ import yb.kernel.module.ModuleException;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -27,8 +31,14 @@ public final class Events {
 
     static final String JOB = "event";
 
-    /** Ohne Default-Typing: der Zieltyp kommt immer aus {@link #types}. */
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    /**
+     * Ohne Default-Typing: der Zieltyp kommt immer aus {@link #types}. java.time wie beim Job-Serializer,
+     * unbekannte Felder werden ignoriert, damit ein geändertes Record wartende Events nicht dauerhaft blockiert.
+     */
+    private static final ObjectMapper MAPPER = new ObjectMapper()
+            .registerModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     /** Daten des {@code later}-Jobs. */
     record Later(String type, JsonNode payload) {
@@ -65,22 +75,49 @@ public final class Events {
         started = true;
     }
 
-    /** Synchron in der laufenden tx des Auslösers. Wirft ein Handler, wird die ganze tx zurückgerollt. */
+    /**
+     * Synchron in der laufenden tx des Auslösers. Wirft ein Handler, sind die Wirkungen aller Handler dieses emit
+     * zurückgerollt (Savepoint), auch wenn der Auslöser die Exception fängt. Fängt er sie nicht, rollt die ganze tx zurück.
+     */
     public <E extends Record> void emit(String module, E event) {
         Connection c = Db.currentTx().orElseThrow(() ->
                 new DbException("Modul '" + module + "': events().emit(...) geht nur innerhalb von db().tx(...)"));
-        for (Subscriber<E> s : subscribersOf(event)) {
-            try {
+        List<Subscriber<E>> list = subscribersOf(event);
+        if (list.isEmpty()) {
+            return;
+        }
+        Savepoint sp;
+        try {
+            sp = c.setSavepoint();
+        } catch (SQLException e) {
+            throw new DbException("Event " + event.getClass().getSimpleName() + ": Savepoint fehlgeschlagen", e);
+        }
+        String current = module;
+        try {
+            for (Subscriber<E> s : list) {
+                current = s.module();
                 s.handler().handle(event, c);
-            } catch (SQLException e) {
-                throw new DbException("Event " + event.getClass().getSimpleName() + " bei Modul '" + s.module()
-                        + "' fehlgeschlagen: " + e.getMessage(), e);
             }
+            c.releaseSavepoint(sp);
+        } catch (SQLException | RuntimeException e) {
+            try {
+                c.rollback(sp);
+            } catch (SQLException rollbackError) {
+                e.addSuppressed(rollbackError);
+            }
+            if (e instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new DbException("Event " + event.getClass().getSimpleName() + " bei Modul '" + current
+                    + "' fehlgeschlagen: " + e.getMessage(), e);
         }
     }
 
     /** Plant den Job {@code <modul>.event} in der laufenden tx ein. Ohne Abonnenten passiert nichts. */
     public <E extends Record> void later(String module, E event) {
+        if (Db.currentTx().isEmpty()) {
+            throw new DbException("Modul '" + module + "': events().later(...) geht nur innerhalb von db().tx(...)");
+        }
         if (subscribersOf(event).isEmpty()) {
             return;
         }
@@ -94,20 +131,29 @@ public final class Events {
         if (type == null) {
             throw new DbException("Event-Typ " + later.type() + " ist nicht registriert");
         }
+        // Erst lesen, dann zustellen: Ein kaputter Payload erreicht keinen Abonnenten.
+        Record event = read(type, later.payload());
         for (Subscriber<?> s : subscribers.get(type)) {
-            deliver(s, type, later.payload());
+            deliver(s, event);
         }
     }
 
-    private <E extends Record> void deliver(Subscriber<E> s, Class<? extends Record> type, JsonNode payload) {
-        E event;
+    private static Record read(Class<? extends Record> type, JsonNode payload) {
+        Record event;
         try {
-            @SuppressWarnings("unchecked")
-            Class<E> t = (Class<E>) type;
-            event = MAPPER.treeToValue(payload, t);
+            event = payload == null || payload.isNull() ? null : MAPPER.treeToValue(payload, type);
         } catch (Exception e) {
             throw new DbException("Event " + type.getSimpleName() + " ist nicht lesbar", e);
         }
+        if (event == null) {
+            throw new DbException("Event " + type.getSimpleName() + " ohne Payload");
+        }
+        return event;
+    }
+
+    @SuppressWarnings("unchecked")
+    private <E extends Record> void deliver(Subscriber<E> s, Record raw) {
+        E event = (E) raw;
         db.tx(s.module(), null, c -> {
             s.handler().handle(event, c);
             return null;
