@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — docs: README nach dem Muster von YourBrand.0.1, Kurzüberblick docs/overview.md
+**Was:** Die README hat jetzt CI-Badge, Stack, eine Modultabelle mit Links auf Code und Doku und eine Doku-Liste. Neu ist `docs/overview.md`, ein Überblick, den man in 5 Minuten liest: Befehle, Aufbau, Fallen und Links. Er wird bei jeder sichtbaren Änderung nachgezogen (docmode).
+**Nicht gebaut:** kein Umschreiben von AGENTS.md oder decisions.md, keine englische Fassung.
+
 ## 2026-12-05 — fix(auth): Review-Fixes zu Login
 **Was:** Account-Limit nur für Fehlversuche, Bypass mit bestätigtem Gerät. `__Host-`-Cookies außerhalb von `dev`. Absolute Session-Laufzeit 90 Tage. `start_session` prüft User neu und löscht Sessions desselben Geräts. Alte `yb_session` fällt immer weg. `no-store` auf Token-Seiten. Tests ohne `sleep`. 002.sql direkt angepasst (unveröffentlicht).
 **Nicht gebaut:** Kernel pro Testklasse teilen (Tests haben unterschiedliche Konfigurationen, Gewinn klein gegen das Risiko). `auth.users` brauchte keine neue Migration: Die Rolle hatte nie ein tabellenweites UPDATE, nur Spalten (jetzt per Test belegt).
