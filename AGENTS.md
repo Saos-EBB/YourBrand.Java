@@ -28,7 +28,7 @@ app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut 
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
 compose.dev.yml        Dev-Postgres 19 (Secrets aus .env)
-deploy/db/init/00-roles.sh   legt yb_migrator + yb_kernel an (Dev, Tests, Server)
+deploy/db/init/00-roles.sh   legt yb_migrator + yb_kernel und Schema ext (cube, earthdistance) an (Dev, Tests, Server)
 docs/                  build-log.md, decisions.md, errors.md
 ```
 
@@ -49,12 +49,42 @@ Lokal braucht Maven ein vollständiges JDK 25 mit `javac`. Fehlt `javac`, ist nu
 Vorlage ist `mod-demo`.
 
 1. Maven-Modul `mod-<name>` anlegen (im Parent unter `<modules>` und `<dependencyManagement>` eintragen). Von den eigenen Modulen hängt es nur an `kernel` und `ports`.
-2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel`, `user`, `http`, `ws` und `storage` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
+2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel`, `user`, `http`, `ws`, `storage`, `ext`, `public`, `information_schema`, `postgres` und alles mit Präfix `pg_` oder `yb_` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
 3. Datei `src/main/resources/META-INF/services/yb.kernel.module.Module` mit dem voll qualifizierten Klassennamen anlegen.
 4. Dependency `mod-<name>` in `app/pom.xml` eintragen.
 5. Modul in `tenant.json` unter `modules` aktivieren. Den Config-Block, falls nötig, unter `config.<name>` ablegen.
 
 Abhängigkeiten: `requires()` = muss aktiv sein, `uses()` = optional, startet vorher wenn aktiv.
+
+### DB-Ports zwischen Modulen
+
+Ein Modul liest fremde Daten nur über Objekte, die der Eigentümer ausdrücklich anbietet. Der Kernel vergibt die Rechte, nicht das Modul:
+
+```java
+// mod-profile: bietet an
+public Set<String> dbPorts() { return Set.of("profile.nearby(uuid, integer)", "profile.public_card"); }
+// mod-match: benutzt (profile steht in requires() oder uses())
+public Set<String> dbUses() { return Set.of("profile.nearby(uuid, integer)"); }
+```
+
+```sql
+-- db/profile/002.sql
+CREATE FUNCTION nearby(p_user uuid, p_km integer) RETURNS SETOF uuid
+    LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$ SELECT ... $$;
+REVOKE EXECUTE ON FUNCTION nearby(uuid, integer) FROM PUBLIC;
+CREATE VIEW public_card WITH (security_barrier) AS SELECT ...;
+```
+
+- **Format:** Funktionen `schema.name(argtyp, …)` mit der exakten Postgres-Signatur (Typen kleingeschrieben, getrennt durch `, `, z. B. `uuid, integer`), Views `schema.name`. Alles andere ist beim Start eine `ModuleException` mit Modul und Eintrag. In `dbPorts` ist das Schema der eigene Modulname.
+- **Pflicht für Funktionen in `dbPorts`:** `SECURITY DEFINER`, fester `SET search_path` und `REVOKE EXECUTE … FROM PUBLIC` (Postgres gibt PUBLIC sonst standardmäßig `EXECUTE`). **Views:** `WITH (security_barrier)`. Der Kernel prüft das bei jedem Start, ein Verstoß ist ein Startfehler.
+- **`dbUses`:** Das Schema muss in `requires()` oder `uses()` stehen und der Eintrag in dessen `dbPorts`, das Objekt muss existieren. Ein Eintrag für ein inaktives `uses`-Modul wird übersprungen.
+- Nach allen Migrationen vergibt der Kernel `USAGE` auf das Schema und `EXECUTE` bzw. `SELECT` auf das Objekt an die Rolle des Moduls, im selben Advisory Lock. Das Ergebnis steht in `kernel.port_grants`. Entfällt ein Eintrag, nimmt der Kernel genau dieses Recht beim nächsten Start zurück, andere Grants fasst er nie an (auch nie `USAGE` auf das eigene Schema oder `kernel`).
+- **Härtung (Startfehler mit Funktionsname):** Eigentümer von Funktion und View ist `yb_migrator` (nie per Superuser anlegen). Sprache nur `sql` oder `plpgsql`, bei `plpgsql` ohne das Wort `EXECUTE` (Regex `\bexecute\b`, Fehlalarme in Kommentaren und Strings sind gewollt, kein dynamisches SQL). Ebenso verboten sind eingebaute Funktionen, die SQL-Text ausführen (`query_to_xml*`, `cursor_to_xml*`, `table_to_xml*`, `ts_stat`, `ts_rewrite`, `dblink*`). **Beides ist ein Lint, keine Sicherheitsgrenze:** Die Grenze wäre eine eingeschränkte Definer-Rolle (offen). Eine undeklarierte SECURITY-DEFINER-Funktion im freigegebenen Schema darf an niemanden außer den Owner vergeben sein. `search_path` genau `pg_catalog, [<eigenes Schema>, ext,] pg_temp`, also `pg_catalog` zuerst, `pg_temp` zuletzt. Jede SECURITY-DEFINER-Funktion im Schema eines Anbieters, auf das der Kernel `USAGE` vergibt, darf nicht für PUBLIC ausführbar sein, auch wenn sie nicht in `dbPorts` steht.
+- **Eintrag vergleichen:** `dbUses` und `dbPorts` werden über die von Postgres aufgelöste Form verglichen (`int4` = `integer`). Typen dürfen schema-qualifiziert sein (`ext.earth`). Ein nicht auflösbarer Typ ist eine `ModuleException`.
+- **Regeln für Module:** Eine Migration vergibt Port-Objekte **nie selbst** an andere Module, das macht der Kernel. Views in `dbPorts` laufen mit den Rechten des Eigentümers: nur die nötigen Spalten projizieren. Die Prüfungen laufen nur beim Start, nicht danach.
+- **Bekanntes Risiko:** Port-Funktionen laufen mit den Rechten von `yb_migrator`, nicht mit denen des Anbieter-Moduls (PG19 erlaubt den Eigentümerwechsel auf die Modulrolle nicht ohne Rollen-Mitgliedschaft). Gemildert durch Owner-, Sprach-, `search_path`- und PUBLIC-Prüfung und durch Code-Review der Port-Funktionen. Offene Frage: eigene Definer-Rolle pro Modul.
+- **Erweiterungen:** Schema `ext` mit `cube` und `earthdistance` (legt `deploy/db/init/00-roles.sh` an, `USAGE` für alle). Module rufen **schema-qualifiziert** auf, ohne `ext` im `search_path`: `ext.earth_distance(ext.ll_to_earth(48.2, 16.37), ext.ll_to_earth(…))`. Dev-DB nach dem Update neu anlegen: `docker compose -f compose.dev.yml down -v && docker compose -f compose.dev.yml up -d`.
 
 ## Routen anlegen
 
@@ -272,7 +302,7 @@ byte[] h = ctx.crypto().search().hash("auth.user.email", email.strip().toLowerCa
 
 ## Migrationen und DB-Zugriff
 
-**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` dient dem Health-Check und betreibt den Job-Scheduler: Er hat `CONNECT`, `USAGE` auf Schema `kernel`, volle Rechte auf `kernel.scheduled_tasks`, `SELECT` auf `kernel.settings` und `SELECT, INSERT, UPDATE` auf `kernel.gdpr_requests`, sonst nichts. Auf `kernel.gdpr_requests` hat kein Modul Rechte. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
+**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` dient dem Health-Check und betreibt den Job-Scheduler: Er hat `CONNECT`, `USAGE` auf Schema `kernel`, volle Rechte auf `kernel.scheduled_tasks`, `SELECT` auf `kernel.settings` und `SELECT, INSERT, UPDATE` auf `kernel.gdpr_requests`, sonst nichts. Auf `kernel.gdpr_requests` hat kein Modul Rechte. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich. Fremde Objekte bekommt ein Modul nur über `dbUses` (siehe „DB-Ports zwischen Modulen“), der Kernel vergibt sie nach den Migrationen und führt sie in `kernel.port_grants` (nur `yb_migrator` hat Rechte darauf). Das Schema `ext` (cube, earthdistance) ist für alle lesbar.
 
 - Dateien: `src/main/resources/db/<modul>/001.sql`, `002.sql`, … **ohne Lücken**. Der Migrator hört bei der ersten fehlenden Nummer auf.
 - Die erste Zeile ist ein Kommentar mit der Beschreibung: `-- legt Tabelle x an`.
