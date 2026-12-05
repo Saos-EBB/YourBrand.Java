@@ -19,6 +19,7 @@ kernel/                yb.kernel – Bibliothek
   settings/            Settings (kernel.settings, Cache 5 s, Audit per Trigger), ModuleSettings
   texts/               Texts (Texte pro Modul und Sprache, Overrides pro Mandant, Platzhalter {0})
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
+  storage/             Storage (Port), LocalDiskStorage (Pfad-Schutz, atomar, ohne Symlinks)
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + en
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
@@ -47,7 +48,7 @@ Lokal braucht Maven ein vollständiges JDK 25 mit `javac`. Fehlt `javac`, ist nu
 Vorlage ist `mod-demo`.
 
 1. Maven-Modul `mod-<name>` anlegen (im Parent unter `<modules>` und `<dependencyManagement>` eintragen). Es hängt nur an `kernel`.
-2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel` und `user` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
+2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel`, `user`, `http`, `ws` und `storage` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
 3. Datei `src/main/resources/META-INF/services/yb.kernel.module.Module` mit dem voll qualifizierten Klassennamen anlegen.
 4. Dependency `mod-<name>` in `app/pom.xml` eintragen.
 5. Modul in `tenant.json` unter `modules` aktivieren. Den Config-Block, falls nötig, unter `config.<name>` ablegen.
@@ -229,6 +230,28 @@ ctx.job(new OneTimeJob<>("chat.invite_mail", Invite.class, (data, c) ->
 - `log` schreibt Mails nur ins Log (Logger `yb.mail.dev`) und warnt beim Start. **Nur im Mandanten `dev` erlaubt**, in jedem anderen ist es ein Startfehler, bevor etwas migriert wird.
 - Ohne `mail`-Block wirft `ctx.mail()` eine `ModuleException`.
 - **`LogMail` schreibt den ganzen Body ins Log**, also auch Tokens und Links (Passwort-Reset, Einladung). Der Slug `dev` darf deshalb nie für eine echte Umgebung benutzt werden.
+
+## Storage
+
+Dateien über `ctx.storage()`. Die Instanz gehört zum Modul, Keys beginnen mit dem Modulnamen:
+
+```java
+ctx.storage().put("chat/" + chatId + "/" + fileId, in, size, "image/png");
+
+try (InputStream in = ctx.storage().get("chat/" + chatId + "/" + fileId)) {
+    // …
+}
+ctx.storage().delete("chat/" + chatId + "/" + fileId);
+```
+
+- **Keys `<modul>/…`**, Regex `^[a-z][a-z0-9_]*/[A-Za-z0-9._/-]{1,200}$`. Abgelehnt werden `..`, `//`, ein `/` am Ende sowie Segmente `.` und `.tmp-*`. Ein fremdes Präfix geht nicht.
+- **Keys selbst bauen.** Client-Eingaben nie ungeprüft in den Key übernehmen. Ein ungültiger Key ist eine `IllegalArgumentException` und landet ohne Behandlung als 500.
+- **Die Größe begrenzt das Modul.** `size` vorher gegen eine sinnvolle Grenze prüfen, etwa `http.maxRequestBytes`. Der Storage selbst hat keine Obergrenze.
+- **Atomar:** `put` schreibt in eine Temp-Datei `.tmp-*.part`, fsync, dann `ATOMIC_MOVE`. Eine bestehende Datei wird so atomar ersetzt. Bei Größenfehler oder I/O-Fehler bleibt das Ziel unverändert, die Temp-Datei wird gelöscht. Nach einem Absturz können Temp-Reste bleiben, aufgeräumt wird nicht.
+- **Symlinks werden nie verfolgt.** `get` liefert dann 404, `exists` gibt `false`, `put` und `delete` werfen `IllegalArgumentException`. `delete` entfernt nie einen Link. Ein symbolisch verlinkter Root wird beim Anlegen einmal aufgelöst.
+- **Fehlercodes:** `get` wirft bei fehlender Datei oder Symlink `storage.not_found` (404). Zu große Daten geben `storage.too_large` (413), eine nicht passende Größe `storage.size_mismatch` (400). Berechtigungs- und I/O-Fehler sind `UncheckedIOException`.
+- Config in `tenant.json`, optional: `"storage": { "type": "local", "path": "data/storage" }`. Dateien liegen unter `<path>/<slug>/`, `data/` steht in `.gitignore`. Ohne Block wirft `ctx.storage()` eine `ModuleException`.
+- **Root nur für die App schreibbar.** Zwischen Prüfung und Zugriff bleibt ein Restrisiko (TOCTOU), das reines Java nicht schließt. Verzeichnisse entstehen mit 0700. Leere Elternverzeichnisse bleiben nach `delete` stehen.
 
 ## Crypto
 
