@@ -13,7 +13,9 @@ import yb.kernel.db.ModuleDb;
 import yb.kernel.events.Events;
 import yb.kernel.gdpr.GdprRegistry;
 import yb.kernel.gdpr.GdprService;
+import yb.kernel.http.Access;
 import yb.kernel.http.HttpServer;
+import yb.kernel.http.RouteClass;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.jobs.JobSettings;
 import yb.kernel.jobs.Jobs;
@@ -26,6 +28,7 @@ import yb.kernel.module.ModuleLoader;
 import yb.kernel.module.Ports;
 import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
+import yb.kernel.web.WebRuntime;
 import yb.kernel.ws.WebSockets;
 
 import java.nio.file.Path;
@@ -102,7 +105,7 @@ public final class Kernel {
             events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
             String version = version();
-            Javalin app = startHttp(cfg, db, version, names, routes, ws, texts);
+            Javalin app = startHttp(cfg, db, version, names, routes, ws, texts, loaders);
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
             return new Kernel(app, jobs, db, ws, gdpr);
         } catch (RuntimeException e) {
@@ -114,13 +117,21 @@ public final class Kernel {
     }
 
     private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules,
-                                     ModuleRoutes moduleRoutes, WebSockets ws, Texts texts) {
-        return HttpServer.start(cfg.http(), texts, ws::configure, moduleRoutes.maxUploadBytes(), routes -> {
+                                     ModuleRoutes moduleRoutes, WebSockets ws, Texts texts,
+                                     Map<String, ClassLoader> loaders) {
+        Map<String, ClassLoader> assetLoaders = new LinkedHashMap<>();
+        assetLoaders.put(Texts.KERNEL, Kernel.class.getClassLoader());
+        assetLoaders.putAll(loaders);
+        WebRuntime web = new WebRuntime(cfg, texts, assetLoaders, moduleRoutes.navEntries());
+        moduleRoutes.kernelRoute("/", RouteClass.LIGHT, Access.PUBLIC, web::startPage);
+        return HttpServer.start(cfg.http(), texts, ws::configure, moduleRoutes.maxUploadBytes(), web.errorPages(),
+                routes -> {
             routes.get(ModuleRoutes.HEALTH, ctx -> {
                 boolean dbOk = db.ping();
                 String state = dbOk ? "ok" : "down";
                 ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
             });
+            web.install(routes);
             moduleRoutes.install(routes, cfg.http().limits(), cfg.http().maxRequestBytes());
             ws.install(routes, moduleRoutes::principal);
         });
