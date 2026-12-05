@@ -17,8 +17,12 @@ import yb.kernel.jobs.OneTimeJob;
 import yb.kernel.jobs.RecurringJob;
 import yb.kernel.ws.WebSockets;
 import yb.kernel.ws.WsHandler;
+import yb.kernel.ws.WsHub;
 
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Was ein Modul in {@link Module#start(ModuleContext)} vom Kernel bekommt.
@@ -35,6 +39,7 @@ public final class ModuleContext {
     private final ModuleJobs moduleJobs;
     private final ModuleEvents moduleEvents;
     private final WebSockets webSockets;
+    private final WsHub wsHub;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
@@ -48,6 +53,7 @@ public final class ModuleContext {
         this.moduleJobs = new ModuleJobs(jobs, moduleName);
         this.moduleEvents = new ModuleEvents(events, moduleName);
         this.webSockets = webSockets;
+        this.wsHub = webSockets.forModule(moduleName);
     }
 
     public String moduleName() {
@@ -103,6 +109,19 @@ public final class ModuleContext {
      */
     public void ws(String type, WsHandler handler) {
         webSockets.handler(moduleName, type, handler);
+    }
+
+    /**
+     * Räume eines Users, aufgerufen bei jeder neuen WebSocket-Verbindung. Leitet sie immer aus der DB ab
+     * ({@code db().tx(user, …)}), nie speichern. Namen {@code <modul>:<id>}, ein fremdes Präfix wird verworfen.
+     */
+    public void rooms(Function<UUID, Set<String>> rooms) {
+        webSockets.rooms(moduleName, rooms);
+    }
+
+    /** publish, join, leave, disconnect für Verbindungen in dieser JVM. */
+    public WsHub wsHub() {
+        return wsHub;
     }
 
     public <P> void provide(Class<P> port, P impl) {

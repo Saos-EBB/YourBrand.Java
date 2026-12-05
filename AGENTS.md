@@ -13,7 +13,7 @@ kernel/                yb.kernel – Bibliothek
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
   jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
   events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
-  ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type), WsHandler, WsCall
+  ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
@@ -111,15 +111,28 @@ ctx.db().tx(user, c -> {
 
 ## WebSocket
 
-Ein Endpunkt `/ws` für alle Module, nur für eingeloggte User. Module registrieren Handler pro `type` in `start(ctx)`:
+Ein Endpunkt `/ws` für alle Module, nur für eingeloggte User. Module registrieren Handler pro `type` und ihre Räume in `start(ctx)`. Aus `mod-demo`:
 
 ```java
 ctx.ws("demo.echo", call -> call.reply("demo.echo", call.data()));
+ctx.rooms(user -> Set.of("demo:all"));
+
+// später, z. B. in einem Handler oder Job:
+ctx.wsHub().publish("demo:all", "demo.news", Map.of("text", "hallo"));
+```
+
+Ein echtes Modul leitet seine Räume aus der DB ab:
+
+```java
+ctx.rooms(user -> ctx.db().tx(user, c -> /* SELECT chat_id FROM chat.members WHERE user_id = ? */ Set.of("chat:" + id)));
 ```
 
 - Nachrichten sind JSON `{"type":"<modul>.<name>","data":{…}}`. `type` passt auf `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_.]{1,60}$`.
 - **Präfix-Regel:** Ein Modul registriert und antwortet nur mit Typen `<eigenes modul>.…`. Ein fremdes Präfix oder ein zweiter Handler für denselben Typ ist ein Startfehler.
 - `WsCall`: `principal()` (nie null), `data()` (`JsonNode`, `NullNode` ohne `data`, Eingabe des Clients, also prüfen), `reply(type, Object)`.
+- **Räume immer aus der DB ableiten, nie speichern.** `rooms(user)` läuft bei jeder neuen Verbindung, für jedes Modul. Nach einem Neustart (Blue-Green) verbinden sich die Clients neu und landen so wieder in ihren Räumen. Wirft `rooms`, steht die Verbindung trotzdem, nur ohne die Räume dieses Moduls (Log mit `logId`).
+- **Präfix-Regel für Räume:** `<modul>:<id>` (`^[a-z][a-z0-9_]*:[A-Za-z0-9_.-]{1,100}$`). Ein Raum mit fremdem Präfix aus `rooms` wird verworfen (Warnung im Log). Der Kernel gibt jedem User `user:<uuid>`. Der Modulname `user` ist deshalb reserviert.
+- `ctx.wsHub()`: `publish(room, type, data)` an eigene Räume und an `user:<uuid>`, `join`/`leave(userId, room)` nur für eigene Räume und für alle Verbindungen des Users, `disconnect(userId)` schließt alle seine Verbindungen (1000). Ein fremder Raum oder Typ ist eine `ModuleException`. **Alles wirkt nur auf Verbindungen in dieser JVM.**
 - Fehler wirft der Handler wie bei HTTP als `ApiError`. Der Client bekommt `{"type":"error","code":"…"}`, die Verbindung bleibt offen. Jede andere Exception wird zu `ws.internal` mit `logId`, ohne Details. Kaputtes JSON gibt `ws.bad_message`, ein unbekannter Typ `ws.unknown_type`.
 - Vor dem Upgrade prüft der Kernel: `Origin` steht in `http.allowedOrigins` (sonst 403), Principal vom selben `PrincipalResolver` wie bei HTTP (sonst 401), `ws.maxConnections` und `ws.maxConnectionsPerUser` (sonst 503).
 - Pro Verbindung: mehr als `ws.maxMessageBytes` → Close 1009, mehr als `ws.maxMessagesPerSecond` → Close 1008, Binary-Nachrichten → Close 1003.
