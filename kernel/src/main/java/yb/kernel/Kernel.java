@@ -10,6 +10,8 @@ import yb.kernel.db.Migrator;
 import yb.kernel.db.ModuleDb;
 import yb.kernel.http.HttpServer;
 import yb.kernel.http.ModuleRoutes;
+import yb.kernel.jobs.JobSettings;
+import yb.kernel.jobs.Jobs;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
@@ -19,16 +21,18 @@ import yb.kernel.module.Ports;
 import java.util.List;
 import java.util.ServiceLoader;
 
-/** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, HTTP starten. */
+/** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, Scheduler starten, HTTP starten. */
 public final class Kernel {
 
     private static final Logger LOG = LoggerFactory.getLogger(Kernel.class);
 
     private final Javalin app;
+    private final Jobs jobs;
     private final Db db;
 
-    private Kernel(Javalin app, Db db) {
+    private Kernel(Javalin app, Jobs jobs, Db db) {
         this.app = app;
+        this.jobs = jobs;
         this.db = db;
     }
 
@@ -38,18 +42,26 @@ public final class Kernel {
 
     /** Wie {@link #start(TenantConfig, DbSecrets)}, aber mit vorgegebenen Modulen (für Tests). */
     public static Kernel start(TenantConfig cfg, DbSecrets secrets, Iterable<Module> found) {
+        return start(cfg, secrets, found, JobSettings.DEFAULT);
+    }
+
+    /** Wie oben, mit eigenen Scheduler-Intervallen (Tests). */
+    static Kernel start(TenantConfig cfg, DbSecrets secrets, Iterable<Module> found, JobSettings jobSettings) {
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
         List<String> names = modules.stream().map(Module::name).toList();
 
         Migrator.run(cfg.db().url(), secrets, names);
-        Db db = Db.open(cfg.slug(), cfg.db(), secrets, names);
+        Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());
+        Jobs jobs = new Jobs();
         try {
-            ModuleRoutes routes = startModules(modules, cfg, db);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs);
+            jobs.start(db, cfg.jobs().threads(), jobSettings);
             String version = version();
             Javalin app = startHttp(cfg, db, version, names, routes);
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
-            return new Kernel(app, db);
+            return new Kernel(app, jobs, db);
         } catch (RuntimeException e) {
+            jobs.stop();
             db.close();
             throw e;
         }
@@ -68,12 +80,12 @@ public final class Kernel {
     }
 
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
-    private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db) {
+    private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs) {
         Ports ports = new Ports();
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);
@@ -82,10 +94,17 @@ public final class Kernel {
         return routes;
     }
 
-    /** Erst HTTP, dann alle Pools. */
+    /** Erst HTTP, dann der Scheduler (laufende Jobs dürfen kurz zu Ende laufen), dann alle Pools. */
     public void stop() {
-        app.stop();
-        db.close();
+        try {
+            app.stop();
+        } finally {
+            try {
+                jobs.stop();
+            } finally {
+                db.close();
+            }
+        }
     }
 
     /** Tatsächlich gebundener Port, z. B. wenn mit Port 0 gestartet wurde. */

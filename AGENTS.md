@@ -11,6 +11,7 @@ kernel/                yb.kernel – Bibliothek
   db/                  Migrator, Db (Pool + tx), ModuleDb, SqlFn, DbException
   http/                HttpServer (Security-Header, Request-Größe, Fehler-Mapping), ApiError,
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
+  jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
@@ -62,15 +63,40 @@ ctx.route(HandlerType.GET, "/demo/me", RouteClass.NORMAL, Access.USER,
 - Routen und Resolver nur in `start(ctx)`. Ein Aufruf danach ist eine `ModuleException`.
 - Startfehler: keine HTTP-Methode (z. B. `BEFORE`), Pfad ohne führendes `/`, mit `/` am Ende oder mit `//`, Methode plus Pfad doppelt, `/health` (reserviert), ein zweiter `PrincipalResolver`.
 
+## Jobs anlegen
+
+Jobs registriert ein Modul in `start(ctx)`, eingeplant wird in der laufenden Transaktion. Aus `mod-demo` und den Tests:
+
+```java
+record Ping(String id) {}
+
+ctx.job(RecurringJob.every("demo.tick", Duration.ofSeconds(60), c -> LOG.info("demo.tick")));
+ctx.job(new OneTimeJob<>("demo.ping", Ping.class, (data, c) -> { /* c: eigene tx, Rolle demo */ }));
+
+ctx.db().tx(user, c -> {
+    // … eigene Daten schreiben …
+    ctx.jobs().schedule("demo.ping", id, new Ping(id), Instant.now());   // bei Rollback kein Job
+    return null;
+});
+```
+
+- **Präfix-Regel:** Jeder Job heißt `<modul>.<name>` (`^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]{1,40}$`). Ein fremdes Präfix ist ein Startfehler, und die DB lässt es per RLS auch nicht zu.
+- **`schedule` nur in `ctx.db().tx(...)`**, außerhalb ist es ein Fehler. Geplant werden nur eigene einmalige Jobs.
+- `schedule` gibt `false` zurück, wenn es `<name>`/`id` schon gibt, auch wenn eine parallele tx sie gerade anlegt. Die eigene tx bleibt dabei intakt (Savepoint).
+- Der Handler läuft später in einer eigenen tx unter der Rolle des Moduls, mit dem `statement_timeout` aus `db.statementTimeoutMs`. Wirft er, versucht db-scheduler es nach 5 min erneut, ohne Obergrenze. Handler deshalb idempotent schreiben und Dauerfehler selbst abfangen.
+- Gleichzeitig laufende Jobs: `jobs.threads` in `tenant.json` (1–64). Der Kernel-Pool hat dafür `2 + jobs.threads` Verbindungen.
+- **Task-Daten sind Records** und werden als JSON gespeichert. Java-Serialisierung gibt es nicht.
+
 ## Migrationen und DB-Zugriff
 
-**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` hat nur `CONNECT` und dient dem Health-Check. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
+**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` dient dem Health-Check und betreibt den Job-Scheduler: Er hat `CONNECT`, `USAGE` auf Schema `kernel` und volle Rechte auf `kernel.scheduled_tasks`, sonst nichts. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
 
 - Dateien: `src/main/resources/db/<modul>/001.sql`, `002.sql`, … **ohne Lücken**. Der Migrator hört bei der ersten fehlenden Nummer auf.
 - Die erste Zeile ist ein Kommentar mit der Beschreibung: `-- legt Tabelle x an`.
 - Eine angewendete Datei **nie ändern**, sondern eine neue anlegen. Weicht die Checksumme ab, startet der Kernel nicht.
 - Jede Migration läuft mit `search_path` auf das eigene Schema. Tabellen gehören `yb_migrator`.
 - Jeder Zugriff wird per explizitem `GRANT … TO <modul>` an die Modul-Rolle vergeben, sonst hat das Modul keinen.
+- Vom Kernel bekommt jede Modul-Rolle nur `USAGE` auf Schema `kernel` und `SELECT, INSERT` auf `kernel.scheduled_tasks`. Dort lässt RLS nur Zeilen mit dem eigenen Präfix zu. `kernel.current_user_id()` ist für alle ausführbar.
 - Daten nur über `ctx.db().tx(user, c -> …)`. Das läuft auf dem Pool des Moduls und setzt `app.user_id` (lesbar über `kernel.current_user_id()`). Ein tx in einem tx ist ein Fehler.
 
 ## Regeln

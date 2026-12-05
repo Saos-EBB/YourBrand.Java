@@ -57,7 +57,8 @@ public abstract class PostgresTest {
     }
 
     protected static TenantConfig tenant(String slug, List<String> modules, TenantConfig.Limits limits) {
-        return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024, limits), dbConfig(), modules, Map.of());
+        return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024, limits), dbConfig(),
+                new TenantConfig.Jobs(2), modules, Map.of());
     }
 
     protected static Connection connectAs(String user, String password) throws SQLException {

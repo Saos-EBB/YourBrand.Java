@@ -94,6 +94,8 @@ public final class Migrator {
         execute(c, "CREATE SCHEMA IF NOT EXISTS " + m);
         execute(c, "GRANT USAGE ON SCHEMA " + m + " TO " + m);
         execute(c, "GRANT USAGE ON SCHEMA kernel TO " + m);
+        // Genau das, was SchedulerClient.scheduleIfNotExists absetzt. RLS lässt nur das eigene Präfix zu (kernel/002.sql).
+        execute(c, "GRANT SELECT, INSERT ON kernel.scheduled_tasks TO " + m);
     }
 
     private static void migrate(Connection c, String module, ClassLoader resources) throws SQLException {

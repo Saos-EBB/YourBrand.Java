@@ -11,6 +11,7 @@ public record TenantConfig(
         String name,
         Http http,
         Db db,
+        Jobs jobs,
         List<String> modules,
         Map<String, JsonNode> config) {
 
@@ -19,6 +20,10 @@ public record TenantConfig(
      * {@code limits}: gleichzeitige Requests pro Lastklasse (LoadGuard).
      */
     public record Http(int port, long maxRequestBytes, Limits limits) {
+    }
+
+    /** {@code threads}: wie viele Jobs gleichzeitig laufen. */
+    public record Jobs(int threads) {
     }
 
     /** Höchstzahl gleichzeitiger Requests pro {@code RouteClass}. */

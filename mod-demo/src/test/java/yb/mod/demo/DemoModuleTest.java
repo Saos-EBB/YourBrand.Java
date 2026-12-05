@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.http.HttpServer;
 import yb.kernel.http.ModuleRoutes;
+import yb.kernel.jobs.Jobs;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.Ports;
 
@@ -29,7 +30,7 @@ class DemoModuleTest {
     static void start() {
         ModuleRoutes routes = new ModuleRoutes();
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");
-        new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes));
+        new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes, new Jobs()));
         TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5));
         app = HttpServer.start(http, r -> routes.install(r, http.limits()));
         client = HttpClient.newHttpClient();
