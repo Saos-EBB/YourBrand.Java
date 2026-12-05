@@ -4,6 +4,7 @@
 
 ```
 pom.xml                Parent: alle Versionen (Dependencies + Plugins) als Properties
+ports/                 yb.ports – nur Interfaces und Records (Ports, Event-Typen), hängt von nichts ab
 kernel/                yb.kernel – Bibliothek
   Kernel               start(cfg): Module laden + starten, dann HTTP (Javalin 7, Virtual Threads), GET /health
   config/              TenantConfig (record), ConfigLoader, ConfigException
@@ -47,7 +48,7 @@ Lokal braucht Maven ein vollständiges JDK 25 mit `javac`. Fehlt `javac`, ist nu
 
 Vorlage ist `mod-demo`.
 
-1. Maven-Modul `mod-<name>` anlegen (im Parent unter `<modules>` und `<dependencyManagement>` eintragen). Es hängt nur an `kernel`.
+1. Maven-Modul `mod-<name>` anlegen (im Parent unter `<modules>` und `<dependencyManagement>` eintragen). Es hängt an `kernel` und `ports`, an sonst nichts.
 2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel`, `user`, `http`, `ws` und `storage` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
 3. Datei `src/main/resources/META-INF/services/yb.kernel.module.Module` mit dem voll qualifizierten Klassennamen anlegen.
 4. Dependency `mod-<name>` in `app/pom.xml` eintragen.
@@ -286,6 +287,8 @@ byte[] h = ctx.crypto().search().hash("auth.user.email", email.strip().toLowerCa
 - Jede Route braucht eine explizite `Access`-Angabe, es gibt keinen Default.
 - Fehler aus Handlern immer als `throw new ApiError(status, "modul.grund")`, nie selbst einen Fehler-Body bauen. Der Kernel macht daraus `application/problem+json`.
 - Module sprechen nur über Ports miteinander, nie direkt.
+- Event-Typen und Port-Interfaces liegen nur in `ports`.
+- Ein Modul sieht kein anderes `mod-*` (keine Maven-Dependency auf ein anderes `mod-*`).
 - Ein Modul liest fremde Daten nur über Ports (eine View oder eine Funktion mit `SECURITY DEFINER` plus gezieltem `GRANT EXECUTE`), nie über Rollen-Mitgliedschaften.
 - Keine Secrets in `tenant.json`, nur in Env-Variablen.
 - Versionen nur im Parent-POM. In den Modul-POMs steht nie eine `<version>`.

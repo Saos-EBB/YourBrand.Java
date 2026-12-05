@@ -17,6 +17,10 @@
             <groupId>yb</groupId>
             <artifactId>kernel</artifactId>
         </dependency>
+        <dependency>
+            <groupId>yb</groupId>
+            <artifactId>ports</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.junit.jupiter</groupId>
