@@ -1,5 +1,14 @@
 # Entscheidungen
 
+## 2026-12-05 — Events: emit synchron, later als ein Job mit Fan-out
+`emit` ruft alle Abonnenten synchron in der laufenden tx auf derselben Verbindung auf. Wirft einer, wird die ganze tx zurückgerollt. `later` plant den Job `<auslöser>.event` mit `{type, payload}` als JSON ein, in der laufenden tx, über denselben Weg wie `jobs().schedule`. Bei Rollback gibt es also nichts. Der Job ist ein Kernel-Task ohne tx-Hülle. Er öffnet pro Abonnent nacheinander eine eigene tx unter dessen Rolle. Wirft einer, wird der ganze Job wiederholt (Retry von db-scheduler), und alle Abonnenten laufen erneut. Deshalb müssen `later`-Handler idempotent sein. Ein Job statt einem Job pro Abonnent: Der Auslöser darf per RLS nur Tasks mit dem eigenen Präfix einfügen, und ein Job pro Abonnent bräuchte Tasks mit fremdem Präfix. `<modul>.event` ist für jedes aktive Modul reserviert. Ohne Abonnenten tun `emit` und `later` nichts, damit ein fehlendes optionales Modul den Auslöser nicht bricht.
+
+## 2026-12-05 — Event-Typen nur aus der Registrierung
+Events sind Records. Der Payload wird mit Jackson ohne Default-Typing gelesen. Der Typname im Job wird nur in der Tabelle der mit `on` registrierten Typen nachgeschlagen, `Class.forName` gibt es nicht. Ein unbekannter Typ lässt den Job scheitern, ohne dass etwas gebaut wird. Das ist getestet mit einem Record, dessen Konstruktor ein Flag setzen würde.
+
+## 2026-12-05 — Bewusste Grenze: emit-Handler laufen mit der Rolle des Auslösers (offen: Port-Grants)
+Ein `emit`-Handler eines anderen Moduls läuft auf der Verbindung des Auslösers, also mit dessen Rolle. Er erreicht nur Daten, die der Auslöser auch erreichen darf, seine eigenen Tabellen also nicht. Später soll das über DB-Ports gehen (View oder `SECURITY DEFINER`-Funktion). **Offen:** Wie fremde Module Grants auf DB-Ports bekommen, wird beim ersten echten Bedarf entschieden. Bis dahin: Wer im Abonnenten eigene Daten schreiben muss, nimmt `later`.
+
 ## 2026-12-05 — Jobs: db-scheduler 17.3.0 mit JacksonSerializer statt Java-Serialisierung
 db-scheduler in der neuesten stabilen Version (17.3.0, laut Maven Central `release` und GitHub ohne Prerelease). Für Task-Daten nimmt db-scheduler standardmäßig Java-Serialisierung. Wer eine Zeile in `kernel.scheduled_tasks` schreiben kann, könnte dann beim Deserialisieren beliebigen Code ausführen. Wir nehmen deshalb den mitgelieferten `JacksonSerializer` ohne Default-Typing. Der Zieltyp kommt immer vom registrierten Task, nie aus den Daten. Task-Daten sind Records (`OneTimeJob<T extends Record>`). Der Serializer braucht `jackson-datatype-jsr310` (in db-scheduler optional), sonst keine neue Dependency. Getestet: Ein Java-Serialisierungs-Payload in `task_data` lässt den Job scheitern („Invalid UTF-8 start byte 0xac“), ohne dass `readObject` läuft.
 
