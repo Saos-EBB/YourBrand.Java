@@ -39,6 +39,8 @@ final class Login {
     private final byte[] dummyHash;
     private final Limiter ipLimit = new Limiter(IP_PER_10_MIN, Duration.ofMinutes(10));
     private final Limiter accountLimit = new Limiter(ACCOUNT_PER_15_MIN, Duration.ofMinutes(15));
+    /** Falsche Passwörter bei "Passwort ändern" und "Konto löschen": eigener Schlüssel, getrennt vom Login-Limit. */
+    private final Limiter ownPasswordLimit = new Limiter(ACCOUNT_PER_15_MIN, Duration.ofMinutes(15));
     /** Höchstens eine erneute Verify-Mail pro User und Stunde (pro JVM). */
     private final Limiter verifyMails = new Limiter(1, Duration.ofHours(1));
 
@@ -294,13 +296,14 @@ final class Login {
 
     /**
      * Prüft das aktuelle Passwort eines angemeldeten Users (Passwort ändern, Konto löschen). Ein falsches Passwort
-     * zählt im selben Account-Limit wie ein Fehl-Login ({@code 429 auth.rate_limited} danach), sonst wäre eine
-     * gestohlene Session ein Passwort-Orakel ohne Bremse. Der Versuch wird vor dem Hash reserviert (parallele Requests).
+     * zählt in einem eigenen Limit (Schlüssel {@code own:<id>}, 5 pro 15 min, {@code 429 auth.rate_limited} danach):
+     * Eine gestohlene Session ist so kein Passwort-Orakel ohne Bremse, sperrt aber den Login des Inhabers nicht, und
+     * Login-Angriffe blockieren nicht die Passwortänderung des Angemeldeten. Der Versuch wird vor dem Hash reserviert (parallele Requests).
      */
     void verifyOwnPassword(UUID user, String password) {
-        String key = user.toString();
-        if (!accountLimit.tryAcquire(key)) {
-            accountLimit.release(key);
+        String key = "own:" + user;
+        if (!ownPasswordLimit.tryAcquire(key)) {
+            ownPasswordLimit.release(key);
             throw new ApiError(429, "auth.rate_limited");
         }
         byte[] secret = ctx.db().tx(null, conn -> {
@@ -318,7 +321,7 @@ final class Login {
         if (!ok || !usable || secret == null) {
             throw new ApiError(400, "auth.bad_credentials");
         }
-        accountLimit.release(key);
+        ownPasswordLimit.release(key);
     }
 
     // ---- Suche, Mail ----
@@ -331,7 +334,7 @@ final class Login {
                     "SELECT u.id, u.verified_at IS NOT NULL, u.banned_until IS NOT NULL AND u.banned_until > now(), "
                             + "cr.secret, u.email_enc FROM auth.users u "
                             + "JOIN auth.credentials cr ON cr.user_id = u.id AND cr.kind = 'password' "
-                            + "WHERE " + where + " AND u.deleted_at IS NULL")) {
+                            + "WHERE " + where + " AND u.deleted_at IS NULL AND u.delete_requested_at IS NULL")) {
                 if (byEmail) {
                     p.setBytes(1, ctx.crypto().search().hash(AuthModule.EMAIL_CONTEXT, login.toLowerCase(Locale.ROOT)));
                 } else {
@@ -417,7 +420,7 @@ final class Login {
                             + "FROM auth.tokens t JOIN auth.devices d ON d.id = t.device_id "
                             + "JOIN auth.users u ON u.id = t.user_id "
                             + "WHERE t.token_hash = ? AND t.purpose = 'device' AND t.used_at IS NULL "
-                            + "AND t.expires_at > now() AND u.deleted_at IS NULL AND u.verified_at IS NOT NULL "
+                            + "AND t.expires_at > now() AND u.deleted_at IS NULL AND u.delete_requested_at IS NULL AND u.verified_at IS NOT NULL "
                             + "FOR UPDATE OF t")) {
                 p.setBytes(1, hash);
                 try (ResultSet rs = p.executeQuery()) {

@@ -148,6 +148,12 @@ final class AccountRoutes {
                 p.setBytes(2, session == null ? new byte[0] : session);
                 p.executeUpdate();
             }
+            // Ein offener Reset-Link darf das neue Passwort nicht wieder überschreiben.
+            try (PreparedStatement p = conn.prepareStatement(
+                    "UPDATE auth.tokens SET used_at = now() WHERE user_id = ? AND purpose = 'reset' AND used_at IS NULL")) {
+                p.setObject(1, me.userId());
+                p.executeUpdate();
+            }
             return null;
         });
         redirectAccount(c);
@@ -177,6 +183,12 @@ final class AccountRoutes {
         // Nicht in einer tx: GdprService legt Anfrage und Job selbst an.
         gdpr.requestDelete(me.userId(), new DeleteOptions(deleteContent));
         ctx.db().tx(null, conn -> {
+            // Marker: Login, Reset und Session gelten bis zum Grabstein wie bei einem gelöschten Konto.
+            try (PreparedStatement p = conn.prepareStatement(
+                    "UPDATE auth.users SET delete_requested_at = coalesce(delete_requested_at, now()) WHERE id = ?")) {
+                p.setObject(1, me.userId());
+                p.executeUpdate();
+            }
             try (PreparedStatement p = conn.prepareStatement("DELETE FROM auth.sessions WHERE user_id = ?")) {
                 p.setObject(1, me.userId());
                 p.executeUpdate();
@@ -202,7 +214,9 @@ final class AccountRoutes {
             // Owner und Gelöschte werden nie getroffen. Der Trigger in der DB sperrt Owner-Wechsel zusätzlich.
             n = ctx.db().tx(null, conn -> {
                 try (PreparedStatement p = conn.prepareStatement(
-                        "UPDATE auth.users SET role = ? WHERE lower(handle) = lower(?) AND deleted_at IS NULL AND role <> 'owner'")) {
+                        "UPDATE auth.users SET role = ? WHERE lower(handle) = lower(?) AND deleted_at IS NULL AND role <> 'owner'"
+                                + ("admin".equals(role)
+                                        ? " AND verified_at IS NOT NULL AND (banned_until IS NULL OR banned_until <= now())" : ""))) {
                     p.setString(1, role);
                     p.setString(2, handle);
                     return p.executeUpdate();

@@ -1,6 +1,8 @@
 package yb.mod.auth;
 
 import io.javalin.http.Context;
+import org.slf4j.LoggerFactory;
+import yb.kernel.crypto.CryptoException;
 import yb.kernel.http.ApiError;
 import yb.kernel.http.Http;
 import yb.kernel.mail.MailMessage;
@@ -34,6 +36,8 @@ final class Reset {
     private final String origin;
     private final String lang;
     private final Limiter requestLimit = new Limiter(REQUESTS_PER_HOUR, Duration.ofHours(1));
+    /** Schutz vor Verstärkung: Jeder gültig aussehende Confirm-Request kostet sonst Leak-Check und Argon2. */
+    private final Limiter confirmLimit = new Limiter(10, Duration.ofMinutes(10));
     /** Höchstens eine Reset-Mail pro Adresse und Stunde (pro JVM), still. */
     private final Limiter mails = new Limiter(1, Duration.ofHours(1));
 
@@ -68,12 +72,20 @@ final class Reset {
 
     /** Der Job: User suchen, Token anlegen, Mail senden. Alles in der tx des Jobs, ein Versandfehler rollt das Token zurück. */
     void job(ResetJob d, Connection conn) throws SQLException {
-        String email = new String(ctx.crypto().fields().decrypt(Base64.getDecoder().decode(d.payload()),
-                "auth.reset.payload:" + d.id()), StandardCharsets.UTF_8);
+        String email;
+        try {
+            email = new String(ctx.crypto().fields().decrypt(Base64.getDecoder().decode(d.payload()),
+                    "auth.reset.payload:" + d.id()), StandardCharsets.UTF_8);
+        } catch (CryptoException | IllegalArgumentException | NullPointerException e) {
+            // Nie lesbar: Wiederholen würde nichts ändern (Giftjob). Nur die Klasse loggen, nie Inhalt oder Message.
+            LoggerFactory.getLogger(Reset.class).warn("auth.reset_request {} verworfen: Payload nicht lesbar ({})", d.id(),
+                    e.getClass().getSimpleName());
+            return;
+        }
         byte[] emailHash = ctx.crypto().search().hash(AuthModule.EMAIL_CONTEXT, email);
         UUID user;
         try (PreparedStatement p = conn.prepareStatement(
-                "SELECT id FROM auth.users WHERE email_hash = ? AND deleted_at IS NULL")) {
+                "SELECT id FROM auth.users WHERE email_hash = ? AND deleted_at IS NULL AND delete_requested_at IS NULL")) {
             p.setBytes(1, emailHash);
             try (ResultSet rs = p.executeQuery()) {
                 if (!rs.next()) {
@@ -86,6 +98,7 @@ final class Reset {
         if (!mails.tryAcquire(key)) {
             return;
         }
+        boolean sent = false;
         try {
             String token = Tokens.generate();
             try (PreparedStatement p = conn.prepareStatement(
@@ -97,10 +110,12 @@ final class Reset {
             }
             ctx.mail().send(new MailMessage(email, ctx.texts().get(d.lang(), "auth.mail.reset.subject"),
                     ctx.texts().get(d.lang(), "auth.mail.reset.body", origin + "/reset/confirm?token=" + token)));
-        } catch (SQLException | RuntimeException e) {
-            // Der Job wird wiederholt: Der Versuch darf nicht als Mail dieser Stunde zählen.
-            mails.release(key);
-            throw e;
+            sent = true;
+        } finally {
+            // Jeder Fehler nach dem Reservieren (der Job wird wiederholt): der Versuch zählt nicht als Mail dieser Stunde.
+            if (!sent) {
+                mails.release(key);
+            }
         }
     }
 
@@ -114,11 +129,29 @@ final class Reset {
     }
 
     void confirm(Context c) {
+        if (!confirmLimit.tryAcquire(Limiter.ipKey(Http.clientIp(c)))) {
+            throw new ApiError(429, "auth.rate_limited");
+        }
         String token = c.formParam("token");
         if (token == null || token.length() > 200 || !Tokens.wellFormed(token)) {
             throw new ApiError(400, "auth.token_invalid");
         }
         byte[] tokenHash = Tokens.hash(token);
+        // Billige Vorprüfung vor Leak-Check und Argon2: Ein erfundenes Token darf nichts Teures auslösen.
+        // Maßgeblich bleibt das atomare UPDATE ... RETURNING unten.
+        boolean open = ctx.db().tx(null, conn -> {
+            try (PreparedStatement p = conn.prepareStatement(
+                    "SELECT 1 FROM auth.tokens WHERE token_hash = ? AND purpose = 'reset' AND used_at IS NULL "
+                            + "AND expires_at > now()")) {
+                p.setBytes(1, tokenHash);
+                try (ResultSet rs = p.executeQuery()) {
+                    return rs.next();
+                }
+            }
+        });
+        if (!open) {
+            throw new ApiError(400, "auth.token_invalid");
+        }
         // Das Token wird erst verbraucht, wenn das Passwort gilt: Ein zu kurzes Passwort kostet den Link nicht.
         // Ohne gültiges Token bekommt niemand etwas über die Passwortregeln heraus, das nicht schon öffentlich wäre.
         String password = AuthModule.checkNewPassword(c.formParam("password"), leak);
@@ -138,7 +171,8 @@ final class Reset {
             }
             // Der Link beweist die Adresse. Ein gelöschtes Konto hat keine Zeile mehr: dann gilt das Token als ungültig.
             try (PreparedStatement p = conn.prepareStatement(
-                    "UPDATE auth.users SET verified_at = coalesce(verified_at, now()) WHERE id = ? AND deleted_at IS NULL")) {
+                    "UPDATE auth.users SET verified_at = coalesce(verified_at, now()) "
+                            + "WHERE id = ? AND deleted_at IS NULL AND delete_requested_at IS NULL")) {
                 p.setObject(1, user);
                 if (p.executeUpdate() != 1) {
                     throw new ApiError(400, "auth.token_invalid");
@@ -156,8 +190,15 @@ final class Reset {
                 p.setObject(1, user);
                 p.executeUpdate();
             }
+            // Alle offenen Tokens (jede Art: Verify, Device, weitere Resets) sind danach tot.
             try (PreparedStatement p = conn.prepareStatement(
-                    "UPDATE auth.tokens SET used_at = now() WHERE user_id = ? AND purpose = 'reset' AND used_at IS NULL")) {
+                    "UPDATE auth.tokens SET used_at = now() WHERE user_id = ? AND used_at IS NULL")) {
+                p.setObject(1, user);
+                p.executeUpdate();
+            }
+            // Wer das Passwort vergessen hat, kann nicht ausschließen, dass jemand anderes ein Gerät bestätigt hat:
+            // Alle Geräte werden vergessen und müssen beim nächsten Login per Mail neu bestätigt werden.
+            try (PreparedStatement p = conn.prepareStatement("DELETE FROM auth.devices WHERE user_id = ?")) {
                 p.setObject(1, user);
                 p.executeUpdate();
             }

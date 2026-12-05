@@ -244,6 +244,16 @@ class AuthAccountTest extends PostgresTest {
         throw new AssertionError("keine Reset-Mail an " + to);
     }
 
+    /** Wartet, bis kein Job auth.reset_request mehr in der Tabelle steht (ein Fehler ließe ihn stehen: dann Timeout). */
+    private void awaitResetJobsDone() throws Exception {
+        long end = System.currentTimeMillis() + 20_000;
+        while (!"0".equals(one("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'auth.reset_request'"))
+                && System.currentTimeMillis() < end) {
+            Thread.sleep(50);
+        }
+        assertEquals("0", one("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'auth.reset_request'"));
+    }
+
     private static String code(HttpResponse<String> r) throws Exception {
         return JSON.readTree(r.body()).path("code").asText();
     }
@@ -328,7 +338,7 @@ class AuthAccountTest extends PostgresTest {
         assertEquals(known.body(), unknown.body());
         assertEquals(known.body(), garbage.body());
         resetToken(h + "@example.org", 1);
-        Thread.sleep(500);
+        awaitResetJobsDone();
         assertEquals(0, countMails("nobody@example.org", ""));
         assertEquals("1", one("SELECT count(*) FROM auth.tokens WHERE purpose = 'reset'"));
         // Die Adresse steht nicht im Klartext in der Job-Tabelle.
@@ -343,7 +353,7 @@ class AuthAccountTest extends PostgresTest {
         anon.post("/reset", Map.of("email", h + "@example.org"));
         resetToken(h + "@example.org", 1);
         anon.post("/reset", Map.of("email", h + "@example.org"));
-        Thread.sleep(1500);
+        awaitResetJobsDone();
         assertEquals(1, countMails(h + "@example.org", "/reset/confirm"));
     }
 
@@ -575,8 +585,9 @@ class AuthAccountTest extends PostgresTest {
         // Reset für ein gelöschtes Konto: gleiche Antwort, keine Mail.
         Browser anon = new Browser();
         assertEquals(200, anon.post("/reset", Map.of("email", h + "@example.org")).statusCode());
-        Thread.sleep(1500);
-        assertEquals(0, countMails(h + "@example.org", ""));
+        awaitResetJobsDone();
+        assertEquals(0, countMails(h + "@example.org", "/reset/confirm"));
+        assertEquals("0", one("SELECT count(*) FROM auth.tokens WHERE purpose = 'reset'"));
     }
 
     // ---- Admin ----
@@ -661,5 +672,220 @@ class AuthAccountTest extends PostgresTest {
         }
         assertEquals("owner", one("SELECT role FROM auth.users WHERE handle = '" + own + "'"));
         assertEquals("user", one("SELECT role FROM auth.users WHERE handle = '" + u + "'"));
+    }
+
+    // ---- Review-Fixes ----
+
+    @Test
+    void parallelConfirmWithSameTokenSucceedsExactlyOnce() throws Exception {
+        start();
+        String h = user();
+        Browser anon = new Browser();
+        anon.post("/reset", Map.of("email", h + "@example.org"));
+        String token = resetToken(h + "@example.org", 1);
+        List<java.util.concurrent.Future<HttpResponse<String>>> fs = new ArrayList<>();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            for (int i = 0; i < 4; i++) {
+                String pw = "parallel password " + i;
+                fs.add(pool.submit(() -> new Browser().post("/reset/confirm", Map.of("token", token, "password", pw))));
+            }
+        }
+        int ok = 0;
+        for (var f : fs) {
+            HttpResponse<String> r = f.get();
+            if (r.statusCode() == 200) {
+                ok++;
+            } else {
+                assertEquals(400, r.statusCode(), r.body());
+                assertEquals("auth.token_invalid", code(r));
+            }
+        }
+        assertEquals(1, ok);
+    }
+
+    @Test
+    void confirmWithUnknownTokenIsRateLimitedPerIp() throws Exception {
+        start();
+        Browser anon = new Browser();
+        String ip = "10.8.8.8";
+        for (int i = 0; i < 10; i++) {
+            HttpResponse<String> r = anon.post("/reset/confirm", Map.of("token", Tokens.generate(), "password", NEW_PW), ip);
+            assertEquals(400, r.statusCode());
+            assertEquals("auth.token_invalid", code(r));
+        }
+        HttpResponse<String> r = anon.post("/reset/confirm", Map.of("token", Tokens.generate(), "password", NEW_PW), ip);
+        assertEquals(429, r.statusCode());
+        assertEquals("auth.rate_limited", code(r));
+        assertEquals(400, anon.post("/reset/confirm", Map.of("token", Tokens.generate(), "password", NEW_PW), "10.8.8.9").statusCode());
+    }
+
+    @Test
+    void expiredResetTokenIsRejectedBeforePasswordChecks() throws Exception {
+        start();
+        String h = user();
+        Browser anon = new Browser();
+        anon.post("/reset", Map.of("email", h + "@example.org"));
+        String token = resetToken(h + "@example.org", 1);
+        exec("UPDATE auth.tokens SET expires_at = now() - interval '1 minute' WHERE purpose = 'reset'");
+        // Selbst mit einem ungültigen Passwort kommt token_invalid: Die Token-Prüfung steht vor allem Teuren.
+        assertEquals("auth.token_invalid", code(anon.post("/reset/confirm", Map.of("token", token, "password", "x"))));
+        assertEquals("auth.token_invalid", code(anon.post("/reset/confirm", Map.of("token", token, "password", NEW_PW))));
+    }
+
+    @Test
+    void ownPasswordLimitIsSeparateFromLoginLimit() throws Exception {
+        start();
+        String h = user();
+        Browser a = loggedIn(h);
+        for (int i = 0; i < 5; i++) {
+            assertEquals(400, a.post("/account/password", Map.of("old", "wrong " + i + " wrong", "password", NEW_PW)).statusCode());
+        }
+        assertEquals(429, a.post("/account/password", Map.of("old", PW, "password", NEW_PW)).statusCode());
+        // Der Login des Inhabers bleibt offen.
+        assertEquals(303, new Browser().login(h, PW).statusCode());
+
+        String other = user();
+        Browser b = loggedIn(other);
+        for (int i = 0; i < 5; i++) {
+            assertEquals(401, new Browser().login(other, "wrong " + i + " wrong").statusCode());
+        }
+        assertEquals(429, new Browser().login(other, "wrong x wrong").statusCode());
+        assertEquals(303, b.post("/account/password", Map.of("old", PW, "password", NEW_PW)).statusCode());
+    }
+
+    @Test
+    void adminTargetMustBeVerifiedAndNotBanned() throws Exception {
+        start();
+        String own = owner();
+        String unverified = user();
+        String banned = user();
+        String fine = user();
+        exec("UPDATE auth.users SET verified_at = NULL WHERE handle = '" + unverified + "'");
+        exec("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE handle = '" + banned + "'");
+        Browser o = loggedIn(own);
+        for (String t : List.of(unverified, banned)) {
+            HttpResponse<String> r = o.post("/account/admin", Map.of("handle", t, "action", "grant"));
+            assertEquals(400, r.statusCode(), t);
+            assertEquals("auth.admin_invalid", code(r));
+            assertEquals("user", one("SELECT role FROM auth.users WHERE handle = '" + t + "'"));
+        }
+        assertEquals(303, o.post("/account/admin", Map.of("handle", fine, "action", "grant")).statusCode());
+        // Entziehen geht immer, auch bei einem inzwischen gesperrten Admin.
+        exec("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE handle = '" + fine + "'");
+        assertEquals(303, o.post("/account/admin", Map.of("handle", fine, "action", "revoke")).statusCode());
+        assertEquals("user", one("SELECT role FROM auth.users WHERE handle = '" + fine + "'"));
+    }
+
+    @Test
+    void resetRevokesAllOpenTokensAndForgetsAllDevices() throws Exception {
+        start();
+        String h = user();
+        Browser a = loggedIn(h);
+        String uid = idOf(h);
+        assertEquals("1", one("SELECT count(*) FROM auth.devices WHERE user_id = '" + uid + "'"));
+        exec("INSERT INTO auth.tokens (token_hash, user_id, purpose, expires_at) VALUES (decode('"
+                + java.util.HexFormat.of().formatHex(Tokens.hash(Tokens.generate())) + "', 'hex'), '" + uid
+                + "', 'verify', now() + interval '1 hour')");
+        Browser anon = new Browser();
+        anon.post("/reset", Map.of("email", h + "@example.org"));
+        String token = resetToken(h + "@example.org", 1);
+        assertEquals(200, anon.post("/reset/confirm", Map.of("token", token, "password", NEW_PW)).statusCode());
+        assertEquals("0", one("SELECT count(*) FROM auth.tokens WHERE user_id = '" + uid + "' AND used_at IS NULL"));
+        assertEquals("0", one("SELECT count(*) FROM auth.devices WHERE user_id = '" + uid + "'"));
+        assertFalse(a.loggedIn());
+        // Das alte Geräte-Cookie gehört zu keinem Gerät mehr: neues Gerät, neues Cookie.
+        String oldDevice = a.jar.get("yb_device");
+        assertEquals(303, a.login(h, NEW_PW).statusCode());
+        assertEquals("1", one("SELECT count(*) FROM auth.devices WHERE user_id = '" + uid + "'"));
+        assertFalse(java.util.Objects.equals(oldDevice, a.jar.get("yb_device")));
+    }
+
+    @Test
+    void passwordChangeKillsOpenResetTokens() throws Exception {
+        start();
+        String h = user();
+        Browser a = loggedIn(h);
+        Browser anon = new Browser();
+        anon.post("/reset", Map.of("email", h + "@example.org"));
+        String token = resetToken(h + "@example.org", 1);
+        assertEquals(303, a.post("/account/password", Map.of("old", PW, "password", NEW_PW)).statusCode());
+        HttpResponse<String> r = anon.post("/reset/confirm", Map.of("token", token, "password", "yet another one!"));
+        assertEquals(400, r.statusCode());
+        assertEquals("auth.token_invalid", code(r));
+    }
+
+    @Test
+    void poisonResetJobIsDroppedAndResetKeepsWorking() throws Exception {
+        start();
+        String h = user();
+        String id = UUID.randomUUID().toString();
+        String json = "{\"id\":\"" + id + "\",\"lang\":\"de\",\"payload\":\"AAAA\"}";
+        exec("INSERT INTO kernel.scheduled_tasks (task_name, task_instance, task_data, execution_time, picked, version) "
+                + "VALUES ('auth.reset_request', '" + id + "', convert_to('" + json + "', 'UTF8'), now(), false, 1)");
+        awaitResetJobsDone();
+        new Browser().post("/reset", Map.of("email", h + "@example.org"));
+        resetToken(h + "@example.org", 1);
+    }
+
+    @Test
+    void pendingDeleteBlocksLoginResetAndSessions() throws Exception {
+        start();
+        String h = user();
+        String uid = idOf(h);
+        Browser a = loggedIn(h);
+        Browser a2 = loggedIn(h);
+        assertEquals(200, a.post("/account/delete", Map.of("password", PW)).statusCode());
+        assertNotNull(one("SELECT delete_requested_at FROM auth.users WHERE id = '" + uid + "'"));
+        assertFalse(a2.loggedIn());
+        assertEquals(401, new Browser().login(h, PW).statusCode());
+        assertEquals(401, a.post("/account/delete", Map.of("password", PW)).statusCode());
+        new Browser().post("/reset", Map.of("email", h + "@example.org"));
+        awaitResetJobsDone();
+        // Der Job kann den Grabstein schon gesetzt haben: in beiden Fällen keine Reset-Mail.
+        assertEquals(0, countMails(h + "@example.org", "/reset/confirm"));
+        assertEquals("0", one("SELECT count(*) FROM auth.tokens WHERE purpose = 'reset'"));
+    }
+
+    @Test
+    void doubleDeleteRequestKeepsOneRequest() throws Exception {
+        start();
+        String h = user();
+        String uid = idOf(h);
+        Browser a = loggedIn(h);
+        Browser b = loggedIn(h);
+        List<java.util.concurrent.Future<HttpResponse<String>>> fs = new ArrayList<>();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            fs.add(pool.submit(() -> a.post("/account/delete", Map.of("password", PW))));
+            fs.add(pool.submit(() -> b.post("/account/delete", Map.of("password", PW))));
+        }
+        for (var f : fs) {
+            assertTrue(List.of(200, 401).contains(f.get().statusCode()));
+        }
+        assertEquals("1", one("SELECT count(*) FROM kernel.gdpr_requests WHERE user_id = '" + uid + "' AND kind = 'delete'"));
+        long end = System.currentTimeMillis() + 20_000;
+        while (one("SELECT deleted_at FROM auth.users WHERE id = '" + uid + "'") == null && System.currentTimeMillis() < end) {
+            Thread.sleep(100);
+        }
+        assertTrue(one("SELECT handle FROM auth.users WHERE id = '" + uid + "'").startsWith("deleted_"));
+    }
+
+    @Test
+    void insertGuardsOnUsers() throws Exception {
+        start();
+        String own = owner();
+        try (Connection c = module("auth"); Statement s = c.createStatement()) {
+            assertThrows(java.sql.SQLException.class, () -> s.execute("INSERT INTO auth.users (handle, email_enc, email_hash, role) "
+                    + "VALUES ('ins_admin', '\\x00', '\\x01', 'admin')"));
+        }
+        try (Connection c = module("auth"); Statement s = c.createStatement()) {
+            // Ein zweiter lebender Owner scheitert am partiellen Unique-Index.
+            assertThrows(java.sql.SQLException.class, () -> s.execute("INSERT INTO auth.users (handle, email_enc, email_hash, role) "
+                    + "VALUES ('ins_owner', '\\x00', '\\x02', 'owner')"));
+        }
+        try (Connection c = module("auth"); Statement s = c.createStatement()) {
+            s.execute("INSERT INTO auth.users (handle, email_enc, email_hash, role) VALUES ('ins_user', '\\x00', '\\x03', 'user')");
+        }
+        assertEquals("1", one("SELECT count(*) FROM auth.users WHERE role = 'owner'"));
+        assertEquals("owner", one("SELECT role FROM auth.users WHERE handle = '" + own + "'"));
     }
 }
