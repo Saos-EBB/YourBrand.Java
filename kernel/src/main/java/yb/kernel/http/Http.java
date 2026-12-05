@@ -12,6 +12,7 @@ import java.util.Optional;
 public final class Http {
 
     static final String PRINCIPAL = "yb.principal";
+    static final String MODULE = "yb.module";
 
     private Http() {
     }
@@ -19,6 +20,11 @@ public final class Http {
     /** Der Principal des Requests, leer ohne Anmeldung oder ohne Resolver. */
     public static Optional<Principal> principal(Context ctx) {
         return Optional.ofNullable(ctx.attribute(PRINCIPAL));
+    }
+
+    /** Das Modul, dessen Route den Request gerade bearbeitet. Leer außerhalb von Modul-Routen. */
+    public static Optional<String> module(Context ctx) {
+        return Optional.ofNullable(ctx.attribute(MODULE));
     }
 
     /** Der Principal des Requests, sonst {@code ApiError(401, "http.unauthorized")}. */

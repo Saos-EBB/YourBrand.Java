@@ -117,6 +117,16 @@ public final class ModuleContext {
         routes.addUpload(moduleName, path, routeClass, access, maxBytes, handler);
     }
 
+    /**
+     * Meldet einen Eintrag der Navigation an (Kopf jeder Seite). {@code textKey} ist ein Text-Key dieses Moduls,
+     * {@code path} ein absoluter Pfad. Der Eintrag erscheint nur für Nutzer, die {@code access} erfüllen
+     * ({@code PUBLIC} immer, {@code USER} mit Principal, {@code role(..)} mit der Rolle). Aufsteigend nach {@code order}.
+     * Nur in {@code start(ctx)}.
+     */
+    public void nav(String textKey, String path, Access access, int order) {
+        routes.nav(moduleName, textKey, path, access, order);
+    }
+
     /** Setzt den einen PrincipalResolver. Setzt ihn ein zweites Modul, ist das ein Startfehler. */
     public void principalResolver(PrincipalResolver resolver) {
         routes.principalResolver(moduleName, resolver);

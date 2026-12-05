@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClientIpUploadTest {
 
+    private static final String ORIGIN = "https://app.yb.example";
+
     private static final long MAX = 1024 * 1024;
     private static final long UPLOAD = 10 * MAX;
     private static final TenantConfig.Limits LIMITS = new TenantConfig.Limits(200, 50, 5);
@@ -35,7 +37,7 @@ class ClientIpUploadTest {
     private static HttpClient client;
 
     private static Javalin server(List<String> proxies) {
-        TenantConfig.Http cfg = new TenantConfig.Http(0, MAX, LIMITS, List.of(), proxies);
+        TenantConfig.Http cfg = new TenantConfig.Http(0, MAX, LIMITS, List.of(ORIGIN), proxies);
         ModuleRoutes mr = new ModuleRoutes();
         mr.add("t", HandlerType.GET, "/ip", RouteClass.LIGHT, Access.PUBLIC, c -> c.result(Http.clientIp(c)));
         mr.add("t", HandlerType.POST, "/echo", RouteClass.LIGHT, Access.PUBLIC,
@@ -72,7 +74,7 @@ class ClientIpUploadTest {
     }
 
     private static HttpResponse<String> post(Javalin app, String path, HttpRequest.BodyPublisher body) throws Exception {
-        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path)).POST(body).build(),
+        return client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + app.port() + path)).header("Origin", ORIGIN).POST(body).build(),
                 HttpResponse.BodyHandlers.ofString());
     }
 
@@ -163,7 +165,7 @@ class ClientIpUploadTest {
 
     private static String rawChunkedPost(Javalin app, String path) throws Exception {
         try (java.net.Socket s = new java.net.Socket("127.0.0.1", app.port())) {
-            s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n"
+            s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN + "\r\nTransfer-Encoding: chunked\r\n"
                     + "Connection: close\r\n\r\n10\r\n0123456789abcdef\r\n")
                     .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             s.getOutputStream().flush();
@@ -175,7 +177,7 @@ class ClientIpUploadTest {
     void chunkedMultipartOnNormalRouteIs413() throws Exception {
         // Jetty-Multipart läuft am BodyLimitFilter vorbei, deshalb wird chunked vorher abgelehnt (roher Socket, s. o.)
         try (java.net.Socket s = new java.net.Socket("127.0.0.1", trusted.port())) {
-            s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n"
+            s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN + "\r\nTransfer-Encoding: chunked\r\n"
                     + "Content-Type: multipart/form-data; boundary=xyzboundary\r\nConnection: close\r\n\r\n"
                     + "10\r\n--xyzboundary\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             s.getOutputStream().flush();
@@ -189,7 +191,7 @@ class ClientIpUploadTest {
         // wie HTTP/2: weder Content-Length noch Transfer-Encoding, aber ein Form-Content-Type
         for (String ct : List.of("multipart/form-data; boundary=x", "Application/X-WWW-Form-Urlencoded")) {
             try (java.net.Socket s = new java.net.Socket("127.0.0.1", trusted.port())) {
-                s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: " + ct
+                s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN + "\r\nContent-Type: " + ct
                         + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                 String status = new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII)
                         .lines().findFirst().orElse("");

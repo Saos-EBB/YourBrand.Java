@@ -31,6 +31,9 @@ public final class ConfigLoader {
     static final Pattern ORIGIN = Pattern.compile(
             "^(https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?|http://localhost:[0-9]{1,5})$");
 
+    /** {@code #rgb} oder {@code #rrggbb}: landet in CSS, deshalb keine anderen Werte. */
+    static final Pattern HEX_COLOR = Pattern.compile("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$");
+
     static final Pattern LANGUAGE = Pattern.compile("^[a-z]{2}$");
 
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{2,32}$");
@@ -96,6 +99,9 @@ public final class ConfigLoader {
         int port = cfg.http().port();
         if (port < 1 || port > 65535) {
             fail(path, "http.port", "muss zwischen 1 und 65535 liegen, ist " + port);
+        }
+        if (cfg.http().devTemplates() && !"dev".equals(cfg.slug())) {
+            fail(path, "http.devTemplates", "ist nur im Mandanten 'dev' erlaubt (kompiliert Templates zur Laufzeit, Assets ohne Cache)");
         }
         long maxRequestBytes = cfg.http().maxRequestBytes();
         if (maxRequestBytes < MAX_REQUEST_BYTES_MIN || maxRequestBytes > MAX_REQUEST_BYTES_MAX) {
@@ -184,6 +190,12 @@ public final class ConfigLoader {
                 fail(path, "storage.path", "fehlt oder ist leer");
             }
         }
+        TenantConfig.Theme theme = cfg.theme();
+        if (theme != null) {
+            checkColor(path, "theme.primary", theme.primary());
+            checkColor(path, "theme.bg", theme.bg());
+            checkColor(path, "theme.text", theme.text());
+        }
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");
         }
@@ -200,6 +212,12 @@ public final class ConfigLoader {
             if (!seen.contains(key)) {
                 fail(path, "config." + key, "kein passender Eintrag in modules");
             }
+        }
+    }
+
+    private static void checkColor(Path path, String field, String value) {
+        if (value != null && !HEX_COLOR.matcher(value).matches()) {
+            fail(path, field, "muss eine Hex-Farbe wie #0b5cad oder #fff sein");
         }
     }
 

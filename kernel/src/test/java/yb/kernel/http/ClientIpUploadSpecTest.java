@@ -170,7 +170,7 @@ class ClientIpUploadSpecTest extends PostgresTest {
     }
 
     private static HttpRequest.Builder post(String path) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + uploadKernel().port() + path));
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + uploadKernel().port() + path)).header("Origin", ORIGIN);
     }
 
     private static HttpResponse<String> send(HttpRequest req) throws Exception {
@@ -230,7 +230,7 @@ class ClientIpUploadSpecTest extends PostgresTest {
     @Test
     void lyingContentLengthNeverGivesHandlerMoreThanDeclared() throws Exception {
         MAX_READ.set(0);
-        byte[] head = ("POST /upl/small HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n"
+        byte[] head = ("POST /upl/small HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN + "\r\nContent-Length: 10\r\n"
                 + "Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
         String response;
         try (Socket s = new Socket("127.0.0.1", uploadKernel().port())) {

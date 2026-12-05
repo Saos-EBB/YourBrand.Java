@@ -1,13 +1,14 @@
 {
   "slug": "dev",
   "name": "YourBrand Dev",
-  "http": { "port": 7070, "maxRequestBytes": 1048576, "limits": { "light": 200, "normal": 50, "heavy": 5 }, "allowedOrigins": ["http://localhost:7070"], "trustedProxies": [] },
+  "http": { "port": 7070, "maxRequestBytes": 1048576, "limits": { "light": 200, "normal": 50, "heavy": 5 }, "allowedOrigins": ["http://localhost:7070"], "trustedProxies": [], "devTemplates": true },
   "db": { "url": "jdbc:postgresql://localhost:5432/yb", "poolSizePerModule": 3, "statementTimeoutMs": 5000 },
   "jobs": { "threads": 4 },
   "ws": { "maxConnections": 1000, "maxConnectionsPerUser": 5, "maxMessageBytes": 16384, "maxMessagesPerSecond": 20, "idleTimeoutSeconds": 60 },
   "texts": { "default": "de", "languages": ["de", "en"] },
   "mail": { "type": "log", "from": "noreply@localhost" },
   "storage": { "type": "local", "path": "data/storage" },
+  "theme": { "primary": "#0b5cad", "bg": "#ffffff", "text": "#1a1a1a" },
   "modules": ["demo"],
   "config": {
     "demo": { "greeting": "servus" }

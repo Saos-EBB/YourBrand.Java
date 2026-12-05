@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class HttpServerTest {
 
     private static final String PROBLEM = "application/problem+json";
+    private static final String ORIGIN = "http://localhost:7070";
     private static final String SECRET = "geheimer-text-4711";
 
     /** Nur die Kernel-Texte, Standardsprache de. */
@@ -39,7 +40,7 @@ class HttpServerTest {
 
     @BeforeAll
     static void start() {
-        app = HttpServer.start(new TenantConfig.Http(0, 1024, new TenantConfig.Limits(200, 50, 5), List.of()), TEXTS, routes -> {
+        app = HttpServer.start(new TenantConfig.Http(0, 1024, new TenantConfig.Limits(200, 50, 5), List.of(ORIGIN)), TEXTS, routes -> {
             routes.get("/ok", ctx -> ctx.result("ok"));
             routes.get("/missing", ctx -> {
                 throw new ApiError(404, "demo.not_found");
@@ -144,7 +145,7 @@ class HttpServerTest {
 
     @Test
     void wrongMethodIs405Problem() throws Exception {
-        HttpResponse<String> res = send(request("/ok").DELETE().build());
+        HttpResponse<String> res = send(request("/ok").header("Origin", ORIGIN).DELETE().build());
 
         assertEquals(405, res.statusCode());
         assertEquals(PROBLEM, contentType(res));
@@ -154,10 +155,10 @@ class HttpServerTest {
 
     @Test
     void tooLargeBodyIs413Problem() throws Exception {
-        HttpResponse<String> ok = send(request("/echo").POST(HttpRequest.BodyPublishers.ofString("x".repeat(1024))).build());
+        HttpResponse<String> ok = send(request("/echo").header("Origin", ORIGIN).POST(HttpRequest.BodyPublishers.ofString("x".repeat(1024))).build());
         assertEquals(200, ok.statusCode());
 
-        HttpResponse<String> res = send(request("/echo").POST(HttpRequest.BodyPublishers.ofString("x".repeat(1025))).build());
+        HttpResponse<String> res = send(request("/echo").header("Origin", ORIGIN).POST(HttpRequest.BodyPublishers.ofString("x".repeat(1025))).build());
         assertEquals(413, res.statusCode());
         assertEquals(PROBLEM, contentType(res));
         assertEquals("{\"type\":\"about:blank\",\"title\":\"Die Anfrage ist zu groß.\",\"status\":413,\"code\":\"http.too_large\"}",

@@ -18,12 +18,36 @@ public record TenantConfig(
         List<String> modules,
         Map<String, JsonNode> config,
         Mail mail,
-        Storage storage) {
+        Storage storage,
+        Theme theme) {
 
-    /** Ohne Mail- und Storage-Block (Tests, Mandanten ohne beides). */
+    /** Ohne Mail-, Storage- und Theme-Block (Tests, Mandanten ohne diese). */
     public TenantConfig(String slug, String name, Http http, Db db, Jobs jobs, Ws ws, Texts texts,
                         List<String> modules, Map<String, JsonNode> config) {
-        this(slug, name, http, db, jobs, ws, texts, modules, config, null, null);
+        this(slug, name, http, db, jobs, ws, texts, modules, config, null, null, null);
+    }
+
+    /** Ohne Theme-Block. */
+    public TenantConfig(String slug, String name, Http http, Db db, Jobs jobs, Ws ws, Texts texts,
+                        List<String> modules, Map<String, JsonNode> config, Mail mail, Storage storage) {
+        this(slug, name, http, db, jobs, ws, texts, modules, config, mail, storage, null);
+    }
+
+    /** Die Farben des Mandanten, mit Defaults für alles, was fehlt. */
+    public Theme themeOrDefault() {
+        return (theme == null ? new Theme(null, null, null) : theme).withDefaults();
+    }
+
+    /** Farben der Seiten als Hex ({@code #rgb} oder {@code #rrggbb}). Fehlende Werte nimmt {@link #withDefaults()}. */
+    public record Theme(String primary, String bg, String text) {
+        public static final String DEFAULT_PRIMARY = "#0b5cad";
+        public static final String DEFAULT_BG = "#ffffff";
+        public static final String DEFAULT_TEXT = "#1a1a1a";
+
+        public Theme withDefaults() {
+            return new Theme(primary == null ? DEFAULT_PRIMARY : primary, bg == null ? DEFAULT_BG : bg,
+                    text == null ? DEFAULT_TEXT : text);
+        }
     }
 
     /** Mail-Versand: {@code type} ist heute nur {@code log}, {@code from} der Absender. Der Block ist optional. */
@@ -33,20 +57,28 @@ public record TenantConfig(
     /**
      * {@code maxRequestBytes}: größter Request-Body in Bytes, den ein Handler lesen darf.
      * {@code limits}: gleichzeitige Requests pro Lastklasse (LoadGuard).
-     * {@code allowedOrigins}: erlaubte {@code Origin}-Header für das WebSocket-Upgrade, exakt verglichen.
+     * {@code allowedOrigins}: erlaubte {@code Origin}-Header für das WebSocket-Upgrade und für schreibende Requests
+     * (CSRF), exakt verglichen.
      * {@code trustedProxies}: IPs und CIDRs der Reverse-Proxys, nur von ihnen gilt {@code X-Forwarded-For}.
      * Optional in der JSON, fehlt es, ist die Liste leer.
+     * {@code devTemplates}: Templates aus dem Quellordner laden und neu übersetzen, Assets nie cachen (nur Mandant dev).
      */
     public record Http(int port, long maxRequestBytes, Limits limits, List<String> allowedOrigins,
-                       List<String> trustedProxies) {
+                       List<String> trustedProxies, boolean devTemplates) {
 
         public Http {
             trustedProxies = trustedProxies == null ? List.of() : trustedProxies;
         }
 
-        /** Ohne Proxys (Tests). */
+        /** Ohne Proxys und ohne {@code devTemplates} (Tests). */
         public Http(int port, long maxRequestBytes, Limits limits, List<String> allowedOrigins) {
-            this(port, maxRequestBytes, limits, allowedOrigins, List.of());
+            this(port, maxRequestBytes, limits, allowedOrigins, List.of(), false);
+        }
+
+        /** Ohne {@code devTemplates}. */
+        public Http(int port, long maxRequestBytes, Limits limits, List<String> allowedOrigins,
+                    List<String> trustedProxies) {
+            this(port, maxRequestBytes, limits, allowedOrigins, trustedProxies, false);
         }
     }
 
