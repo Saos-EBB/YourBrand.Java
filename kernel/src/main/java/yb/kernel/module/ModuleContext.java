@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.javalin.http.Handler;
 import io.javalin.http.HandlerType;
 import yb.kernel.crypto.Crypto;
+import yb.kernel.gdpr.Gdpr;
+import yb.kernel.gdpr.GdprHook;
 import yb.kernel.db.ModuleDb;
 import yb.kernel.http.Access;
 import yb.kernel.http.ModuleRoutes;
@@ -48,10 +50,19 @@ public final class ModuleContext {
     private final Settings settings;
     private final ModuleSettings moduleSettings;
     private final Crypto crypto;
+    private final Gdpr gdpr;
+
+    /** Ohne GDPR (Tests): {@link #gdpr} wirft dann eine {@link ModuleException}. */
+    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
+                         Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto) {
+        this(moduleName, config, ports, db, routes, jobs, events, webSockets, texts, settings, crypto, null);
+    }
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
-                         Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto) {
+                         Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto,
+                         Gdpr gdpr) {
+        this.gdpr = gdpr;
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -160,6 +171,17 @@ public final class ModuleContext {
      */
     public Crypto crypto() {
         return crypto;
+    }
+
+    /**
+     * Meldet den Hook für Export und Löschung der Daten eines Users. Nur in {@code start(ctx)}, höchstens einmal
+     * pro Modul. Der Hook läuft in einer tx des Moduls. Siehe {@link GdprHook}.
+     */
+    public void gdpr(GdprHook hook) {
+        if (gdpr == null) {
+            throw new ModuleException("Modul '" + moduleName + "': gdpr(...) ist in diesem Kontext nicht verfügbar");
+        }
+        gdpr.register(moduleName, hook);
     }
 
     public <P> void provide(Class<P> port, P impl) {

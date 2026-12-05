@@ -10,6 +10,7 @@ import yb.kernel.db.Db;
 import yb.kernel.db.Migrator;
 import yb.kernel.db.ModuleDb;
 import yb.kernel.events.Events;
+import yb.kernel.gdpr.Gdpr;
 import yb.kernel.http.HttpServer;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.jobs.JobSettings;
@@ -40,11 +41,13 @@ public final class Kernel {
     private final Jobs jobs;
     private final Db db;
     private final WebSockets ws;
+    private final Gdpr gdpr;
 
     /** So lange wartet stop(), bis die Clients den Close-Frame beantwortet haben. */
     private static final Duration WS_CLOSE_WAIT = Duration.ofSeconds(2);
 
-    private Kernel(Javalin app, Jobs jobs, Db db, WebSockets ws) {
+    private Kernel(Javalin app, Jobs jobs, Db db, WebSockets ws, Gdpr gdpr) {
+        this.gdpr = gdpr;
         this.app = app;
         this.jobs = jobs;
         this.db = db;
@@ -81,17 +84,20 @@ public final class Kernel {
         Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());
         Jobs jobs = new Jobs();
         WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins(), texts);
+        Gdpr gdpr;
         try {
             Events events = new Events(jobs, db, names);
             Settings settings = new Settings(db);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto);
+            gdpr = new Gdpr(jobs, db, ws, names);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto, gdpr);
+            gdpr.start();
             settings.start();
             events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
             String version = version();
             Javalin app = startHttp(cfg, db, version, names, routes, ws, texts);
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
-            return new Kernel(app, jobs, db, ws);
+            return new Kernel(app, jobs, db, ws, gdpr);
         } catch (RuntimeException e) {
             ws.closeAll(Duration.ZERO); // stoppt den Ping-Thread, falls HTTP danach scheiterte
             jobs.stop();
@@ -115,12 +121,13 @@ public final class Kernel {
 
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
-                                             Events events, WebSockets ws, Texts texts, Settings settings, Crypto crypto) {
+                                             Events events, WebSockets ws, Texts texts, Settings settings, Crypto crypto, Gdpr gdpr) {
         Ports ports = new Ports();
+        ports.provide("kernel", Gdpr.class, gdpr);
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto, gdpr));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);
@@ -151,6 +158,11 @@ public final class Kernel {
                 db.close();
             }
         }
+    }
+
+    /** Export und Löschung (Tests; Module nehmen {@code ctx.port(Gdpr.class)}). */
+    Gdpr gdpr() {
+        return gdpr;
     }
 
     /** Der WebSocket-Hub (Tests). */

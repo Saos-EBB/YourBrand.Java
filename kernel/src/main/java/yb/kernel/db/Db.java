@@ -131,6 +131,33 @@ public final class Db implements AutoCloseable {
         }
     }
 
+    /**
+     * Führt {@code fn} in einer Transaktion auf dem Kernel-Pool ({@value #KERNEL_USER}) aus, mit gebundener
+     * Verbindung (damit {@code Jobs.schedule} in derselben tx einplanen kann). Nur für den Kernel.
+     * Wie bei {@link #tx}: tx in tx ist ein Fehler.
+     */
+    public <T> T kernelTx(SqlFn<T> fn) {
+        if (CURRENT.isBound()) {
+            throw new DbException("kernelTx: tx in tx ist nicht erlaubt");
+        }
+        try (Connection c = kernelPool.getConnection()) {
+            try {
+                T result = ScopedValue.where(CURRENT, c).call(() -> fn.apply(c));
+                c.commit();
+                return result;
+            } catch (Throwable e) {
+                try {
+                    c.rollback();
+                } catch (SQLException rollbackError) {
+                    e.addSuppressed(rollbackError);
+                }
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw new DbException("kernelTx fehlgeschlagen: " + e.getMessage(), e);
+        }
+    }
+
     /** Die Verbindung der laufenden tx auf diesem Thread, leer außerhalb einer tx. */
     public static Optional<Connection> currentTx() {
         return CURRENT.isBound() ? Optional.of(CURRENT.get()) : Optional.empty();
