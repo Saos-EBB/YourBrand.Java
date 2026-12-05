@@ -68,7 +68,7 @@ class StorageConfigTest {
         Texts texts = Texts.load(Map.of(), new TenantConfig.Texts("de", List.of("de", "en")), null);
         WebSockets ws = new WebSockets(new TenantConfig.Ws(10, 5, 16384, 20, 60), List.of("https://a.example"), texts);
         return new ModuleContext("demo", null, new Ports(), null, new ModuleRoutes(), jobs,
-                new Events(jobs, null, List.of("demo")), ws, texts, new Settings(null), null, storage);
+                new Events(jobs, null, List.of("demo")), ws, texts, new Settings(null), null, null, null, storage);
     }
 
     @Test
