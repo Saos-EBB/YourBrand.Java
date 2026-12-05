@@ -165,7 +165,7 @@ public final class ConfigLoader {
             if (cfg.mail().type() == null || cfg.mail().type().isBlank()) {
                 fail(path, "mail.type", "darf nicht leer sein");
             }
-            if (!yb.kernel.mail.MailMessage.plausibleAddress(cfg.mail().from())) {
+            if (!MailAddress.isPlausible(cfg.mail().from())) {
                 fail(path, "mail.from", "muss eine Adresse mit genau einem @ ohne Zeilenumbruch sein");
             }
         }

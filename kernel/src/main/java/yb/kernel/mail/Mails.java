@@ -1,6 +1,7 @@
 package yb.kernel.mail;
 
 import yb.kernel.config.ConfigException;
+import yb.kernel.config.MailAddress;
 import yb.kernel.config.TenantConfig;
 
 /** Baut aus dem {@code mail}-Block der tenant.json die Mail-Implementierung. */
@@ -16,6 +17,9 @@ public final class Mails {
     public static Mail fromConfig(String slug, TenantConfig.Mail cfg) {
         if (cfg == null) {
             return null;
+        }
+        if (!MailAddress.isPlausible(cfg.from())) {
+            throw new ConfigException("Feld 'mail.from' muss eine gültige Adresse sein (genau ein @, nur erlaubte Zeichen)");
         }
         if ("log".equals(cfg.type())) {
             if (!"dev".equals(slug)) {

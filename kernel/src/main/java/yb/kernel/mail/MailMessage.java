@@ -1,36 +1,35 @@
 package yb.kernel.mail;
 
+import yb.kernel.config.MailAddress;
+
 /**
- * Eine Textmail. Die Prüfung im Konstruktor schützt vor Header-Injection: Zeilenumbrüche in
- * {@code to} und {@code subject} sind verboten. Die Fehlermeldungen geben den Wert nie wieder aus.
+ * Eine Textmail. Die Prüfung im Konstruktor schützt vor Header-Injection: Steuerzeichen und Zeilenumbrüche in
+ * {@code to} und {@code subject} sind verboten (Tab im Betreff ist erlaubt). Die Fehlermeldungen geben den Wert nie wieder aus.
  */
 public record MailMessage(String to, String subject, String textBody) {
 
     public MailMessage {
         if (!plausibleAddress(to)) {
-            throw new IllegalArgumentException("Empfänger ist keine gültige Adresse (genau ein @, kein Zeilenumbruch)");
+            throw new IllegalArgumentException("Empfänger ist keine gültige Adresse (genau ein @, nur erlaubte Zeichen)");
         }
         if (subject == null) {
             throw new IllegalArgumentException("Betreff fehlt");
         }
-        if (hasLineBreak(subject)) {
-            throw new IllegalArgumentException("Betreff darf keinen Zeilenumbruch enthalten");
+        if (hasForbiddenChar(subject)) {
+            throw new IllegalArgumentException("Betreff darf keinen Steuerzeichen oder Zeilenumbruch enthalten");
         }
         if (textBody == null) {
             throw new IllegalArgumentException("Text fehlt");
         }
     }
 
-    /** Grobe Prüfung: nicht null, genau ein @ mit nicht leeren Teilen, kein Zeilenumbruch, keine Leerzeichen. */
+    /** Grobe Prüfung, siehe {@link MailAddress}. */
     public static boolean plausibleAddress(String address) {
-        if (address == null || hasLineBreak(address) || address.chars().anyMatch(Character::isWhitespace)) {
-            return false;
-        }
-        int at = address.indexOf('@');
-        return at > 0 && at == address.lastIndexOf('@') && at < address.length() - 1;
+        return MailAddress.isPlausible(address);
     }
 
-    private static boolean hasLineBreak(String s) {
-        return s.chars().anyMatch(c -> c == '\r' || c == '\n' || c == ' ' || c == ' ' || c == '\u0085');
+    /** Alle ISO-Steuerzeichen (CR, LF, NUL, VT, FF, DEL, C1 mit U+0085) außer Tab sowie U+2028 und U+2029. */
+    private static boolean hasForbiddenChar(String s) {
+        return s.chars().anyMatch(c -> (Character.isISOControl(c) && c != '\t') || c == '\u2028' || c == '\u2029');
     }
 }

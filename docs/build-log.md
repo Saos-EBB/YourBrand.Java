@@ -2,6 +2,7 @@
 
 ## 2026-12-05 — feat(mail): Mail-Port mit Log-Implementierung
 **Was:** `yb.kernel.mail`: `Mail.send(MailMessage)`, `MailMessage(to, subject, textBody)` prüft Adresse (genau ein @, kein Zeilenumbruch, auch U+2028/2029/0085) und Betreff gegen Header-Injection, Meldungen ohne Wert. `LogMail` schreibt auf Logger `yb.mail.dev`. `Mails.fromConfig(slug, cfg)`: `null` ohne Block, `log` nur im Mandanten `dev`, unbekannter Typ → `ConfigException`, WARN beim Start. `tenant.json`: optionaler Block `mail {type, from}` (`TenantConfig.mail` am Ende, Konstruktor ohne `mail` bleibt), `ConfigLoader` prüft `mail.type` und `mail.from`. `Kernel.start` baut die Mail vor Migration und DB, `ctx.mail()` wirft ohne Block eine `ModuleException`. `tenants/dev/tenant.json` mit Log-Mail.
+Nach dem Review: alle ISO-Steuerzeichen (außer Tab im Betreff) und U+2028/2029 verboten, Adress-Whitelist (`MailAddress`, geteilt von `ConfigLoader` und `MailMessage`) statt nur @-Prüfung, `Mails.fromConfig` prüft `from`, Test `MailConfigTest` (Steuerzeichen, Adress-Sonderzeichen, Config-Fehler, `ctx.mail()` ohne Block, Startfehler vor der DB), U+2028/2029 im Source als Escapes.
 **Nicht gebaut:** kein SMTP, keine HTML- oder Anhang-Mails, keine Queue und kein Retry, keine Templates, kein Test von mir (Handoff-Tests schreibt der Test-Autor).
 
 ## 2026-12-05 — feat(gdpr): Export und idempotentes Löschen über Modul-Hooks

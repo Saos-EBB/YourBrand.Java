@@ -56,7 +56,7 @@ class MailTest {
 
     @Test
     void lineBreakInSubjectFails() {
-        for (String sep : new String[] {"\n", "\r\n", "\r", " ", " ", "\u0085"}) {
+        for (String sep : new String[] {"\n", "\r\n", "\r", "\u2028", "\u2029", "\u0085"}) {
             String subject = "Hi" + sep + "Bcc: x";
             assertThrows(IllegalArgumentException.class,
                     () -> new MailMessage("a@b.de", subject, "body"),
@@ -68,7 +68,7 @@ class MailTest {
 
     @Test
     void lineBreakInToFails() {
-        for (String sep : new String[] {"\n", "\r\n", "\r", " ", " ", "\u0085"}) {
+        for (String sep : new String[] {"\n", "\r\n", "\r", "\u2028", "\u2029", "\u0085"}) {
             String to = "a@b.de" + sep + "c@d.de";
             assertThrows(IllegalArgumentException.class,
                     () -> new MailMessage(to, "Betreff", "body"),
