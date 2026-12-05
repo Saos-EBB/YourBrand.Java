@@ -26,6 +26,7 @@ import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
 import yb.kernel.module.ModuleLoader;
 import yb.kernel.module.Ports;
+import yb.kernel.module.TenantInfo;
 import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
 import yb.kernel.web.WebRuntime;
@@ -37,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.ServiceLoader;
 
 /** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, Scheduler starten, HTTP starten. */
@@ -64,6 +66,12 @@ public final class Kernel {
     /** {@code tenantDir}: Ordner der tenant.json. Text-Overrides des Mandanten liegen in {@code <tenantDir>/texts/}. */
     public static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir) {
         return start(cfg, secrets, crypto, tenantDir, ServiceLoader.load(Module.class), JobSettings.DEFAULT);
+    }
+
+    /** Mit vorgegebenen Modulen und Mandanten-Ordner (für Tests, {@code tenantDir} darf null sein). */
+    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir,
+                               Iterable<Module> found) {
+        return start(cfg, secrets, crypto, tenantDir, found, JobSettings.DEFAULT);
     }
 
     /** Mit vorgegebenen Modulen und ohne Text-Overrides (für Tests). */
@@ -99,7 +107,7 @@ public final class Kernel {
             Settings settings = new Settings(db);
             GdprRegistry gdprHooks = new GdprRegistry(names);
             gdpr = gdprHooks.service(jobs, db, ws);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto, gdprHooks, gdpr, mail);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto, gdprHooks, gdpr, mail, tenantDir);
             gdprHooks.close();
             settings.start();
             events.start();
@@ -140,15 +148,17 @@ public final class Kernel {
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
                                              Events events, WebSockets ws, Texts texts, Settings settings, Crypto crypto,
-                                             GdprRegistry gdprHooks, GdprService gdpr, Mail mail) {
+                                             GdprRegistry gdprHooks, GdprService gdpr, Mail mail, Path tenantDir) {
         Path storageRoot = cfg.storage() == null ? null : Path.of(cfg.storage().path()).resolve(cfg.slug());
         Ports ports = new Ports();
         ports.provide("kernel", GdprService.class, gdpr);
         ModuleRoutes routes = new ModuleRoutes();
+        TenantInfo tenant = new TenantInfo(cfg.slug(), cfg.texts().defaultLanguage(), cfg.texts().languages(),
+                Optional.ofNullable(tenantDir));
         for (Module m : modules) {
             try {
                 m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto,
-                        gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name())));
+                        gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name()), tenant));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);

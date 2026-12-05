@@ -56,6 +56,7 @@ public final class ModuleContext {
     private final GdprRegistry gdpr;
     private final Mail mail;
     private final Storage storage;
+    private final TenantInfo tenant;
 
     /** Ohne GDPR, Mail und Storage (Tests): {@link #gdpr}, {@link #mail} und {@link #storage} werfen dann eine {@link ModuleException}. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
@@ -67,6 +68,14 @@ public final class ModuleContext {
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
                          Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto,
                          GdprRegistry gdpr, Mail mail, Storage storage) {
+        this(moduleName, config, ports, db, routes, jobs, events, webSockets, texts, settings, crypto, gdpr, mail, storage, null);
+    }
+
+    /** Wie oben, mit Angaben zum Mandanten ({@link #tenant()}). */
+    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
+                         Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto,
+                         GdprRegistry gdpr, Mail mail, Storage storage, TenantInfo tenant) {
+        this.tenant = tenant;
         this.gdpr = gdpr;
         this.mail = mail;
         this.storage = storage;
@@ -93,6 +102,14 @@ public final class ModuleContext {
     /** Der eigene Block aus tenant.json, nie {@code null} (fehlt er: leeres Objekt). */
     public JsonNode config() {
         return config;
+    }
+
+    /** Slug, Sprachen und Ordner der tenant.json. In Tests ohne Mandant eine {@link ModuleException}. */
+    public TenantInfo tenant() {
+        if (tenant == null) {
+            throw new ModuleException("Modul '" + moduleName + "': tenant() ist in diesem Kontext nicht verfügbar");
+        }
+        return tenant;
     }
 
     /** Daten nur über {@code db().tx(...)}: läuft unter der Rolle dieses Moduls. */
