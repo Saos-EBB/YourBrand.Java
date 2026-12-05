@@ -13,6 +13,7 @@ kernel/                yb.kernel – Bibliothek
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
   jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
   events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
+  ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type), WsHandler, WsCall
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
@@ -107,6 +108,21 @@ ctx.db().tx(user, c -> {
 - **Ein Event ist Eingabe des Auslösers.** Jedes Modul kann jeden registrierten Typ mit beliebigem Inhalt auslösen. Abonnenten prüfen den Inhalt wie einen Request.
 - **Events sind Records** und werden als JSON gespeichert, nie per Java-Serialisierung. Aufgelöst werden nur Typen, die jemand mit `on` abonniert hat.
 - Der Job-Name `<modul>.event` ist für jedes Modul reserviert. `emit` und `later` gehen nur in `ctx.db().tx(...)`. Ohne Abonnenten tun sie nichts.
+
+## WebSocket
+
+Ein Endpunkt `/ws` für alle Module, nur für eingeloggte User. Module registrieren Handler pro `type` in `start(ctx)`:
+
+```java
+ctx.ws("demo.echo", call -> call.reply("demo.echo", call.data()));
+```
+
+- Nachrichten sind JSON `{"type":"<modul>.<name>","data":{…}}`. `type` passt auf `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_.]{1,60}$`.
+- **Präfix-Regel:** Ein Modul registriert und antwortet nur mit Typen `<eigenes modul>.…`. Ein fremdes Präfix oder ein zweiter Handler für denselben Typ ist ein Startfehler.
+- `WsCall`: `principal()` (nie null), `data()` (`JsonNode`, `NullNode` ohne `data`, Eingabe des Clients, also prüfen), `reply(type, Object)`.
+- Fehler wirft der Handler wie bei HTTP als `ApiError`. Der Client bekommt `{"type":"error","code":"…"}`, die Verbindung bleibt offen. Jede andere Exception wird zu `ws.internal` mit `logId`, ohne Details. Kaputtes JSON gibt `ws.bad_message`, ein unbekannter Typ `ws.unknown_type`.
+- Vor dem Upgrade prüft der Kernel: `Origin` steht in `http.allowedOrigins` (sonst 403), Principal vom selben `PrincipalResolver` wie bei HTTP (sonst 401), `ws.maxConnections` und `ws.maxConnectionsPerUser` (sonst 503).
+- Pro Verbindung: mehr als `ws.maxMessageBytes` → Close 1009, mehr als `ws.maxMessagesPerSecond` → Close 1008, Binary-Nachrichten → Close 1003.
 
 ## Migrationen und DB-Zugriff
 

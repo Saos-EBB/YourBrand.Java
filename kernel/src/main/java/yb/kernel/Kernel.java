@@ -18,6 +18,7 @@ import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
 import yb.kernel.module.ModuleLoader;
 import yb.kernel.module.Ports;
+import yb.kernel.ws.WebSockets;
 
 import java.util.List;
 import java.util.ServiceLoader;
@@ -56,11 +57,12 @@ public final class Kernel {
         Jobs jobs = new Jobs();
         try {
             Events events = new Events(jobs, db, names);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events);
+            WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins());
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws);
             events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
             String version = version();
-            Javalin app = startHttp(cfg, db, version, names, routes);
+            Javalin app = startHttp(cfg, db, version, names, routes, ws);
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
             return new Kernel(app, jobs, db);
         } catch (RuntimeException e) {
@@ -71,25 +73,26 @@ public final class Kernel {
     }
 
     private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules,
-                                     ModuleRoutes moduleRoutes) {
-        return HttpServer.start(cfg.http(), routes -> {
+                                     ModuleRoutes moduleRoutes, WebSockets ws) {
+        return HttpServer.start(cfg.http(), ws::configure, routes -> {
             routes.get(ModuleRoutes.HEALTH, ctx -> {
                 boolean dbOk = db.ping();
                 String state = dbOk ? "ok" : "down";
                 ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
             });
             moduleRoutes.install(routes, cfg.http().limits());
+            ws.install(routes, moduleRoutes::principal);
         });
     }
 
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
-                                             Events events) {
+                                             Events events, WebSockets ws) {
         Ports ports = new Ports();
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);

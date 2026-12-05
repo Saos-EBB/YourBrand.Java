@@ -26,6 +26,10 @@ public final class ConfigLoader {
     static final long MAX_REQUEST_BYTES_MIN = 1024;
     static final long MAX_REQUEST_BYTES_MAX = 50L * 1024 * 1024;
 
+    /** {@code https://host[:port]} oder in Dev {@code http://localhost:port}, ohne Pfad und ohne / am Ende. */
+    static final Pattern ORIGIN = Pattern.compile(
+            "^(https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?|http://localhost:[0-9]{1,5})$");
+
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{2,32}$");
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
@@ -102,6 +106,14 @@ public final class ConfigLoader {
         checkLimit(path, "light", limits.light());
         checkLimit(path, "normal", limits.normal());
         checkLimit(path, "heavy", limits.heavy());
+        if (cfg.http().allowedOrigins() == null) {
+            fail(path, "http.allowedOrigins", "fehlt");
+        }
+        for (String origin : cfg.http().allowedOrigins()) {
+            if (origin == null || !ORIGIN.matcher(origin).matches()) {
+                fail(path, "http.allowedOrigins", "Eintrag '" + origin + "' muss https://host[:port] oder http://localhost:port sein");
+            }
+        }
         if (cfg.db() == null) {
             fail(path, "db", "fehlt");
         }
@@ -124,6 +136,15 @@ public final class ConfigLoader {
         if (threads < 1 || threads > 64) {
             fail(path, "jobs.threads", "muss zwischen 1 und 64 liegen, ist " + threads);
         }
+        TenantConfig.Ws ws = cfg.ws();
+        if (ws == null) {
+            fail(path, "ws", "fehlt");
+        }
+        checkRange(path, "ws.maxConnections", ws.maxConnections(), 1, 100_000);
+        checkRange(path, "ws.maxConnectionsPerUser", ws.maxConnectionsPerUser(), 1, Math.min(100, ws.maxConnections()));
+        checkRange(path, "ws.maxMessageBytes", ws.maxMessageBytes(), 256, 1024 * 1024);
+        checkRange(path, "ws.maxMessagesPerSecond", ws.maxMessagesPerSecond(), 1, 1000);
+        checkRange(path, "ws.idleTimeoutSeconds", ws.idleTimeoutSeconds(), 10, 3600);
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");
         }
@@ -146,6 +167,12 @@ public final class ConfigLoader {
     private static void checkLimit(Path path, String name, int value) {
         if (value < 1 || value > 10000) {
             fail(path, "http.limits." + name, "muss zwischen 1 und 10000 liegen, ist " + value);
+        }
+    }
+
+    private static void checkRange(Path path, String field, int value, int min, int max) {
+        if (value < min || value > max) {
+            fail(path, field, "muss zwischen " + min + " und " + max + " liegen, ist " + value);
         }
     }
 
