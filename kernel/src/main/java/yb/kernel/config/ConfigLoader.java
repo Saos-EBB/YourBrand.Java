@@ -117,6 +117,13 @@ public final class ConfigLoader {
         if (timeout < 100 || timeout > 60000) {
             fail(path, "db.statementTimeoutMs", "muss zwischen 100 und 60000 liegen, ist " + timeout);
         }
+        if (cfg.jobs() == null) {
+            fail(path, "jobs", "fehlt");
+        }
+        int threads = cfg.jobs().threads();
+        if (threads < 1 || threads > 64) {
+            fail(path, "jobs.threads", "muss zwischen 1 und 64 liegen, ist " + threads);
+        }
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");
         }

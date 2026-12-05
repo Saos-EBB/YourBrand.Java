@@ -9,6 +9,10 @@ import yb.kernel.http.Access;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.http.PrincipalResolver;
 import yb.kernel.http.RouteClass;
+import yb.kernel.jobs.Jobs;
+import yb.kernel.jobs.ModuleJobs;
+import yb.kernel.jobs.OneTimeJob;
+import yb.kernel.jobs.RecurringJob;
 
 import java.util.Optional;
 
@@ -23,14 +27,18 @@ public final class ModuleContext {
     private final Ports ports;
     private final ModuleDb db;
     private final ModuleRoutes routes;
+    private final Jobs jobs;
+    private final ModuleJobs moduleJobs;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
-    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes) {
+    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
         this.db = db;
         this.routes = routes;
+        this.jobs = jobs;
+        this.moduleJobs = new ModuleJobs(jobs, moduleName);
     }
 
     public String moduleName() {
@@ -58,6 +66,21 @@ public final class ModuleContext {
     /** Setzt den einen PrincipalResolver. Setzt ihn ein zweites Modul, ist das ein Startfehler. */
     public void principalResolver(PrincipalResolver resolver) {
         routes.principalResolver(moduleName, resolver);
+    }
+
+    /** Registriert einen einmaligen Job {@code <modul>.<name>}. Nur in {@code start(ctx)}. */
+    public void job(OneTimeJob<?> job) {
+        jobs.register(moduleName, job);
+    }
+
+    /** Registriert einen wiederkehrenden Job {@code <modul>.<name>}. Nur in {@code start(ctx)}. */
+    public void job(RecurringJob job) {
+        jobs.register(moduleName, job);
+    }
+
+    /** Einplanen eigener Jobs, nur innerhalb von {@code db().tx(...)}. */
+    public ModuleJobs jobs() {
+        return moduleJobs;
     }
 
     public <P> void provide(Class<P> port, P impl) {
