@@ -179,6 +179,17 @@ class ClientIpUploadSpecTest extends PostgresTest {
         }
     }
 
+    private static String rawPostWithLength(String path, long length) throws Exception {
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", uploadKernel().port())) {
+            s.setSoTimeout(10_000);
+            s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN
+                    + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            s.getOutputStream().flush();
+            return new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
     private static void assertTooLarge(HttpResponse<String> res) {
         assertEquals(413, res.statusCode());
         assertTrue(res.headers().firstValue("Content-Type").orElse("").startsWith(PROBLEM));
@@ -255,7 +266,13 @@ class ClientIpUploadSpecTest extends PostgresTest {
 
         byte[] over = new byte[1024 * 1024 + 1];
         long runs = NORMAL_RUNS.get();
-        assertTooLarge(send(post("/upl/normal").POST(HttpRequest.BodyPublishers.ofByteArray(over)).build()));
+        // Über dem Limit antwortet der Server vor dem Lesen und schließt. Ein Client, der dann noch 1 MB schreibt,
+        // bekommt je nach Timing ein RST. Deshalb roher Socket: nur Header und ein paar Bytes.
+        String raw = rawPostWithLength("/upl/normal", over.length);
+        assertTrue(raw.startsWith("HTTP/1.1 413"), raw);
+        String head = raw.substring(0, raw.indexOf("\r\n\r\n"));
+        assertTrue(head.lines().anyMatch(l -> l.toLowerCase(java.util.Locale.ROOT).startsWith("content-type: " + PROBLEM)), raw);
+        assertTrue(raw.endsWith("{\"type\":\"about:blank\",\"title\":\"Die Anfrage ist zu groß.\",\"status\":413,\"code\":\"http.too_large\"}"), raw);
         assertEquals(runs, NORMAL_RUNS.get(), "Handler darf bei 413 nicht laufen");
 
         HttpResponse<String> up = send(post("/upl/big").POST(HttpRequest.BodyPublishers.ofByteArray(over)).build());

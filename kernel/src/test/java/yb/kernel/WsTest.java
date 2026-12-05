@@ -215,11 +215,17 @@ class WsTest extends PostgresTest {
     @Test
     void floodClosesWithPolicyViolation() throws Exception {
         WsClient c = WsClient.connect(http, kernel.port(), ORIGIN, UUID.randomUUID());
-        for (int i = 0; i < WS.maxMessagesPerSecond() * 3 && !c.closed.isDone(); i++) {
-            try {
+        // In Schüben von limit+1 Nachrichten, danach warten. Schreibt der Client weiter, während der Server schon
+        // schließt, bekommt er je nach Timing "Broken pipe" statt des Close-Frames. Ein zweiter Schub nur, falls der
+        // erste über eine Sekundengrenze lief und der Server deshalb noch nicht geschlossen hat.
+        for (int burst = 0; burst < 3 && !c.closed.isDone(); burst++) {
+            for (int i = 0; i <= WS.maxMessagesPerSecond(); i++) {
                 c.send("{\"type\":\"testws.gibts_nicht\"}");
-            } catch (RuntimeException e) {
-                break; // Server hat schon geschlossen
+            }
+            try {
+                c.closed.get(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException notYet) {
+                // nächster Schub
             }
         }
         assertEquals(1008, c.closeCode());
