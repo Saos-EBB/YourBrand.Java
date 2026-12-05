@@ -8,13 +8,16 @@ import yb.kernel.config.TenantConfig;
 import yb.kernel.db.DbException;
 import yb.kernel.module.ModuleException;
 
+import java.nio.file.Path;
+
 public final class Main {
 
     public static void main(String[] args) {
         try {
-            TenantConfig cfg = ConfigLoader.load(ConfigLoader.pathFromEnv());
+            Path path = ConfigLoader.pathFromEnv();
+            TenantConfig cfg = ConfigLoader.load(path);
             DbSecrets secrets = ConfigLoader.dbSecrets(System.getenv());
-            Kernel.start(cfg, secrets);
+            Kernel.start(cfg, secrets, path.toAbsolutePath().getParent());
         } catch (ConfigException | ModuleException | DbException e) {
             System.err.println("Start abgebrochen: " + e.getMessage());
             System.exit(1);

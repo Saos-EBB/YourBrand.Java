@@ -15,6 +15,7 @@ import yb.kernel.jobs.Jobs;
 import yb.kernel.jobs.ModuleJobs;
 import yb.kernel.jobs.OneTimeJob;
 import yb.kernel.jobs.RecurringJob;
+import yb.kernel.texts.Texts;
 import yb.kernel.ws.WebSockets;
 import yb.kernel.ws.WsHandler;
 import yb.kernel.ws.WsHub;
@@ -40,10 +41,11 @@ public final class ModuleContext {
     private final ModuleEvents moduleEvents;
     private final WebSockets webSockets;
     private final WsHub wsHub;
+    private final Texts texts;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
-                         Events events, WebSockets webSockets) {
+                         Events events, WebSockets webSockets, Texts texts) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -54,6 +56,7 @@ public final class ModuleContext {
         this.moduleEvents = new ModuleEvents(events, moduleName);
         this.webSockets = webSockets;
         this.wsHub = webSockets.forModule(moduleName);
+        this.texts = texts;
     }
 
     public String moduleName() {
@@ -122,6 +125,11 @@ public final class ModuleContext {
     /** publish, join, leave, disconnect für Verbindungen in dieser JVM. */
     public WsHub wsHub() {
         return wsHub;
+    }
+
+    /** Die Texte aller Module ({@code texts().get(lang, key, args…)}), dieselbe Instanz für alle. */
+    public Texts texts() {
+        return texts;
     }
 
     public <P> void provide(Class<P> port, P impl) {

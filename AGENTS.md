@@ -13,11 +13,14 @@ kernel/                yb.kernel – Bibliothek
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
   jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
   events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
+  texts/               Texts (Texte pro Modul und Sprache, Overrides pro Mandant, Platzhalter {0})
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
+kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + en
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
+tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
 compose.dev.yml        Dev-Postgres 19 (Secrets aus .env)
 deploy/db/init/00-roles.sh   legt yb_migrator + yb_kernel an (Dev, Tests, Server)
 docs/                  build-log.md, decisions.md, errors.md
@@ -133,10 +136,30 @@ ctx.rooms(user -> ctx.db().tx(user, c -> /* SELECT chat_id FROM chat.members WHE
 - **Räume immer aus der DB ableiten, nie speichern.** `rooms(user)` läuft bei jeder neuen Verbindung, für jedes Modul. Nach einem Neustart (Blue-Green) verbinden sich die Clients neu und landen so wieder in ihren Räumen. Wirft `rooms`, steht die Verbindung trotzdem, nur ohne die Räume dieses Moduls (Log mit `logId`).
 - **Präfix-Regel für Räume:** `<modul>:<id>` (`^[a-z][a-z0-9_]*:[A-Za-z0-9_.-]{1,100}$`). Ein Raum mit fremdem Präfix aus `rooms` wird verworfen (Warnung im Log). Der Kernel gibt jedem User `user:<uuid>`. Der Modulname `user` ist deshalb reserviert.
 - `ctx.wsHub()`: `publish(room, type, data)` an eigene Räume und an `user:<uuid>`, `join`/`leave(userId, room)` nur für eigene Räume und für alle Verbindungen des Users, `disconnect(userId)` schließt alle seine Verbindungen (1000). Ein fremder Raum oder Typ ist eine `ModuleException`. **Alles wirkt nur auf Verbindungen in dieser JVM.** `join`/`leave` gelten nur bis zum nächsten Verbinden: Was bleiben soll, muss in der DB stehen, damit `rooms` es wieder liefert.
-- Fehler wirft der Handler wie bei HTTP als `ApiError`. Der Client bekommt `{"type":"error","code":"…"}`, die Verbindung bleibt offen. Jede andere Exception wird zu `ws.internal` mit `logId`, ohne Details. Kaputtes JSON gibt `ws.bad_message`, ein unbekannter Typ `ws.unknown_type`.
+- Fehler wirft der Handler wie bei HTTP als `ApiError`. Der Client bekommt `{"type":"error","code":"…","title":"…"}`, die Verbindung bleibt offen. Jede andere Exception wird zu `ws.internal` mit `logId`, ohne Details. Kaputtes JSON gibt `ws.bad_message`, ein unbekannter Typ `ws.unknown_type`.
 - Vor dem Upgrade prüft der Kernel: `Origin` steht in `http.allowedOrigins` (sonst 403), Principal vom selben `PrincipalResolver` wie bei HTTP (sonst 401), `ws.maxConnections` und `ws.maxConnectionsPerUser` (sonst 503).
 - Beim Shutdown (`Kernel.stop()`) schließt der Kernel vor HTTP alle Verbindungen mit 1012 (Service Restart). Der Client verbindet sich daraufhin neu. Der Server pingt jede Verbindung im halben `ws.idleTimeoutSeconds`. Lebende Verbindungen bleiben also offen. Eine Verbindung, von der länger als der Idle-Timeout nichts kam, schließt er mit 1001.
 - Pro Verbindung: mehr als `ws.maxMessageBytes` → Close 1009, mehr als `ws.maxMessagesPerSecond` → Close 1008, Binary-Nachrichten → Close 1003.
+
+## Texte
+
+Jedes Modul liefert `src/main/resources/texts/<modul>/<sprache>.properties` (UTF-8), für jede Sprache aus `texts.languages` in `tenant.json`:
+
+```properties
+# texts/chat/de.properties
+chat.send=Senden
+chat.greeting=Hallo {0}, du hast {1} neue Nachrichten. Gib's ihnen!
+```
+
+```java
+String text = ctx.texts().get("de", "chat.greeting", name, count);
+```
+
+- **Key-Präfix:** Jeder Key beginnt mit dem eigenen Modulnamen (`chat.`), sonst Startfehler. Der Kernel vergibt `http.`, `ws.` und `kernel.`. Derselbe Key aus zwei Quellen ist ein Startfehler.
+- **Kein `MessageFormat`:** Platzhalter `{0}`, `{1}` … ersetzt der Kernel selbst. Apostrophe bleiben, wie sie sind. Ein Platzhalter ohne Argument bleibt stehen.
+- Fehlt ein Key in einer Sprache, kommt der Text der Standardsprache (`texts.default`). Fehlt er auch dort, kommt der Key selbst, mit einer Warnung pro Key. Ein Key, der in einer Sprache steht, aber nicht in der Standardsprache, ist ein Startfehler. Fehlende Keys pro Sprache gibt es beim Start als eine Warnung pro Sprache.
+- Overrides pro Mandant: `tenants/<slug>/texts/<sprache>.properties` (neben der `tenant.json`) überschreibt einzelne Keys. Ein Override für einen Key, den es in der Standardsprache nicht gibt, wird ignoriert, mit Warnung (Tippfehler).
+- Der `title` in problem+json und im WS-Fehler-Frame ist der Text zum `code` in der Standardsprache. Für eigene `ApiError`-Codes also einen Text anlegen, sonst ist der `title` der Code.
 
 ## Migrationen und DB-Zugriff
 
