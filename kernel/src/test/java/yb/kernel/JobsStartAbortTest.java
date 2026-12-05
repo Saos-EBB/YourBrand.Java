@@ -31,8 +31,9 @@ class JobsStartAbortTest extends PostgresTest {
         try (ServerSocket busy = new ServerSocket(0)) {
             TenantConfig t = tenant("abort", List.of("testa"));
             TenantConfig cfg = new TenantConfig(t.slug(), t.name(),
-                    new TenantConfig.Http(busy.getLocalPort(), t.http().maxRequestBytes(), t.http().limits()),
-                    t.db(), t.jobs(), t.modules(), t.config());
+                    new TenantConfig.Http(busy.getLocalPort(), t.http().maxRequestBytes(), t.http().limits(),
+                            t.http().allowedOrigins()),
+                    t.db(), t.jobs(), t.ws(), t.modules(), t.config());
             assertThrows(RuntimeException.class, () -> Kernel.start(cfg, secrets(), List.of(m), FAST));
         }
 

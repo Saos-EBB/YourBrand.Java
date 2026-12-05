@@ -15,6 +15,8 @@ import yb.kernel.jobs.Jobs;
 import yb.kernel.jobs.ModuleJobs;
 import yb.kernel.jobs.OneTimeJob;
 import yb.kernel.jobs.RecurringJob;
+import yb.kernel.ws.WebSockets;
+import yb.kernel.ws.WsHandler;
 
 import java.util.Optional;
 
@@ -32,10 +34,11 @@ public final class ModuleContext {
     private final Jobs jobs;
     private final ModuleJobs moduleJobs;
     private final ModuleEvents moduleEvents;
+    private final WebSockets webSockets;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
-                         Events events) {
+                         Events events, WebSockets webSockets) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -44,6 +47,7 @@ public final class ModuleContext {
         this.jobs = jobs;
         this.moduleJobs = new ModuleJobs(jobs, moduleName);
         this.moduleEvents = new ModuleEvents(events, moduleName);
+        this.webSockets = webSockets;
     }
 
     public String moduleName() {
@@ -91,6 +95,14 @@ public final class ModuleContext {
     /** Events: {@code on} beim Start, {@code emit}/{@code later} nur in {@code db().tx(...)}. */
     public ModuleEvents events() {
         return moduleEvents;
+    }
+
+    /**
+     * Registriert den Handler für eingehende WebSocket-Nachrichten {@code type} ({@code <modul>.<name>}).
+     * Nur in {@code start(ctx)}. Fremdes Präfix oder ein zweiter Handler für denselben Typ ist ein Startfehler.
+     */
+    public void ws(String type, WsHandler handler) {
+        webSockets.handler(moduleName, type, handler);
     }
 
     public <P> void provide(Class<P> port, P impl) {

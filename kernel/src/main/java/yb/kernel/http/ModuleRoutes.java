@@ -24,6 +24,8 @@ import java.util.concurrent.Semaphore;
 public final class ModuleRoutes {
 
     public static final String HEALTH = "/health";
+    /** Der WebSocket-Endpunkt des Kernels, siehe {@code WebSockets}. */
+    public static final String WS = "/ws";
 
     private record Route(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                          Handler handler) {
@@ -54,8 +56,8 @@ public final class ModuleRoutes {
             throw new ModuleException("Modul '" + module + "': Pfad darf nicht auf / enden und kein // enthalten, ist '"
                     + path + "'");
         }
-        if (path.equals(HEALTH)) {
-            throw new ModuleException("Modul '" + module + "': " + HEALTH + " ist für den Kernel reserviert");
+        if (path.equals(HEALTH) || path.equals(WS)) {
+            throw new ModuleException("Modul '" + module + "': " + path + " ist für den Kernel reserviert");
         }
         String key = method.name() + " " + path;
         String owner = owners.putIfAbsent(key, module);
@@ -112,11 +114,14 @@ public final class ModuleRoutes {
         }
     }
 
+    /** Der Principal des Requests über den Resolver, leer ohne Resolver. Auch für das WebSocket-Upgrade. */
+    public Optional<Principal> principal(Context ctx) {
+        PrincipalResolver r = resolver;
+        return r == null ? Optional.empty() : r.resolve(ctx);
+    }
+
     private void handle(Route r, Context ctx) throws Exception {
-        if (resolver != null) {
-            Optional<Principal> principal = resolver.resolve(ctx);
-            principal.ifPresent(p -> ctx.attribute(Http.PRINCIPAL, p));
-        }
+        principal(ctx).ifPresent(p -> ctx.attribute(Http.PRINCIPAL, p));
         checkAccess(r.access(), Http.principal(ctx));
         r.handler().handle(ctx);
     }
