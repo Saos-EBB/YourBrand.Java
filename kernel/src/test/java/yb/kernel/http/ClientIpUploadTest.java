@@ -141,9 +141,11 @@ class ClientIpUploadTest {
 
     @Test
     void uploadOverLimitIs413() throws Exception {
-        HttpResponse<String> r = post(trusted, "/up", sized((int) UPLOAD + 1));
-        assertEquals(413, r.statusCode());
-        assertTrue(r.body().contains("\"code\":\"http.too_large\""), r.body());
+        // Content-Length über dem Limit: Der Server antwortet, bevor er den Body liest, und schließt. Ein Client, der
+        // dann noch 10 MB schreibt, bekommt je nach Timing ein RST statt der Antwort. Deshalb roher Socket.
+        String r = rawPostWithLength(trusted, "/up", UPLOAD + 1);
+        assertTrue(r.startsWith("HTTP/1.1 413"), r);
+        assertTrue(r.contains("\"code\":\"http.too_large\""), r);
     }
 
     @Test
@@ -154,13 +156,24 @@ class ClientIpUploadTest {
     @Test
     void normalRouteKeepsItsLimitNextToLargeUpload() throws Exception {
         assertEquals(200, post(trusted, "/echo", sized((int) MAX)).statusCode());
-        assertEquals(413, post(trusted, "/echo", sized((int) MAX + 1)).statusCode());
+        assertTrue(rawPostWithLength(trusted, "/echo", MAX + 1).startsWith("HTTP/1.1 413"));
         // chunked ohne Content-Length: auf normalen Routen immer 413, vor jedem Parsen, egal wie groß.
         // Roher Socket mit nur einem kleinen Chunk: Der Server antwortet, bevor der Body fertig ist, und schließt.
         // Ein Client, der dann noch 1 MB schreibt, bekommt je nach Timing ein RST statt der Antwort.
         String r = rawChunkedPost(trusted, "/echo");
         assertTrue(r.startsWith("HTTP/1.1 413"), r);
         assertTrue(r.contains("\"code\":\"http.too_large\""), r);
+    }
+
+    /** Schickt nur die Header mit {@code Content-Length: length} und 16 Bytes Body, liest dann die ganze Antwort. */
+    private static String rawPostWithLength(Javalin app, String path, long length) throws Exception {
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", app.port())) {
+            s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN
+                    + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n0123456789abcdef")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            s.getOutputStream().flush();
+            return new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
     }
 
     private static String rawChunkedPost(Javalin app, String path) throws Exception {
