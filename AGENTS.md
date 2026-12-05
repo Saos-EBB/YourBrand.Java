@@ -15,6 +15,7 @@ kernel/                yb.kernel – Bibliothek
   events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
   crypto/              Crypto (aus Env), FieldCrypto (AES-256-GCM, AAD Pflicht), SearchHash (HMAC-SHA256)
   gdpr/                Gdpr (Export als ZIP, Löschen als Job kernel.gdpr_delete), GdprHook, DeleteOptions
+  mail/                Mail (Port), MailMessage (Header-Injection-Schutz), LogMail (nur dev), Mails (aus tenant.json)
   settings/            Settings (kernel.settings, Cache 5 s, Audit per Trigger), ModuleSettings
   texts/               Texts (Texte pro Modul und Sprache, Overrides pro Mandant, Platzhalter {0})
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
@@ -208,6 +209,26 @@ ctx.gdpr(new GdprHook() {
 - Den Port `GdprService` (`ctx.port(GdprService.class)`, nur `export(user)` und `requestDelete(user, opts)`) ruft nur das Modul auth auf, und zwar nach eigener Autorisierung. Beide gehen nicht innerhalb einer tx. Der Export entsteht komplett im Speicher. `manifest.json` nennt auch `modulesWithoutHook`, beim Start warnt der Kernel einmal pro Modul ohne Hook.
 - `requestDelete` merkt sich in `gdpr_requests.modules` die Module mit Hook (in Löschreihenfolge). Der Job arbeitet genau diese Liste ab. Fehlt später ein Hook, bleibt die Anfrage `pending` (WARN, Retry). Pro User gibt es höchstens eine offene Löschanfrage, eine zweite liefert deren Id.
 - Fehler eines Hooks landen nur als Modul, Anfrage, Exception-Klasse und SQLState im Log. Text und Cause der Originalexception werden verworfen, sie könnten Userdaten enthalten.
+
+## Mail
+
+Versand über `ctx.mail()`. Verschickt wird aus einem Job, nie direkt im Request:
+
+```java
+record Invite(String to, String lang) {}
+
+ctx.job(new OneTimeJob<>("chat.invite_mail", Invite.class, (data, c) ->
+        ctx.mail().send(new MailMessage(data.to(),
+                ctx.texts().get(data.lang(), "chat.invite.subject"),
+                ctx.texts().get(data.lang(), "chat.invite.body")))));
+```
+
+- **Mails nur aus Jobs senden** (`events().later` bzw. `jobs().schedule`), nie direkt im Request. So hängt die Mail an einer erfolgreichen tx, und ein Versandfehler blockiert keine Aktion, der Job wird wiederholt.
+- `MailMessage` prüft im Konstruktor: `to` (und `from` in der Config) passt auf eine Whitelist (lokaler Teil `[A-Za-z0-9._%+-]+`, genau ein `@`, Domain `[A-Za-z0-9.-]+` ohne Punkt am Rand), also kein Komma, Semikolon, `<>`, Anführungszeichen, Klammern und kein Steuerzeichen oder Leerzeichen. `subject` hat kein ISO-Steuerzeichen (CR, LF, NUL, VT, FF, DEL, C1 mit U+0085) außer Tab und kein U+2028/U+2029, sonst Header-Injection. Verletzt eine Prüfung, ist es eine `IllegalArgumentException`. Der `textBody` darf Zeilenumbrüche enthalten.
+- Config in `tenant.json`: `"mail": { "type": "log", "from": "noreply@localhost" }`. Der Block ist optional, `from` muss eine gültige Adresse sein. Bisher gibt es nur `log`, `smtp` kommt später. Ein unbekannter Typ ist ein Startfehler.
+- `log` schreibt Mails nur ins Log (Logger `yb.mail.dev`) und warnt beim Start. **Nur im Mandanten `dev` erlaubt**, in jedem anderen ist es ein Startfehler, bevor etwas migriert wird.
+- Ohne `mail`-Block wirft `ctx.mail()` eine `ModuleException`.
+- **`LogMail` schreibt den ganzen Body ins Log**, also auch Tokens und Links (Passwort-Reset, Einladung). Der Slug `dev` darf deshalb nie für eine echte Umgebung benutzt werden.
 
 ## Crypto
 

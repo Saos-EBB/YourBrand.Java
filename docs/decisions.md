@@ -1,5 +1,14 @@
 # Entscheidungen
 
+## 2026-12-05 — Mail: Port mit LogMail, in Prod verboten
+Mail ist ein Port (`Mail` mit `send(MailMessage)`), und Module rufen nur `ctx.mail()` auf. Welche Implementierung läuft, steht in `mail.type` der `tenant.json`. Ein SMTP-Versand kommt später als neue Implementierung, ohne dass Module sich ändern. Bisher gibt es nur `LogMail`, der die Mail ins Log schreibt und nichts verschickt. Er ist ausschließlich für den Mandanten `dev` erlaubt. Jeder andere Mandant mit `type: log` scheitert beim Start, und zwar ganz vorn, bevor eine Migration läuft oder die DB angefasst wird. So geht kein Mandant live, der Mails nur ins Log schreibt, und niemand bemerkt es erst, wenn Kunden keine Mails bekommen.
+
+`MailMessage` prüft die Eingaben im Konstruktor gegen Header-Injection. Ein Zeilenumbruch in `to` oder `subject` würde im SMTP-Header einen zusätzlichen Header oder Empfänger einschleusen. Verboten sind dort alle ISO-Steuerzeichen (CR, LF, NUL, VT, FF, DEL, C1 mit U+0085, im Betreff ist Tab erlaubt) und die Unicode-Trenner U+2028 und U+2029. Eine Adresse (`to` und `from`) passt auf eine Whitelist: genau ein `@`, lokaler Teil `[A-Za-z0-9._%+-]+`, Domain `[A-Za-z0-9.-]+` ohne Punkt am Rand. Komma, Semikolon, spitze Klammern, Anführungszeichen und Leerzeichen scheiden damit aus. Passt eine dieser Prüfungen nicht, wirft der Konstruktor eine `IllegalArgumentException`. Die Meldung nennt den Wert nie, damit Adressen und Betreffs nicht in Logs landen. Der `textBody` darf Zeilenumbrüche enthalten, er ist Inhalt und kein Header.
+
+Mails werden nur aus Jobs verschickt, also über `events().later` oder `jobs().schedule`, nie direkt im Request. Die Mail hängt dann an einer erfolgreichen tx: Schlägt die Aktion fehl, gibt es keine Mail, und ein Versandfehler rollt nichts zurück. Die Aktion selbst bleibt also von einem Mailserver unabhängig. Ein fehlgeschlagener Versand wird vom Job-Retry nachgeholt, deshalb müssen solche Jobs idempotent sein.
+
+Der `mail`-Block in `tenant.json` ist optional, damit Tests und Mandanten ohne Mail ohne Konfiguration starten. Fehlt er, wirft `ctx.mail()` eine `ModuleException`, und zwar erst beim Aufruf. Ein Modul, das Mails braucht, scheitert also an der Stelle, an der es sie verschicken will, und nicht schon beim Start.
+
 ## 2026-12-05 — DSGVO: Löschen pro Modul in eigener Transaktion mit modules_done
 Die Löschung läuft pro Modul in einer eigenen tx unter dessen Rolle, nicht als eine große tx über alle Module. Jedes Modul hat seinen eigenen Pool und seine eigene Login-Rolle, und keine Rolle ist Mitglied einer anderen. Eine tx über Module hinweg ist deshalb gar nicht möglich. Das passt zum Rollenmodell: Ein Modul darf nur Daten schreiben, die seine Rolle schreiben darf, und der Kernel bekommt dafür keine Sonderrechte in fremden Schemas.
 
