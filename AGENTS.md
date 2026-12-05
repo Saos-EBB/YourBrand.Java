@@ -49,7 +49,7 @@ Lokal braucht Maven ein vollständiges JDK 25 mit `javac`. Fehlt `javac`, ist nu
 Vorlage ist `mod-demo`.
 
 1. Maven-Modul `mod-<name>` anlegen (im Parent unter `<modules>` und `<dependencyManagement>` eintragen). Von den eigenen Modulen hängt es nur an `kernel` und `ports`.
-2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel`, `user`, `http`, `ws` und `storage` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
+2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel`, `user`, `http`, `ws`, `storage`, `ext`, `public`, `information_schema` und alles mit Präfix `pg_` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
 3. Datei `src/main/resources/META-INF/services/yb.kernel.module.Module` mit dem voll qualifizierten Klassennamen anlegen.
 4. Dependency `mod-<name>` in `app/pom.xml` eintragen.
 5. Modul in `tenant.json` unter `modules` aktivieren. Den Config-Block, falls nötig, unter `config.<name>` ablegen.
@@ -80,6 +80,10 @@ CREATE VIEW public_card WITH (security_barrier) AS SELECT ...;
 - **Pflicht für Funktionen in `dbPorts`:** `SECURITY DEFINER`, fester `SET search_path` und `REVOKE EXECUTE … FROM PUBLIC` (Postgres gibt PUBLIC sonst standardmäßig `EXECUTE`). **Views:** `WITH (security_barrier)`. Der Kernel prüft das bei jedem Start, ein Verstoß ist ein Startfehler.
 - **`dbUses`:** Das Schema muss in `requires()` oder `uses()` stehen und der Eintrag in dessen `dbPorts`, das Objekt muss existieren. Ein Eintrag für ein inaktives `uses`-Modul wird übersprungen.
 - Nach allen Migrationen vergibt der Kernel `USAGE` auf das Schema und `EXECUTE` bzw. `SELECT` auf das Objekt an die Rolle des Moduls, im selben Advisory Lock. Das Ergebnis steht in `kernel.port_grants`. Entfällt ein Eintrag, nimmt der Kernel genau dieses Recht beim nächsten Start zurück, andere Grants fasst er nie an (auch nie `USAGE` auf das eigene Schema oder `kernel`).
+- **Härtung (Startfehler mit Funktionsname):** Eigentümer von Funktion und View ist `yb_migrator` (nie per Superuser anlegen). Sprache nur `sql` oder `plpgsql`, bei `plpgsql` ohne das Wort `EXECUTE` (Regex `\bexecute\b`, Fehlalarme in Kommentaren und Strings sind gewollt, kein dynamisches SQL). `search_path` genau `pg_catalog, [<eigenes Schema>, ext,] pg_temp`, also `pg_catalog` zuerst, `pg_temp` zuletzt. Jede SECURITY-DEFINER-Funktion im Schema eines Anbieters, auf das der Kernel `USAGE` vergibt, darf nicht für PUBLIC ausführbar sein, auch wenn sie nicht in `dbPorts` steht.
+- **Eintrag vergleichen:** `dbUses` und `dbPorts` werden über die von Postgres aufgelöste Form verglichen (`int4` = `integer`). Typen dürfen schema-qualifiziert sein (`ext.earth`). Ein nicht auflösbarer Typ ist eine `ModuleException`.
+- **Regeln für Module:** Eine Migration vergibt Port-Objekte **nie selbst** an andere Module, das macht der Kernel. Views in `dbPorts` laufen mit den Rechten des Eigentümers: nur die nötigen Spalten projizieren. Die Prüfungen laufen nur beim Start, nicht danach.
+- **Bekanntes Risiko:** Port-Funktionen laufen mit den Rechten von `yb_migrator`, nicht mit denen des Anbieter-Moduls (PG19 erlaubt den Eigentümerwechsel auf die Modulrolle nicht ohne Rollen-Mitgliedschaft). Gemildert durch Owner-, Sprach-, `search_path`- und PUBLIC-Prüfung und durch Code-Review der Port-Funktionen. Offene Frage: eigene Definer-Rolle pro Modul.
 - **Erweiterungen:** Schema `ext` mit `cube` und `earthdistance` (legt `deploy/db/init/00-roles.sh` an, `USAGE` für alle). Module rufen **schema-qualifiziert** auf, ohne `ext` im `search_path`: `ext.earth_distance(ext.ll_to_earth(48.2, 16.37), ext.ll_to_earth(…))`. Dev-DB nach dem Update neu anlegen: `docker compose -f compose.dev.yml down -v && docker compose -f compose.dev.yml up -d`.
 
 ## Routen anlegen

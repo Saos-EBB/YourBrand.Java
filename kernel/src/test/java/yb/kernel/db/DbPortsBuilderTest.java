@@ -44,7 +44,7 @@ class DbPortsBuilderTest extends PostgresTest {
         write(dir, "prov", """
                 -- Funktion und View
                 CREATE FUNCTION nearby(u uuid, km integer) RETURNS double precision
-                    LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog
+                    LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
                 AS $$ SELECT ext.earth_distance(ext.ll_to_earth(48.2, 16.37), ext.ll_to_earth(48.3, 16.4)) $$;
                 REVOKE EXECUTE ON FUNCTION nearby(uuid, integer) FROM PUBLIC;
                 CREATE VIEW pub WITH (security_barrier) AS SELECT 1 AS x;
@@ -72,7 +72,7 @@ class DbPortsBuilderTest extends PostgresTest {
         write(dir, "prov", """
                 -- offene Funktion
                 CREATE FUNCTION nearby(u uuid, km integer) RETURNS integer
-                    LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS $$ SELECT 1 $$;
+                    LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT 1 $$;
                 """);
         ModuleException e = assertThrows(ModuleException.class,
                 () -> run(dir, List.of(new Mod("prov", Set.of(), Set.of(FN), Set.of()))));

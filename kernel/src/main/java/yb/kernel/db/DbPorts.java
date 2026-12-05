@@ -30,10 +30,11 @@ final class DbPorts {
     private static final Logger LOG = LoggerFactory.getLogger(DbPorts.class);
 
     private static final String ID = "[a-z][a-z0-9_]*";
-    private static final String TYPE = "[a-z][a-z0-9_ ]*(?:\\[\\])?";
+    private static final String TYPE = "(?:" + ID + "\\.)?[a-z][a-z0-9_ ]*(?:\\[\\])?";
     private static final Pattern FUNCTION = Pattern.compile(
             "^(" + ID + ")\\.(" + ID + ")\\((?:" + TYPE + "(?:, " + TYPE + ")*)?\\)$");
     private static final Pattern VIEW = Pattern.compile("^(" + ID + ")\\.(" + ID + ")$");
+    private static final Pattern DYNAMIC_SQL = Pattern.compile("(?i)\\bexecute\\b");
     private static final Pattern SECURITY_BARRIER = Pattern.compile("^security_barrier=(true|on|1|yes)$");
 
     private record Entry(String module, String text, String schema, boolean function) {
@@ -85,12 +86,8 @@ final class DbPorts {
                             + e.schema() + " steht nicht in requires() oder uses()");
                 }
                 if (provider == null) {
-                    LOG.debug("Modul {}: dbUses '{}' übersprungen, {} ist nicht aktiv", m.name(), text, e.schema());
+                    LOG.info("Modul {}: dbUses '{}' übersprungen, {} ist nicht aktiv", m.name(), text, e.schema());
                     continue;
-                }
-                if (result.ports.get(e.schema()).stream().noneMatch(p -> p.text().equals(text))) {
-                    throw new ModuleException("Modul " + m.name() + ": dbUses-Eintrag '" + text
-                            + "' steht nicht in den dbPorts von " + e.schema());
                 }
                 used.add(e);
             }
@@ -122,18 +119,33 @@ final class DbPorts {
     void apply(Connection c) throws SQLException {
         c.setAutoCommit(false);
         try {
-            for (List<Entry> list : ports.values()) {
-                for (Entry e : list) {
-                    checkSecurity(c, e);
+            Map<String, Set<String>> offered = new LinkedHashMap<>();
+            for (Map.Entry<String, List<Entry>> own : ports.entrySet()) {
+                Set<String> names = new LinkedHashSet<>();
+                for (Entry e : own.getValue()) {
+                    String canonical = canonical(c, e, "dbPorts");
+                    checkSecurity(c, e, canonical);
+                    names.add(canonical);
                 }
+                offered.put(own.getKey(), names);
             }
             Set<Grant> desired = new LinkedHashSet<>();
             for (Map.Entry<String, List<Entry>> user : uses.entrySet()) {
                 for (Entry e : user.getValue()) {
-                    String object = resolve(c, e, user.getKey());
+                    String object = canonical(c, e, "dbUses");
+                    if (!offered.get(e.schema()).contains(object)) {
+                        throw new ModuleException("Modul " + user.getKey() + ": dbUses-Eintrag '" + e.text()
+                                + "' steht nicht in den dbPorts von " + e.schema());
+                    }
                     desired.add(new Grant(user.getKey(), e.schema(), "schema"));
                     desired.add(new Grant(user.getKey(), object, e.kind()));
                 }
+            }
+            // Jede Funktion im Schema, auf das USAGE vergeben wird, muss geschützt sein, auch wenn sie nicht deklariert ist.
+            Set<String> granted = new TreeSet<>();
+            desired.stream().filter(g -> g.kind().equals("schema")).forEach(g -> granted.add(g.object()));
+            for (String schema : granted) {
+                checkUndeclared(c, schema);
             }
             for (Grant g : desired) {
                 grant(c, g);
@@ -141,15 +153,37 @@ final class DbPorts {
             reconcile(c, desired);
             c.commit();
         } catch (SQLException | RuntimeException e) {
-            c.rollback();
+            try {
+                c.rollback();
+            } catch (SQLException r) {
+                e.addSuppressed(r);
+            }
             throw e;
         } finally {
             c.setAutoCommit(true);
         }
     }
 
-    /** Kanonischer, von Postgres quotierter Name des Objekts. */
-    private static String resolve(Connection c, Entry e, String user) throws SQLException {
+    /** SECURITY-DEFINER-Funktionen im Provider-Schema dürfen nie für PUBLIC ausführbar sein, deklariert oder nicht. */
+    private static void checkUndeclared(Connection c, String schema) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("""
+                SELECT p.oid::regprocedure::text FROM pg_proc p
+                WHERE p.pronamespace = to_regnamespace(?) AND p.prosecdef
+                  AND (p.proacl IS NULL
+                       OR exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'))
+                ORDER BY 1 LIMIT 1""")) {
+            p.setString(1, schema);
+            try (ResultSet rs = p.executeQuery()) {
+                if (rs.next()) {
+                    throw new ModuleException("Modul " + schema + ": SECURITY-DEFINER-Funktion '" + rs.getString(1)
+                            + "' ist für PUBLIC ausführbar, obwohl das Schema für andere Module freigegeben wird");
+                }
+            }
+        }
+    }
+
+    /** Kanonischer, von Postgres quotierter Name des Objekts. Fehlt es oder ist der Eintrag unauflösbar: ModuleException. */
+    private static String canonical(Connection c, Entry e, String field) throws SQLException {
         String sql = e.function()
                 ? "SELECT p.oid::regprocedure::text FROM pg_proc p WHERE p.oid = to_regprocedure(?) AND p.prokind = 'f'"
                 : "SELECT k.oid::regclass::text FROM pg_class k WHERE k.oid = to_regclass(?) AND k.relkind = 'v'";
@@ -157,49 +191,62 @@ final class DbPorts {
             p.setString(1, e.text());
             try (ResultSet rs = p.executeQuery()) {
                 if (!rs.next()) {
-                    throw new ModuleException("Modul " + user + ": dbUses-Eintrag '" + e.text()
+                    throw new ModuleException("Modul " + e.module() + ": " + field + "-Eintrag '" + e.text()
                             + "' existiert in der DB nicht" + (e.function() ? " (als Funktion)" : " (als View)"));
                 }
                 return rs.getString(1);
             }
+        } catch (SQLException ex) {
+            if (ex.getSQLState() != null && ex.getSQLState().startsWith("42")) {
+                throw new ModuleException("Modul " + e.module() + ": " + field + "-Eintrag '" + e.text()
+                        + "' ist in der DB nicht auflösbar (" + ex.getSQLState() + ")", ex);
+            }
+            throw ex;
         }
     }
 
-    private static void checkSecurity(Connection c, Entry e) throws SQLException {
-        String what = "dbPorts-Eintrag " + e.describe();
+    private static void checkSecurity(Connection c, Entry e, String canonical) throws SQLException {
+        String prefix = "Modul " + e.module() + ": dbPorts-Eintrag " + e.describe();
         if (e.function()) {
             try (PreparedStatement p = c.prepareStatement("""
-                    SELECT p.prosecdef,
-                           coalesce(exists (SELECT 1 FROM unnest(p.proconfig) cfg WHERE cfg LIKE 'search\\_path=%'), false),
+                    SELECT pg_get_userbyid(p.proowner), l.lanname, p.prosrc, p.prosecdef,
+                           (SELECT cfg FROM unnest(p.proconfig) cfg WHERE cfg LIKE 'search\\_path=%'),
                            (p.proacl IS NULL
                             OR exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'))
-                    FROM pg_proc p WHERE p.oid = to_regprocedure(?) AND p.prokind = 'f'""")) {
-                p.setString(1, e.text());
+                    FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+                    WHERE p.oid = to_regprocedure(?)""")) {
+                p.setString(1, canonical);
                 try (ResultSet rs = p.executeQuery()) {
-                    if (!rs.next()) {
-                        throw new ModuleException("Modul " + e.module() + ": " + what + " existiert in der DB nicht (als Funktion)");
+                    rs.next();
+                    if (!Migrator.USER.equals(rs.getString(1))) {
+                        throw new ModuleException(prefix + " gehört " + rs.getString(1) + ", nicht " + Migrator.USER);
                     }
-                    if (!rs.getBoolean(1)) {
-                        throw new ModuleException("Modul " + e.module() + ": " + what + " ist nicht SECURITY DEFINER");
+                    String lang = rs.getString(2);
+                    if (!lang.equals("sql") && !lang.equals("plpgsql")) {
+                        throw new ModuleException(prefix + " ist in Sprache " + lang + ", erlaubt sind sql und plpgsql");
                     }
-                    if (!rs.getBoolean(2)) {
-                        throw new ModuleException("Modul " + e.module() + ": " + what + " hat keinen festen search_path (SET search_path)");
+                    if (lang.equals("plpgsql") && DYNAMIC_SQL.matcher(rs.getString(3)).find()) {
+                        throw new ModuleException(prefix + " enthält EXECUTE (dynamisches SQL ist in Ports verboten)");
                     }
-                    if (rs.getBoolean(3)) {
-                        throw new ModuleException("Modul " + e.module() + ": " + what
-                                + " ist für PUBLIC ausführbar (REVOKE EXECUTE … FROM PUBLIC fehlt)");
+                    if (!rs.getBoolean(4)) {
+                        throw new ModuleException(prefix + " ist nicht SECURITY DEFINER");
+                    }
+                    checkSearchPath(prefix, rs.getString(5), e.schema());
+                    if (rs.getBoolean(6)) {
+                        throw new ModuleException(prefix + " ist für PUBLIC ausführbar (REVOKE EXECUTE … FROM PUBLIC fehlt)");
                     }
                 }
             }
         } else {
             try (PreparedStatement p = c.prepareStatement(
-                    "SELECT k.reloptions FROM pg_class k WHERE k.oid = to_regclass(?) AND k.relkind = 'v'")) {
-                p.setString(1, e.text());
+                    "SELECT pg_get_userbyid(k.relowner), k.reloptions FROM pg_class k WHERE k.oid = to_regclass(?)")) {
+                p.setString(1, canonical);
                 try (ResultSet rs = p.executeQuery()) {
-                    if (!rs.next()) {
-                        throw new ModuleException("Modul " + e.module() + ": " + what + " existiert in der DB nicht (als View)");
+                    rs.next();
+                    if (!Migrator.USER.equals(rs.getString(1))) {
+                        throw new ModuleException(prefix + " gehört " + rs.getString(1) + ", nicht " + Migrator.USER);
                     }
-                    java.sql.Array opts = rs.getArray(1);
+                    java.sql.Array opts = rs.getArray(2);
                     boolean barrier = false;
                     if (opts != null) {
                         for (Object o : (Object[]) opts.getArray()) {
@@ -207,10 +254,34 @@ final class DbPorts {
                         }
                     }
                     if (!barrier) {
-                        throw new ModuleException("Modul " + e.module() + ": " + what + " hat kein security_barrier");
+                        throw new ModuleException(prefix + " hat kein security_barrier");
                     }
                 }
             }
+        }
+    }
+
+    /** pg_catalog zuerst, pg_temp zuletzt, dazwischen nur das eigene Schema und ext. */
+    private static void checkSearchPath(String prefix, String config, String own) {
+        if (config == null) {
+            throw new ModuleException(prefix + " hat keinen festen search_path (SET search_path)");
+        }
+        String value = config.substring("search_path=".length());
+        List<String> parts = new ArrayList<>();
+        for (String raw : value.split(",", -1)) {
+            String part = raw.trim();
+            if (part.length() >= 2 && part.startsWith("\"") && part.endsWith("\"")) {
+                part = part.substring(1, part.length() - 1);
+            }
+            parts.add(part);
+        }
+        boolean ok = parts.size() >= 2 && parts.getFirst().equals("pg_catalog") && parts.getLast().equals("pg_temp");
+        for (int i = 1; ok && i < parts.size() - 1; i++) {
+            ok = parts.get(i).equals(own) || parts.get(i).equals("ext");
+        }
+        if (!ok) {
+            throw new ModuleException(prefix + " hat einen unzulässigen search_path '" + value
+                    + "' (erlaubt: pg_catalog, <eigenes Schema>, ext, pg_temp in dieser Reihenfolge)");
         }
     }
 
