@@ -99,7 +99,7 @@ class LoadGuardTest extends PostgresTest {
 
         assertEquals(503, second.statusCode());
         assertEquals("1", second.headers().firstValue("Retry-After").orElse(null));
-        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.overloaded\",\"status\":503,\"code\":\"http.overloaded\"}",
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"" + title("http.overloaded") + "\",\"status\":503,\"code\":\"http.overloaded\"}",
                 second.body());
         assertTrue(millis < 1000, "503 kam nicht sofort, sondern nach " + millis + " ms");
         assertEquals(resolverCallsBefore, RESOLVER_CALLS.get(), "Resolver lief trotz Überlast");

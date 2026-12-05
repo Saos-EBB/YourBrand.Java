@@ -23,6 +23,7 @@ import yb.kernel.http.ModuleRoutes;
 import yb.kernel.http.Principal;
 import yb.kernel.http.PrincipalResolver;
 import yb.kernel.module.ModuleException;
+import yb.kernel.texts.Texts;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -44,7 +45,7 @@ import java.util.regex.Pattern;
 /**
  * Der WebSocket-Endpunkt {@value #PATH} des Kernels. Vor dem Upgrade: Origin (403) → Principal (401) → Limits (503).
  * Danach Nachrichten {@code {"type":"<modul>.<name>","data":…}} an den Handler des Moduls. Fehler gehen als Frame
- * {@code {"type":"error","code":…}} zurück, die Verbindung bleibt offen.
+ * {@code {"type":"error","code":…,"title":…}} zurück, die Verbindung bleibt offen.
  * <p>
  * Räume: Beim Verbinden fragt der Kernel jedes Modul nach seinen Räumen ({@code <modul>:<id>}) und fügt
  * {@code user:<uuid>} hinzu. Gespeichert wird nichts, nach einem Neustart entstehen die Räume beim Verbinden neu.
@@ -105,6 +106,7 @@ public final class WebSockets {
     }
 
     private final TenantConfig.Ws cfg;
+    private final Texts texts;
     private final Set<String> allowedOrigins;
     private final Map<String, Registered> handlers = new HashMap<>();
     private boolean installed;
@@ -122,8 +124,9 @@ public final class WebSockets {
     /** Ab {@link #closeAll} gesetzt: keine neuen Verbindungen mehr. */
     private boolean closing;
 
-    public WebSockets(TenantConfig.Ws cfg, List<String> allowedOrigins) {
+    public WebSockets(TenantConfig.Ws cfg, List<String> allowedOrigins, Texts texts) {
         this.cfg = cfg;
+        this.texts = texts;
         this.allowedOrigins = Set.copyOf(allowedOrigins);
     }
 
@@ -492,8 +495,9 @@ public final class WebSockets {
         }
     }
 
-    private static void error(WsContext ctx, String code, String logId) {
-        ObjectNode frame = MAPPER.createObjectNode().put("type", "error").put("code", code);
+    private void error(WsContext ctx, String code, String logId) {
+        ObjectNode frame = MAPPER.createObjectNode().put("type", "error").put("code", code)
+                .put("title", texts.get(texts.defaultLanguage(), code));
         if (logId != null) {
             frame.put("logId", logId);
         }

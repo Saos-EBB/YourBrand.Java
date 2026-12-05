@@ -62,7 +62,7 @@ class WsShutdownTest extends PostgresTest {
     void silentPeerIsClosedAfterIdleTimeout() throws Exception {
         TenantConfig t = tenant("wsidle", List.of("testauth"));
         TenantConfig fast = new TenantConfig(t.slug(), t.name(), t.http(), t.db(), t.jobs(),
-                new TenantConfig.Ws(1000, 5, 16384, 20, 2), t.modules(), t.config());
+                new TenantConfig.Ws(1000, 5, 16384, 20, 2), t.texts(), t.modules(), t.config());
         Kernel k = Kernel.start(fast, secrets(),
                 List.of(new M("testauth", ctx -> ctx.principalResolver(KernelRoutesTest::testPrincipal))));
         try (Socket raw = new Socket("localhost", k.port())) {

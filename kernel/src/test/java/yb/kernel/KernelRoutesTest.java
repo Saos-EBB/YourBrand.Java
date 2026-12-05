@@ -203,7 +203,7 @@ class KernelRoutesTest extends PostgresTest {
     private static void assertProblem(HttpResponse<String> res, int status, String code) {
         assertEquals(status, res.statusCode());
         assertTrue(res.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json"));
-        assertEquals("{\"type\":\"about:blank\",\"title\":\"" + code + "\",\"status\":" + status + ",\"code\":\"" + code + "\"}",
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"" + title(code) + "\",\"status\":" + status + ",\"code\":\"" + code + "\"}",
                 res.body());
     }
 }

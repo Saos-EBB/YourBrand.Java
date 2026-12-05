@@ -26,6 +26,7 @@ class ConfigLoaderTest {
         assertEquals(new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 10, 5000), cfg.db());
         assertEquals(new TenantConfig.Jobs(4), cfg.jobs());
         assertEquals(new TenantConfig.Ws(1000, 5, 16384, 20, 60), cfg.ws());
+        assertEquals(new TenantConfig.Texts("de", List.of("de", "en")), cfg.texts());
         assertEquals(List.of("shop", "mail"), cfg.modules());
         assertEquals("EUR", cfg.config().get("shop").get("currency").asText());
     }
@@ -83,6 +84,12 @@ class ConfigLoaderTest {
     @Test
     void rejectsDefaultHttpsPortInOrigin() {
         assertFails("http-bad-origin-port.json", "Eintrag 'https://app.acme.example:443' hat einen ungültigen Port");
+    }
+
+    @Test
+    void rejectsTextsDefaultNotInLanguages() {
+        assertFails("texts-bad-default.json", "Feld 'texts.default' 'fr' steht nicht in texts.languages");
+        assertFails("texts-missing.json", "Feld 'texts.languages' fehlt oder ist leer");
     }
 
     @Test

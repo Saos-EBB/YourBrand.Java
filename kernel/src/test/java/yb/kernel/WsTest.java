@@ -123,7 +123,7 @@ class WsTest extends PostgresTest {
     void globalLimitRejectsAnyUser() throws Exception {
         TenantConfig t = tenant("wsglobal", List.of("testauth", "testws3"));
         TenantConfig small = new TenantConfig(t.slug(), t.name(), t.http(), t.db(), t.jobs(),
-                new TenantConfig.Ws(2, 2, 16384, 20, 60), t.modules(), t.config());
+                new TenantConfig.Ws(2, 2, 16384, 20, 60), t.texts(), t.modules(), t.config());
         Kernel k = Kernel.start(small, secrets(), List.of(
                 new M("testauth", ctx -> ctx.principalResolver(KernelRoutesTest::testPrincipal)),
                 new M("testws3", ctx -> ctx.ws("testws3.echo", call -> call.reply("testws3.echo", null)))));
@@ -155,6 +155,11 @@ class WsTest extends PostgresTest {
         assertEquals(1008, c.closeCode());
     }
 
+    /** Fehler-Frame mit dem Text in der Standardsprache als title (ohne Text: der Code). */
+    private static String errorFrame(String code) {
+        return "{\"type\":\"error\",\"code\":\"" + code + "\",\"title\":\"" + title(code) + "\"}";
+    }
+
     /** Wartet per Echo, bis der Server die Verbindung in onConnect eingetragen hat. */
     private static WsClient registered(WsClient c) throws InterruptedException {
         c.send("{\"type\":\"testws.echo\"}");
@@ -182,19 +187,20 @@ class WsTest extends PostgresTest {
         WsClient c = WsClient.connect(http, kernel.port(), ORIGIN, UUID.randomUUID());
         try {
             c.send("{\"type\":\"testws.gibts_nicht\"}");
-            assertEquals("{\"type\":\"error\",\"code\":\"ws.unknown_type\"}", c.next());
+            assertEquals(errorFrame("ws.unknown_type"), c.next());
 
             for (String bad : List.of("kein json", "[1,2]", "{\"data\":1}", "{\"type\":7}", "null")) {
                 c.send(bad);
-                assertEquals("{\"type\":\"error\",\"code\":\"ws.bad_message\"}", c.next(), bad);
+                assertEquals(errorFrame("ws.bad_message"), c.next(), bad);
             }
 
             c.send("{\"type\":\"testws.denied\"}");
-            assertEquals("{\"type\":\"error\",\"code\":\"testws.denied\"}", c.next());
+            assertEquals(errorFrame("testws.denied"), c.next());
 
             c.send("{\"type\":\"testws.boom\"}");
             String internal = c.next();
-            assertTrue(internal.matches("\\{\"type\":\"error\",\"code\":\"ws.internal\",\"logId\":\"[0-9a-f-]{36}\"}"),
+            assertTrue(internal.matches("\\{\"type\":\"error\",\"code\":\"ws.internal\",\"title\":\"Ein interner Fehler ist aufgetreten.\","
+                    + "\"logId\":\"[0-9a-f-]{36}\"}"),
                     internal);
             assertFalse(internal.contains(SECRET), internal);
 

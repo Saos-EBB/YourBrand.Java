@@ -11,6 +11,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import yb.kernel.config.TenantConfig;
+import yb.kernel.texts.Texts;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -29,12 +30,16 @@ class HttpServerTest {
     private static final String PROBLEM = "application/problem+json";
     private static final String SECRET = "geheimer-text-4711";
 
+    /** Nur die Kernel-Texte, Standardsprache de. */
+    static final Texts TEXTS = Texts.load(Map.of(),
+            new TenantConfig.Texts("de", List.of("de", "en")), null);
+
     private static Javalin app;
     private static HttpClient client;
 
     @BeforeAll
     static void start() {
-        app = HttpServer.start(new TenantConfig.Http(0, 1024, new TenantConfig.Limits(200, 50, 5), List.of()), routes -> {
+        app = HttpServer.start(new TenantConfig.Http(0, 1024, new TenantConfig.Limits(200, 50, 5), List.of()), TEXTS, routes -> {
             routes.get("/ok", ctx -> ctx.result("ok"));
             routes.get("/missing", ctx -> {
                 throw new ApiError(404, "demo.not_found");
@@ -72,7 +77,7 @@ class HttpServerTest {
         client.close();
     }
 
-    /** 404 mit eigenem Code: Javalins 404-Mapping darf ihn nicht überschreiben. */
+    /** 404 mit eigenem Code: Javalins 404-Mapping darf ihn nicht überschreiben. Ohne Text ist der title der Code. */
     @Test
     void apiErrorBecomesProblemJson() throws Exception {
         HttpResponse<String> res = send(get("/missing"));
@@ -93,7 +98,7 @@ class HttpServerTest {
         assertFalse(res.body().contains("IllegalStateException"), res.body());
         assertFalse(res.body().contains("at yb."), res.body());
         assertTrue(res.body().matches(
-                "\\{\"type\":\"about:blank\",\"title\":\"http.internal\",\"status\":500,\"code\":\"http.internal\","
+                "\\{\"type\":\"about:blank\",\"title\":\"Ein interner Fehler ist aufgetreten.\",\"status\":500,\"code\":\"http.internal\","
                         + "\"logId\":\"[0-9a-f-]{36}\"}"), res.body());
     }
 
@@ -111,7 +116,7 @@ class HttpServerTest {
 
             assertEquals(status, res.statusCode(), c.getKey());
             assertEquals(PROBLEM, contentType(res), c.getKey());
-            assertEquals("{\"type\":\"about:blank\",\"title\":\"" + code + "\",\"status\":" + status
+            assertEquals("{\"type\":\"about:blank\",\"title\":\"" + TEXTS.get("de", code) + "\",\"status\":" + status
                     + ",\"code\":\"" + code + "\"}", res.body(), c.getKey());
             assertFalse(res.body().contains(SECRET), c.getKey());
         }
@@ -133,7 +138,7 @@ class HttpServerTest {
 
         assertEquals(404, res.statusCode());
         assertEquals(PROBLEM, contentType(res));
-        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.not_found\",\"status\":404,\"code\":\"http.not_found\"}",
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"Nicht gefunden.\",\"status\":404,\"code\":\"http.not_found\"}",
                 res.body());
     }
 
@@ -143,7 +148,7 @@ class HttpServerTest {
 
         assertEquals(405, res.statusCode());
         assertEquals(PROBLEM, contentType(res));
-        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.method_not_allowed\",\"status\":405,"
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"Diese Methode ist hier nicht erlaubt.\",\"status\":405,"
                 + "\"code\":\"http.method_not_allowed\"}", res.body());
     }
 
@@ -155,7 +160,7 @@ class HttpServerTest {
         HttpResponse<String> res = send(request("/echo").POST(HttpRequest.BodyPublishers.ofString("x".repeat(1025))).build());
         assertEquals(413, res.statusCode());
         assertEquals(PROBLEM, contentType(res));
-        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.too_large\",\"status\":413,\"code\":\"http.too_large\"}",
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"Die Anfrage ist zu groß.\",\"status\":413,\"code\":\"http.too_large\"}",
                 res.body());
     }
 

@@ -1,5 +1,6 @@
 package yb.kernel.config;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.List;
@@ -13,6 +14,7 @@ public record TenantConfig(
         Db db,
         Jobs jobs,
         Ws ws,
+        Texts texts,
         List<String> modules,
         Map<String, JsonNode> config) {
 
@@ -31,6 +33,10 @@ public record TenantConfig(
 
     /** {@code threads}: wie viele Jobs gleichzeitig laufen. */
     public record Jobs(int threads) {
+    }
+
+    /** Sprachen der Texte. {@code default} (in JSON) muss in {@code languages} stehen. */
+    public record Texts(@JsonProperty("default") String defaultLanguage, List<String> languages) {
     }
 
     /** Höchstzahl gleichzeitiger Requests pro {@code RouteClass}. */
