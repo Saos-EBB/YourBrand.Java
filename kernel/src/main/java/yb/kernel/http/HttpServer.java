@@ -16,6 +16,8 @@ import jakarta.servlet.DispatcherType;
 import org.eclipse.jetty.ee10.servlet.FilterHolder;
 
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -41,16 +43,30 @@ public final class HttpServer {
     /** Wie oben, {@code jetty} stellt zusätzlich Jetty ein (z. B. die WebSocket-Factory). */
     public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<JettyConfig> jetty,
                                 Consumer<RoutesConfig> routes) {
-        return start(cfg, texts, jetty, cfg.maxRequestBytes(), routes);
+        return start(cfg, texts, jetty, cfg.maxRequestBytes(), null, routes);
+    }
+
+    /** Ohne HTML-Fehlerseiten. */
+    public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<JettyConfig> jetty, long maxBodyBytes,
+                                Consumer<RoutesConfig> routes) {
+        return start(cfg, texts, jetty, maxBodyBytes, null, routes);
+    }
+
+    /** Ohne Upload-Routen. */
+    public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<JettyConfig> jetty, ErrorPages errorPages,
+                                Consumer<RoutesConfig> routes) {
+        return start(cfg, texts, jetty, cfg.maxRequestBytes(), errorPages, routes);
     }
 
     /**
      * Wie oben. {@code maxBodyBytes} ist Javalins globales {@code maxRequestSize}: das größte Upload-Limit, mindestens
      * {@code http.maxRequestBytes}. Normale Routen begrenzt trotzdem {@link BodyLimitFilter} auf {@code maxRequestBytes}.
+     * {@code errorPages} rendert die HTML-Fehlerseite, wenn der Client HTML erwartet ({@code null}: immer problem+json).
      */
     public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<JettyConfig> jetty, long maxBodyBytes,
-                                Consumer<RoutesConfig> routes) {
+                                ErrorPages errorPages, Consumer<RoutesConfig> routes) {
         TrustedProxies proxies = TrustedProxies.parse(cfg.trustedProxies());
+        Set<String> allowedOrigins = Set.copyOf(cfg.allowedOrigins());
         return Javalin.create(config -> {
             jetty.accept(config.jetty);
             config.jetty.modifyServletContextHandler(h -> h.addFilter(
@@ -63,12 +79,14 @@ public final class HttpServer {
             config.http.prefer405over404 = true;
 
             config.routes.before(HttpServer::securityHeaders);
-            config.routes.exception(ApiError.class, (e, ctx) -> problem(ctx, texts, e.status(), e.code(), null));
-            config.routes.exception(HttpResponseException.class, (e, ctx) -> javalinResponse(e, ctx, texts));
+            config.routes.before(ctx -> csrf(ctx, allowedOrigins));
+            config.routes.exception(ApiError.class, (e, ctx) -> problem(ctx, texts, errorPages, e.status(), e.code(), null));
+            config.routes.exception(HttpResponseException.class,
+                    (e, ctx) -> javalinResponse(e, ctx, texts, errorPages));
             config.routes.exception(Exception.class, (e, ctx) -> {
                 String logId = UUID.randomUUID().toString();
                 LOG.error("Unerwarteter Fehler bei {} {}, logId={}", ctx.method(), ctx.path(), logId, e);
-                problem(ctx, texts, 500, "http.internal", logId);
+                problem(ctx, texts, errorPages, 500, "http.internal", logId);
             });
 
             routes.accept(config.routes);
@@ -80,13 +98,13 @@ public final class HttpServer {
      * und alles, was ein Handler wirft (BadRequestResponse usw.). Ihre Message kann Nutzereingaben enthalten
      * und geht deshalb nur auf DEBUG ins Log, nie in die Antwort. Unter 400 (Redirects usw.) nur der Status.
      */
-    private static void javalinResponse(HttpResponseException e, Context ctx, Texts texts) {
+    private static void javalinResponse(HttpResponseException e, Context ctx, Texts texts, ErrorPages errorPages) {
         LOG.debug("{} {}: {} {}", ctx.method(), ctx.path(), e.getStatus(), e.getMessage());
         if (e.getStatus() < 400) {
             ctx.status(e.getStatus());
             return;
         }
-        problem(ctx, texts, e.getStatus(), codeFor(e.getStatus()), null);
+        problem(ctx, texts, errorPages, e.getStatus(), codeFor(e.getStatus()), null);
     }
 
     private static String codeFor(int status) {
@@ -102,15 +120,51 @@ public final class HttpServer {
         };
     }
 
+    /** Strenge CSP: nur eigene Quellen, kein Inline-JS, kein Inline-CSS, keine Frames, keine fremden Formularziele. */
+    public static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; "
+            + "img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; "
+            + "base-uri 'self'; form-action 'self'; object-src 'none'";
+
+    private static final List<String> WRITING = List.of("POST", "PUT", "PATCH", "DELETE");
+
     private static void securityHeaders(Context ctx) {
         ctx.header("X-Content-Type-Options", "nosniff");
         ctx.header("Referrer-Policy", "no-referrer");
         ctx.header("X-Frame-Options", "DENY");
+        ctx.header("Content-Security-Policy", CSP);
     }
 
-    private static void problem(Context ctx, Texts texts, int status, String code, String logId) {
+    /**
+     * CSRF-Schutz für jeden schreibenden Request (POST, PUT, PATCH, DELETE): {@code Origin} muss exakt in
+     * {@code http.allowedOrigins} stehen. Fehlt {@code Origin}, genügt {@code Sec-Fetch-Site: same-origin}.
+     * Sonst 403 {@code http.csrf}. Setzt voraus, dass Session-Cookies {@code SameSite=Lax} (oder strenger) sind.
+     */
+    private static void csrf(Context ctx, Set<String> allowedOrigins) {
+        if (!WRITING.contains(ctx.method().name())) {
+            return;
+        }
+        String origin = ctx.header("Origin");
+        boolean ok = origin != null
+                ? allowedOrigins.contains(origin)
+                : "same-origin".equals(ctx.header("Sec-Fetch-Site"));
+        if (!ok) {
+            throw new ApiError(403, "http.csrf");
+        }
+    }
+
+    private static void problem(Context ctx, Texts texts, ErrorPages errorPages, int status, String code, String logId) {
+        String title = texts.get(texts.defaultLanguage(), code);
+        if (errorPages != null && Negotiation.prefersHtml(ctx)) {
+            try {
+                String html = errorPages.html(ctx, status, title, logId);
+                ctx.status(status).contentType("text/html; charset=utf-8").result(html);
+                return;
+            } catch (RuntimeException e) {
+                LOG.error("Fehlerseite nicht renderbar bei {} {}, weiter mit problem+json", ctx.method(), ctx.path(), e);
+            }
+        }
         ctx.status(status)
-                .json(new Problem("about:blank", texts.get(texts.defaultLanguage(), code), status, code, logId))
+                .json(new Problem("about:blank", title, status, code, logId))
                 .contentType(ContentType.APPLICATION_PROBLEM_JSON);
     }
 

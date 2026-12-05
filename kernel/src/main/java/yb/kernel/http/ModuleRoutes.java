@@ -30,11 +30,14 @@ public final class ModuleRoutes {
     /** Der WebSocket-Endpunkt des Kernels, siehe {@code WebSockets}. */
     public static final String WS = "/ws";
 
+    private static final java.util.regex.Pattern NAV_PATH = java.util.regex.Pattern.compile("^/[A-Za-z0-9._~/-]*$");
+
     private record Route(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                          Handler handler, long uploadMax) {
     }
 
     private final List<Route> routes = new ArrayList<>();
+    private final List<NavEntry> navEntries = new ArrayList<>();
     private final Map<String, String> owners = new HashMap<>();
     private String resolverModule;
     private volatile PrincipalResolver resolver;
@@ -82,7 +85,8 @@ public final class ModuleRoutes {
             throw new ModuleException("Modul '" + module + "': Pfad darf nicht auf / enden und kein // enthalten, ist '"
                     + path + "'");
         }
-        if (path.equals(HEALTH) || path.equals(WS)) {
+        if (path.equals(HEALTH) || path.equals(WS) || path.equals("/") || path.equals("/static")
+                || path.startsWith("/static/")) {
             throw new ModuleException("Modul '" + module + "': " + path + " ist für den Kernel reserviert");
         }
         String key = method.name() + " " + path;
@@ -91,6 +95,26 @@ public final class ModuleRoutes {
             throw new ModuleException("Route " + key + " ist doppelt: Module '" + owner + "' und '" + module + "'");
         }
         routes.add(new Route(module, method, path, routeClass, access, handler, uploadMax));
+    }
+
+    /** Meldet einen Navigationseintrag an. Der Text-Key gehört dem Modul, der Pfad ist ein einfacher absoluter Pfad. */
+    public synchronized void nav(String module, String textKey, String path, Access access, int order) {
+        requireNotInstalled(module, "nav()");
+        Objects.requireNonNull(access, "access");
+        if (textKey == null || !textKey.startsWith(module + ".")) {
+            throw new ModuleException("Modul '" + module + "': nav-Text-Key muss mit '" + module + ".' beginnen, ist '"
+                    + textKey + "'");
+        }
+        if (path == null || !NAV_PATH.matcher(path).matches()) {
+            throw new ModuleException("Modul '" + module + "': nav-Pfad muss auf " + NAV_PATH.pattern()
+                    + " passen, ist '" + path + "'");
+        }
+        navEntries.add(new NavEntry(module, textKey, path, access, order));
+    }
+
+    /** Die angemeldeten Navigationseinträge, nach {@code order} und dann Anmeldereihenfolge sortiert. */
+    public synchronized List<NavEntry> navEntries() {
+        return navEntries.stream().sorted(java.util.Comparator.comparingInt(NavEntry::order)).toList();
     }
 
     public synchronized void principalResolver(String module, PrincipalResolver r) {
@@ -152,6 +176,7 @@ public final class ModuleRoutes {
 
     private void handle(Route r, Context ctx) throws Exception {
         checkBodySize(r, ctx);
+        ctx.attribute(Http.MODULE, r.module());
         principal(ctx).ifPresent(p -> ctx.attribute(Http.PRINCIPAL, p));
         checkAccess(r.access(), Http.principal(ctx));
         r.handler().handle(ctx);

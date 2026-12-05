@@ -18,9 +18,12 @@ kernel/                yb.kernel – Bibliothek
   gdpr/                Gdpr (Export als ZIP, Löschen als Job kernel.gdpr_delete), GdprHook, DeleteOptions
   mail/                Mail (Port), MailMessage (Header-Injection-Schutz), LogMail (nur dev), Mails (aus tenant.json)
   settings/            Settings (kernel.settings, Cache 5 s, Audit per Trigger), ModuleSettings
+  web/                 Web (render), Page, WebRuntime (Startseite /, /static, Fehlerseiten), Templates (jte), StaticAssets
   texts/               Texts (Texte pro Modul und Sprache, Overrides pro Mandant, Platzhalter {0})
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
   storage/             Storage (Port), LocalDiskStorage (Pfad-Schutz, atomar, ohne Symlinks)
+kernel/src/main/jte/kernel/            Templates des Kernels (layout, start, error)
+kernel/src/main/resources/static/kernel/ app.js, base.css (theme.css wird erzeugt)
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + en
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
@@ -179,6 +182,30 @@ ctx.rooms(user -> ctx.db().tx(user, c -> /* SELECT chat_id FROM chat.members WHE
 - Beim Shutdown (`Kernel.stop()`) schließt der Kernel vor HTTP alle Verbindungen mit 1012 (Service Restart). Der Client verbindet sich daraufhin neu. Der Server pingt jede Verbindung im halben `ws.idleTimeoutSeconds`. Lebende Verbindungen bleiben also offen. Eine Verbindung, von der länger als der Idle-Timeout nichts kam, schließt er mit 1001.
 - Pro Verbindung: mehr als `ws.maxMessageBytes` → Close 1009, mehr als `ws.maxMessagesPerSecond` → Close 1008, Binary-Nachrichten → Close 1003.
 
+## Seiten
+
+HTML-Seiten mit jte (`ContentType.Html`: jedes `${…}` wird maskiert, `$unsafe{…}` nie mit Model-Daten). Das Template liegt in `src/main/jte/<modul>/…` und der Pfad beginnt mit dem Modulnamen, sonst `ModuleException`:
+
+```
+@param yb.kernel.web.Page page
+@param demo.HelloModel model
+<h1>${page.t("demo.hello")} ${model.name()}</h1>
+```
+
+```java
+ctx.route(HandlerType.GET, "/demo/page", RouteClass.NORMAL, Access.PUBLIC, c -> Web.render(c, "demo/page.jte", new HelloModel("Welt")));
+ctx.nav("demo.nav.page", "/demo/page", Access.PUBLIC, 10);   // nur in start(ctx), Text-Key des Moduls
+```
+
+- `Web.render` setzt die Antwort und lässt den Status, den der Handler gesetzt hat. Der Kernel setzt die Seite in sein Layout (Navigation, Fußzeile mit `/legal/imprint` und `/legal/privacy`). Ein Request mit `X-Requested-With: fetch` (von `app.js`) bekommt nur das Fragment.
+- `page.t("key", args…)` Text in der Standardsprache, `page.asset("<modul>/<datei>")` URL mit Hash, `page.nav()`, `page.tenantName()`.
+- Nav-Einträge sieht nur, wer die `Access` des Eintrags erfüllt (PUBLIC immer, USER mit Principal, Rolle mit der Rolle).
+- **Statisch:** `src/main/resources/static/<modul>/…`, ausgeliefert unter `/static/<modul>/…`. Nur reguläre Dateien, kein Listing, `..` und Kodiertes sind 404. Mit passendem `?v=<hash>` (von `page.asset`) `immutable` für ein Jahr, sonst `no-cache`. Kernel: `app.js`, `base.css`, `theme.css` (aus `theme` in `tenant.json`, nur Hex-Farben, optional).
+- **Progressive Enhancement:** Formular oder Link mit `data-post`/`data-get` und `data-target="<CSS-Selektor>"` lädt per fetch und ersetzt den Inhalt des Ziels durch das HTML der Antwort. Ohne JS geht alles als normales Formular oder Link.
+- Fehler: Verlangt der Client HTML (`Accept` nennt `text/html` vor JSON, kein fetch-Marker), rendert der Kernel eine Fehlerseite mit Status, Titel und ggf. `logId`, sonst problem+json.
+- Prod nutzt vorübersetzte Templates (`jte-maven-plugin`, im Modul-POM `<plugin>` ohne Version eintragen). Dev: `"http": {"devTemplates": true}` lädt `kernel/src/main/jte` und `mod-<name>/src/main/jte` aus dem Arbeitsordner (Repo-Root) neu, braucht das JDK.
+- `/` (Startseite) und `/static/…` gehören dem Kernel und sind für Module reserviert.
+
 ## Texte
 
 Jedes Modul liefert `src/main/resources/texts/<modul>/<sprache>.properties` (UTF-8), für jede Sprache aus `texts.languages` in `tenant.json`:
@@ -316,6 +343,8 @@ byte[] h = ctx.crypto().search().hash("auth.user.email", email.strip().toLowerCa
 
 ## Regeln
 
+- **CSRF:** Jeder POST, PUT, PATCH und DELETE (auch Modul-APIs und Uploads) braucht einen `Origin` aus `http.allowedOrigins`. Fehlt `Origin`, genügt `Sec-Fetch-Site: same-origin`, sonst 403 `http.csrf`. Der Kernel prüft das global. Session-Cookies (Modul auth) müssen `SameSite=Lax` oder strenger sein.
+- **CSP:** Jede Antwort trägt eine strenge `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self'`, …). Also kein Inline-JS, kein `style=` und kein Inline-`<style>` in Templates, Farben über CSS-Variablen.
 - Jede Route braucht eine explizite `Access`-Angabe, es gibt keinen Default.
 - Fehler aus Handlern immer als `throw new ApiError(status, "modul.grund")`, nie selbst einen Fehler-Body bauen. Der Kernel macht daraus `application/problem+json`.
 - Module sprechen nur über Ports miteinander, nie direkt.
