@@ -50,9 +50,19 @@ public final class Db implements AutoCloseable {
      * Erst nach dem Migrator aufrufen, der legt die Modul-Rollen an. Scheitert ein Pool, sind danach alle zu.
      */
     public static Db open(String tenant, TenantConfig.Db cfg, DbSecrets secrets, Collection<String> modules) {
+        return open(tenant, cfg, secrets, modules, 0);
+    }
+
+    /**
+     * Wie oben, der Kernel-Pool bekommt zusätzlich {@code jobThreads} Verbindungen: Der Job-Scheduler braucht
+     * pro laufendem Job eine zum Abschließen, dazu Polling und Heartbeat. Der Health-Check soll nicht warten.
+     */
+    public static Db open(String tenant, TenantConfig.Db cfg, DbSecrets secrets, Collection<String> modules,
+                          int jobThreads) {
         List<HikariDataSource> opened = new ArrayList<>();
         try {
-            HikariDataSource kernel = pool(tenant, "kernel", cfg.url(), KERNEL_USER, secrets.kernelPassword(), KERNEL_POOL_SIZE);
+            HikariDataSource kernel = pool(tenant, "kernel", cfg.url(), KERNEL_USER, secrets.kernelPassword(),
+                    KERNEL_POOL_SIZE + jobThreads);
             opened.add(kernel);
             Map<String, HikariDataSource> pools = new HashMap<>();
             for (String module : modules) {

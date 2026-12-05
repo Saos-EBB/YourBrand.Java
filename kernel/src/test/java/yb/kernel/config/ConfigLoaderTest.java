@@ -89,6 +89,16 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void rejectsZeroJobThreads() {
+        assertFails("jobs-zero-threads.json", "Feld 'jobs.threads' muss zwischen 1 und 64 liegen, ist 0");
+    }
+
+    @Test
+    void rejectsMissingJobs() {
+        assertFails("jobs-missing.json", "Feld 'jobs' fehlt");
+    }
+
+    @Test
     void rejectsStatementTimeoutOutOfRange() {
         assertFails("db-bad-timeout.json", "Feld 'db.statementTimeoutMs'");
     }

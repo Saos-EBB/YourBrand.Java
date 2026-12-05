@@ -50,6 +50,8 @@ class JobsTest extends PostgresTest {
     static final Map<String, AtomicInteger> RUNS = new ConcurrentHashMap<>();
     static final AtomicInteger TICKS = new AtomicInteger();
     static final AtomicBoolean EVIL_DESERIALIZED = new AtomicBoolean();
+    /** id → Kernel-Instanz, die den Job ausgeführt hat. */
+    static final Map<String, String> RAN_ON = new ConcurrentHashMap<>();
 
     private static Kernel kernel;
     private static final AtomicReference<ModuleContext> TESTA = new AtomicReference<>();
@@ -62,9 +64,19 @@ class JobsTest extends PostgresTest {
     }
 
     /** Beide Kernel-Instanzen (Blue-Green-Test) registrieren dieselben Jobs. */
-    static List<Module> modules(AtomicReference<ModuleContext> testaCtx) {
+    static List<Module> modules(AtomicReference<ModuleContext> testaCtx, String instance) {
         Module a = new M("testa", ctx -> {
             testaCtx.set(ctx);
+            ctx.job(new OneTimeJob<>("testa.slow", Ping.class, (data, c) -> {
+                RUNS.computeIfAbsent(data.id(), k -> new AtomicInteger()).incrementAndGet();
+                RAN_ON.put(data.id(), instance);
+                try {
+                    Thread.sleep(100); // damit beide Scheduler Arbeit abbekommen
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                RAN_AS.put(data.id(), currentUser(c));
+            }));
             ctx.job(new OneTimeJob<>("testa.ping", Ping.class, (data, c) -> {
                 RUNS.computeIfAbsent(data.id(), k -> new AtomicInteger()).incrementAndGet();
                 RAN_AS.put(data.id(), currentUser(c));
@@ -87,7 +99,7 @@ class JobsTest extends PostgresTest {
     @BeforeAll
     static void start() throws SQLException {
         resetDb();
-        kernel = Kernel.start(tenant("jobs", List.of("testa", "testb")), secrets(), modules(TESTA), FAST);
+        kernel = Kernel.start(tenant("jobs", List.of("testa", "testb")), secrets(), modules(TESTA, "erste"), FAST);
     }
 
     @AfterAll
@@ -206,21 +218,74 @@ class JobsTest extends PostgresTest {
     @Test
     void twoSchedulersRunAJobExactlyOnce() throws Exception {
         Kernel second = Kernel.start(tenant("jobs2", List.of("testa", "testb")), secrets(),
-                modules(new AtomicReference<>()), FAST);
+                modules(new AtomicReference<>(), "zweite"), FAST);
         try {
             List<String> ids = new java.util.ArrayList<>();
-            for (int i = 0; i < 20; i++) {
-                String id = UUID.randomUUID().toString();
-                ids.add(id);
-                scheduleInTx("testa.ping", id, false);
-            }
+            TESTA.get().db().tx(null, c -> {
+                for (int i = 0; i < 20; i++) {
+                    String id = UUID.randomUUID().toString();
+                    ids.add(id);
+                    TESTA.get().jobs().schedule("testa.slow", id, new Ping(id), Instant.now());
+                }
+                return null;
+            });
             await(() -> ids.stream().allMatch(RAN_AS::containsKey), "nicht alle Jobs liefen");
             Thread.sleep(1000);
             for (String id : ids) {
                 assertEquals(1, RUNS.get(id).get(), "Job " + id + " lief mehrfach");
             }
+            assertEquals(java.util.Set.of("erste", "zweite"), ids.stream().map(RAN_ON::get).collect(
+                    java.util.stream.Collectors.toSet()), "nicht beide Scheduler haben Jobs ausgeführt");
         } finally {
             second.stop();
+        }
+    }
+
+    @Test
+    void sameIdTwiceSchedulesOnce() {
+        String id = UUID.randomUUID().toString();
+        Instant later = Instant.now().plus(Duration.ofDays(1));
+        boolean first = TESTA.get().db().tx(null, c -> TESTA.get().jobs().schedule("testa.ping", id, new Ping(id), later));
+        boolean second = TESTA.get().db().tx(null, c -> TESTA.get().jobs().schedule("testa.ping", id, new Ping(id), later));
+        assertTrue(first);
+        assertFalse(second);
+        assertEquals(1, count("task_instance = '" + id + "'"));
+    }
+
+    /** Zwei txs planen gleichzeitig dieselbe id. Die zweite bekommt false, ihre tx bleibt intakt und committet. */
+    @Test
+    void concurrentSameIdKeepsSecondTxAlive() throws Exception {
+        String id = UUID.randomUUID().toString();
+        int key = Math.abs(id.hashCode());
+        Instant later = Instant.now().plus(Duration.ofDays(1));
+        java.util.concurrent.CountDownLatch scheduled = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+
+        var first = java.util.concurrent.CompletableFuture.supplyAsync(() -> TESTA.get().db().tx(null, c -> {
+            boolean created = TESTA.get().jobs().schedule("testa.ping", id, new Ping(id), later);
+            scheduled.countDown();
+            await(() -> release.getCount() == 0, "Freigabe kam nicht");
+            return created;
+        }));
+        scheduled.await();
+        var second = java.util.concurrent.CompletableFuture.supplyAsync(() -> TESTA.get().db().tx(null, c -> {
+            boolean created = TESTA.get().jobs().schedule("testa.ping", id, new Ping(id), later); // blockiert am Unique-Key
+            try (Statement s = c.createStatement()) {
+                s.execute("INSERT INTO testa.t (id, v) VALUES (" + key + ", 'nach Konflikt')");
+            }
+            return created;
+        }));
+        Thread.sleep(500);
+        assertFalse(second.isDone(), "zweite tx hätte am Unique-Key warten sollen");
+        release.countDown();
+
+        assertTrue(first.get(15, java.util.concurrent.TimeUnit.SECONDS));
+        assertFalse(second.get(15, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(1, count("task_instance = '" + id + "'"));
+        try (Connection s = superuser(); Statement st = s.createStatement();
+             ResultSet rs = st.executeQuery("SELECT count(*) FROM testa.t WHERE id = " + key)) {
+            rs.next();
+            assertEquals(1, rs.getInt(1), "Arbeit der zweiten tx ging verloren");
         }
     }
 

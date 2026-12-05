@@ -51,7 +51,7 @@ public final class Kernel {
         List<String> names = modules.stream().map(Module::name).toList();
 
         Migrator.run(cfg.db().url(), secrets, names);
-        Db db = Db.open(cfg.slug(), cfg.db(), secrets, names);
+        Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());
         Jobs jobs = new Jobs();
         try {
             ModuleRoutes routes = startModules(modules, cfg, db, jobs);
@@ -96,9 +96,15 @@ public final class Kernel {
 
     /** Erst HTTP, dann der Scheduler (laufende Jobs dürfen kurz zu Ende laufen), dann alle Pools. */
     public void stop() {
-        app.stop();
-        jobs.stop();
-        db.close();
+        try {
+            app.stop();
+        } finally {
+            try {
+                jobs.stop();
+            } finally {
+                db.close();
+            }
+        }
     }
 
     /** Tatsächlich gebundener Port, z. B. wenn mit Port 0 gestartet wurde. */

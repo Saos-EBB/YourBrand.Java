@@ -17,6 +17,11 @@ import yb.kernel.db.DbException;
 import yb.kernel.db.SqlFn;
 import yb.kernel.module.ModuleException;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -142,20 +147,48 @@ public final class Jobs {
         if (!o.job().type().isInstance(data)) {
             throw new DbException("Job " + name + ": Daten müssen vom Typ " + o.job().type().getSimpleName() + " sein");
         }
-        if (Db.currentTx().isEmpty()) {
-            throw new DbException("Job " + name + ": schedule(...) geht nur innerhalb von db().tx(...)");
-        }
+        Connection tx = Db.currentTx().orElseThrow(() ->
+                new DbException("Job " + name + ": schedule(...) geht nur innerhalb von db().tx(...)"));
         SchedulerClient c = client;
         if (c == null) {
             throw new DbException("Job " + name + ": schedule(...) erst nach dem Start aller Module");
         }
         @SuppressWarnings("unchecked")
         OneTimeTask<T> task = (OneTimeTask<T>) tasks.get(name);
-        return c.scheduleIfNotExists(task.instance(id, data), when);
+        // Savepoint: Legt eine parallele tx dieselbe id gerade an, scheitert unser INSERT am Unique-Key.
+        // Ohne Savepoint wäre dann die ganze tx des Moduls abgebrochen.
+        try {
+            Savepoint sp = tx.setSavepoint();
+            try {
+                boolean created = c.scheduleIfNotExists(task.instance(id, data), when);
+                tx.releaseSavepoint(sp);
+                return created;
+            } catch (RuntimeException e) {
+                tx.rollback(sp);
+                if (exists(tx, name, id)) {
+                    return false;
+                }
+                throw e;
+            }
+        } catch (SQLException e) {
+            throw new DbException("Job " + name + ": schedule(...) fehlgeschlagen: " + e.getMessage(), e);
+        }
+    }
+
+    private static boolean exists(Connection tx, String name, String id) throws SQLException {
+        try (PreparedStatement p = tx.prepareStatement(
+                "SELECT 1 FROM " + TABLE + " WHERE task_name = ? AND task_instance = ?")) {
+            p.setString(1, name);
+            p.setString(2, id);
+            try (ResultSet rs = p.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     /** Stoppt den Scheduler und lässt laufende Jobs bis {@code shutdownMaxWait} zu Ende laufen. */
     public synchronized void stop() {
+        started = true; // nach einem Startabbruch auch keine Registrierung mehr
         if (scheduler != null) {
             scheduler.stop();
             scheduler = null;
