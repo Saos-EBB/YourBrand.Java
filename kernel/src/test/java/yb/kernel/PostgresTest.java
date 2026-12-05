@@ -107,7 +107,7 @@ public abstract class PostgresTest {
         try (Connection c = superuser(); Statement s = c.createStatement()) {
             for (String schema : strings(s, """
                     SELECT nspname FROM pg_namespace
-                    WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public')""")) {
+                    WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public', 'ext')""")) {
                 s.execute("DROP SCHEMA \"" + schema + "\" CASCADE");
             }
             for (String role : strings(s, """

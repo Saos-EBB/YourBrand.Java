@@ -1,6 +1,7 @@
 package yb.kernel.db;
 
 import yb.kernel.config.DbSecrets;
+import yb.kernel.module.Module;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,6 +46,24 @@ public final class Migrator {
     }
 
     static void run(String url, DbSecrets secrets, List<String> modules, ClassLoader resources) {
+        migrateAll(url, secrets, modules, null, resources);
+    }
+
+    /**
+     * Wie {@link #run}, danach der Port-Schritt ({@link DbPorts}): {@code dbPorts} prüfen, {@code dbUses} vergeben
+     * und abgleichen. Reihenfolge der Liste = Startreihenfolge. Verstöße sind {@code ModuleException}.
+     */
+    public static void runModules(String url, DbSecrets secrets, List<Module> modules) {
+        runModules(url, secrets, modules, Migrator.class.getClassLoader());
+    }
+
+    static void runModules(String url, DbSecrets secrets, List<Module> modules, ClassLoader resources) {
+        DbPorts ports = DbPorts.parse(modules); // vor der DB: Formatfehler und Deklarationen
+        migrateAll(url, secrets, modules.stream().map(Module::name).toList(), ports, resources);
+    }
+
+    private static void migrateAll(String url, DbSecrets secrets, List<String> modules, DbPorts ports,
+                                   ClassLoader resources) {
         try (Connection c = DriverManager.getConnection(url, USER, secrets.migratorPassword())) {
             execute(c, "select pg_advisory_lock(" + LOCK_KEY + ")");
             try {
@@ -53,6 +72,9 @@ public final class Migrator {
                 for (String module : modules) {
                     setUpModule(c, module, secrets.moduleSecret());
                     migrate(c, module, resources);
+                }
+                if (ports != null) {
+                    ports.apply(c);
                 }
             } finally {
                 execute(c, "select pg_advisory_unlock(" + LOCK_KEY + ")");
