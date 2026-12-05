@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — fix(auth): Review-Fixes zu Login
+**Was:** Account-Limit nur für Fehlversuche, Bypass mit bestätigtem Gerät. `__Host-`-Cookies außerhalb von `dev`. Absolute Session-Laufzeit 90 Tage. `start_session` prüft User neu und löscht Sessions desselben Geräts. Alte `yb_session` fällt immer weg. `no-store` auf Token-Seiten. Tests ohne `sleep`. 002.sql direkt angepasst (unveröffentlicht).
+**Nicht gebaut:** Kernel pro Testklasse teilen (Tests haben unterschiedliche Konfigurationen, Gewinn klein gegen das Risiko). `auth.users` brauchte keine neue Migration: Die Rolle hatte nie ein tabellenweites UPDATE, nur Spalten (jetzt per Test belegt).
+
 ## 2026-12-05 — feat(auth): Login, Geräte, Sessions, Principal
 **Was:** Kernel: `Access.GUEST` (nur für `ctx.nav`, Route mit GUEST ist `ModuleException`, sichtbar nur ohne Principal). `mod-auth`: `db/auth/002.sql` (`tokens.device_id`, Spalten-UPDATE-Rechte, `auth.start_session`, Ports `set_ban`, `revoke_sessions`, `role_of`), `GET/POST /login`, `GET/POST /device/confirm` (nur im selben Browser), `GET/POST /logout`, `PrincipalResolver` über `yb_session` (eine Abfrage, kein Cache, Verlängerung höchstens alle 5 min), Cookies `yb_session` und `yb_device`, Dummy-Hash-Pfad für unbekannte User, Rate-Limits pro IP (/64) und Account, Mail `auth.mail.device.*`, Nav-Einträge, `devTrustNewDevices` (nur Mandant `dev`, dort an), Job `auth.purge_expired`, GDPR-Export mit Geräten. Tests: `AuthLoginTest` (29), `WebPagesTest` für GUEST.
 **Nicht gebaut:** Reset, Konto-Seite, Geräteliste und "Gerät abmelden" (PR C), kein Flash-Hinweis (Seite statt Flash, siehe decisions.md), kein Cache im Resolver, keine Rolle `security` und kein Aufruf der Ports (set_ban, revoke_sessions, role_of werden nur angeboten).

@@ -17,17 +17,31 @@ CREATE FUNCTION start_session(p_user uuid, p_device uuid, p_token_hash bytea, p_
     LANGUAGE plpgsql SET search_path = pg_catalog, auth, pg_temp
 AS $$
 DECLARE
-    v_removed uuid;
+    v_removed  uuid;
+    v_verified timestamptz;
+    v_banned   timestamptz;
+    v_deleted  timestamptz;
 BEGIN
-    PERFORM 1 FROM auth.users WHERE id = p_user AND deleted_at IS NULL FOR UPDATE;
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'auth.start_session: unknown user';
+    -- Zeile sperren und den Zustand in der gesperrten tx neu prüfen: Zwischen Passwortprüfung und hier kann eine
+    -- Sperre oder das Löschen dazwischengekommen sein. SQLSTATE YB001 gesperrt, YB002 nicht bestätigt, YB003 unbekannt.
+    SELECT verified_at, banned_until, deleted_at INTO v_verified, v_banned, v_deleted
+    FROM auth.users WHERE id = p_user FOR UPDATE;
+    IF NOT FOUND OR v_deleted IS NOT NULL THEN
+        RAISE EXCEPTION 'auth.start_session: unknown user' USING ERRCODE = 'YB003';
+    END IF;
+    IF v_banned IS NOT NULL AND v_banned > now() THEN
+        RAISE EXCEPTION 'auth.start_session: user is banned' USING ERRCODE = 'YB001';
+    END IF;
+    IF v_verified IS NULL THEN
+        RAISE EXCEPTION 'auth.start_session: user is not verified' USING ERRCODE = 'YB002';
     END IF;
     PERFORM 1 FROM auth.devices WHERE id = p_device AND user_id = p_user AND confirmed_at IS NOT NULL;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'auth.start_session: device is not confirmed or belongs to another user';
     END IF;
     DELETE FROM auth.sessions WHERE user_id = p_user AND expires_at <= now();
+    -- Ein Gerät hat höchstens eine Session.
+    DELETE FROM auth.sessions WHERE device_id = p_device;
     INSERT INTO auth.sessions (token_hash, user_id, device_id, expires_at)
     VALUES (p_token_hash, p_user, p_device, now() + p_ttl);
     IF (SELECT count(DISTINCT device_id) FROM auth.sessions WHERE user_id = p_user) > 2 THEN

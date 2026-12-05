@@ -1,6 +1,7 @@
 package yb.mod.auth;
 
 import io.javalin.http.Context;
+import yb.kernel.db.DbException;
 import yb.kernel.http.ApiError;
 import yb.kernel.http.Http;
 import yb.kernel.module.ModuleContext;
@@ -66,6 +67,8 @@ final class Login {
         if (!ipLimit.tryAcquire(Limiter.ipKey(Http.clientIp(c)))) {
             throw new ApiError(429, "auth.rate_limited");
         }
+        // Eine mitgeschickte alte Session fällt immer weg, egal wie der Login ausgeht.
+        dropPresentedSession(c);
         String rawLogin = c.formParam("login");
         String login = rawLogin == null ? "" : rawLogin.strip();
         if (login.length() > MAX_LOGIN) {
@@ -81,11 +84,15 @@ final class Login {
 
         Found user = find(login);
         String accountKey = user != null ? user.id().toString() : "n:" + login.toLowerCase(Locale.ROOT);
-        if (!accountLimit.tryAcquire(accountKey)) {
+        String deviceRaw = Cookies.token(c, cookies.deviceName());
+        // Das Account-Limit zählt nur falsche Passwörter. Wer von einem bestätigten Gerät dieses Users kommt, ist davon
+        // nicht betroffen: Sonst könnte ein Fremder mit 5 Fehlversuchen den Inhaber aussperren. Das IP-Limit gilt immer.
+        if (accountLimit.isBlocked(accountKey) && !(user != null && trustedDevice(user.id(), deviceRaw))) {
             throw new ApiError(429, "auth.rate_limited");
         }
         boolean ok = passwords.verify(password, user != null ? user.secret() : dummyHash);
         if (user == null || !ok || unusable) {
+            accountLimit.hit(accountKey);
             throw new ApiError(401, "auth.bad_credentials");
         }
         if (user.banned()) {
@@ -96,16 +103,20 @@ final class Login {
             throw new ApiError(403, "auth.not_verified");
         }
 
-        String deviceRaw = Cookies.token(c, Cookies.DEVICE);
-        String oldSession = Cookies.token(c, Cookies.SESSION);
-        Outcome out = ctx.db().tx(null, conn -> decideDevice(conn, user, deviceRaw, oldSession, c));
+        Outcome out;
+        try {
+            out = ctx.db().tx(null, conn -> decideDevice(conn, user, deviceRaw, c));
+        } catch (DbException e) {
+            ApiError mapped = sessionError(e);
+            throw mapped != null ? mapped : e;
+        }
         if (out.deviceToken() != null) {
-            cookies.set(c, Cookies.DEVICE, out.deviceToken(), Cookies.DEVICE_MAX_AGE);
+            cookies.set(c, cookies.deviceName(), out.deviceToken(), Cookies.DEVICE_MAX_AGE);
         }
         if (out.started() == null) {
             // Gerät noch unbestätigt: eine evtl. alte Session-Cookie-Angabe bleibt wirkungslos, löschen schadet nicht.
-            c.header("Cache-Control", "no-store");
             Web.render(c, "auth/checkmail.jte", new AuthViews.Message("auth.checkmail.title", "auth.checkmail.text"));
+            c.header("Cache-Control", "no-store");
             return;
         }
         respondStarted(c, out.started());
@@ -115,7 +126,7 @@ final class Login {
     private record Outcome(String deviceToken, Started started) {
     }
 
-    private Outcome decideDevice(Connection conn, Found user, String deviceRaw, String oldSession, Context c)
+    private Outcome decideDevice(Connection conn, Found user, String deviceRaw, Context c)
             throws SQLException {
         UUID deviceId = null;
         boolean confirmed = false;
@@ -154,7 +165,7 @@ final class Login {
             sendDeviceMail(conn, user, deviceId);
             return new Outcome(deviceToken, null);
         }
-        return new Outcome(deviceToken, startSession(conn, user.id(), deviceId, oldSession));
+        return new Outcome(deviceToken, startSession(conn, user.id(), deviceId));
     }
 
     /** Neues Device-Token (30 min) für das Gerät, ältere offene Tokens des Geräts verfallen, Mail per Job. */
@@ -177,16 +188,9 @@ final class Login {
     }
 
     /**
-     * Neue Session mit neuem Token (gegen Session-Fixation), eine mitgeschickte alte Session wird gelöscht.
-     * Die Eviction (höchstens 2 Geräte) macht {@code auth.start_session}.
+     * Neue Session mit neuem Token (gegen Session-Fixation). Die Eviction (höchstens 2 Geräte) macht {@code auth.start_session}.
      */
-    private Started startSession(Connection conn, UUID user, UUID device, String oldSessionRaw) throws SQLException {
-        if (oldSessionRaw != null) {
-            try (PreparedStatement p = conn.prepareStatement("DELETE FROM auth.sessions WHERE token_hash = ?")) {
-                p.setBytes(1, Tokens.hash(oldSessionRaw));
-                p.executeUpdate();
-            }
-        }
+    private Started startSession(Connection conn, UUID user, UUID device) throws SQLException {
         String token = Tokens.generate();
         UUID removed;
         try (PreparedStatement p = conn.prepareStatement("SELECT auth.start_session(?, ?, ?, interval '30 days')")) {
@@ -211,15 +215,70 @@ final class Login {
     }
 
     private void respondStarted(Context c, Started s) {
-        cookies.set(c, Cookies.SESSION, s.token(), Cookies.SESSION_MAX_AGE);
-        c.header("Cache-Control", "no-store");
+        cookies.set(c, cookies.sessionName(), s.token(), Cookies.SESSION_MAX_AGE);
         if (s.removedDevice()) {
             // Ein anderes Gerät wurde abgemeldet: Hinweis statt Redirect (keine Flash-Nachrichten im Kernel).
             Web.render(c, "auth/deviceremoved.jte", new AuthViews.Message("auth.deviceremoved.title", "auth.deviceremoved.text"));
+            c.header("Cache-Control", "no-store");
             return;
         }
+        c.header("Cache-Control", "no-store");
         c.status(303).header("Location", "/");
         c.result("");
+    }
+
+    /** Löscht die Session, die der Request mitbringt (falls es sie gibt). Nur das eigene Token trifft eine Zeile. */
+    private void dropPresentedSession(Context c) {
+        String raw = Cookies.token(c, cookies.sessionName());
+        if (raw == null) {
+            return;
+        }
+        ctx.db().tx(null, conn -> {
+            try (PreparedStatement p = conn.prepareStatement("DELETE FROM auth.sessions WHERE token_hash = ?")) {
+                p.setBytes(1, Tokens.hash(raw));
+                p.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    /** Gehört das Geräte-Cookie zu einem bestätigten Gerät dieses Users? */
+    private boolean trustedDevice(UUID user, String deviceRaw) {
+        if (deviceRaw == null) {
+            return false;
+        }
+        return ctx.db().tx(null, conn -> {
+            try (PreparedStatement p = conn.prepareStatement(
+                    "SELECT 1 FROM auth.devices WHERE token_hash = ? AND user_id = ? AND confirmed_at IS NOT NULL")) {
+                p.setBytes(1, Tokens.hash(deviceRaw));
+                p.setObject(2, user);
+                try (ResultSet rs = p.executeQuery()) {
+                    return rs.next();
+                }
+            }
+        });
+    }
+
+    /**
+     * Fehler aus {@code auth.start_session}, wenn sich der User zwischen Passwortprüfung und Start geändert hat:
+     * YB001 gesperrt, YB002 nicht bestätigt, YB003 unbekannt oder gelöscht. Sonst null.
+     */
+    static ApiError sessionError(Throwable t) {
+        for (; t != null; t = t.getCause()) {
+            if (t instanceof SQLException s && s.getSQLState() != null) {
+                switch (s.getSQLState()) {
+                    case "YB001":
+                        return new ApiError(403, "auth.banned");
+                    case "YB002":
+                        return new ApiError(403, "auth.not_verified");
+                    case "YB003":
+                        return new ApiError(401, "auth.bad_credentials");
+                    default:
+                        break;
+                }
+            }
+        }
+        return null;
     }
 
     // ---- Suche, Mail ----
@@ -293,9 +352,22 @@ final class Login {
             throw new ApiError(400, "auth.token_invalid");
         }
         byte[] hash = Tokens.hash(token);
-        String deviceRaw = Cookies.token(c, Cookies.DEVICE);
-        String oldSession = Cookies.token(c, Cookies.SESSION);
-        Started started = ctx.db().tx(null, conn -> {
+        dropPresentedSession(c);
+        String deviceRaw = Cookies.token(c, cookies.deviceName());
+        Started started;
+        try {
+            started = confirmTx(c, hash, deviceRaw);
+        } catch (DbException e) {
+            ApiError mapped = sessionError(e);
+            throw mapped != null ? mapped : e;
+        }
+        // Das Geräte-Cookie bleibt, wie es ist (gehört schon zum Gerät). Nur die Laufzeit wird erneuert.
+        cookies.set(c, cookies.deviceName(), deviceRaw, Cookies.DEVICE_MAX_AGE);
+        respondStarted(c, started);
+    }
+
+    private Started confirmTx(Context c, byte[] hash, String deviceRaw) {
+        return ctx.db().tx(null, conn -> {
             UUID user;
             UUID device;
             byte[] deviceHash;
@@ -337,17 +409,14 @@ final class Login {
                 p.setObject(1, device);
                 p.executeUpdate();
             }
-            return startSession(conn, user, device, oldSession);
+            return startSession(conn, user, device);
         });
-        // Das Geräte-Cookie bleibt, wie es ist (gehört schon zum Gerät). Nur die Laufzeit wird erneuert.
-        cookies.set(c, Cookies.DEVICE, deviceRaw, Cookies.DEVICE_MAX_AGE);
-        respondStarted(c, started);
     }
 
     // ---- POST /logout ----
 
     void logout(Context c) {
-        String raw = Cookies.token(c, Cookies.SESSION);
+        String raw = Cookies.token(c, cookies.sessionName());
         if (raw != null) {
             ctx.db().tx(null, conn -> {
                 try (PreparedStatement p = conn.prepareStatement("DELETE FROM auth.sessions WHERE token_hash = ?")) {
@@ -357,7 +426,7 @@ final class Login {
                 return null;
             });
         }
-        cookies.clear(c, Cookies.SESSION);
+        cookies.clear(c, cookies.sessionName());
         c.header("Cache-Control", "no-store");
         c.status(303).header("Location", "/");
         c.result("");

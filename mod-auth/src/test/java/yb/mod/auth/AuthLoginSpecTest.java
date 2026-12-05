@@ -527,8 +527,8 @@ class AuthLoginSpecTest extends PostgresTest {
         HttpResponse<String> again = new Browser().login("ida_i", PW);
         assertEquals(403, again.statusCode());
         assertEquals("auth.not_verified", code(again));
-        Thread.sleep(2500);
-        assertEquals(2, mailCount("ida_i@example.org", "/verify?token="));
+        // Die Mail wird in derselben tx wie das Token geplant: zwei Tokens heißen zwei Mails, ohne zu warten.
+        assertEquals("2", one("SELECT count(*) FROM auth.tokens WHERE purpose = 'verify'"));
         assertEquals("0", one("SELECT count(*) FROM auth.sessions"));
         assertEquals("0", one("SELECT count(*) FROM auth.devices"));
 

@@ -36,6 +36,17 @@ final class Limiter {
         }
     }
 
+    /** Ist das Limit für den Schlüssel erreicht? Zählt nicht. */
+    boolean isBlocked(String key) {
+        AtomicInteger n = counts.getIfPresent(key);
+        return n != null && n.get() >= max;
+    }
+
+    /** Zählt einen Versuch, ohne ihn zu prüfen (für Limits, die nur Fehlschläge zählen). */
+    void hit(String key) {
+        counts.get(key, k -> new AtomicInteger()).incrementAndGet();
+    }
+
     /** Zählt den Versuch und sagt, ob er noch erlaubt ist. */
     boolean tryAcquire(String key) {
         return counts.get(key, k -> new AtomicInteger()).incrementAndGet() <= max;

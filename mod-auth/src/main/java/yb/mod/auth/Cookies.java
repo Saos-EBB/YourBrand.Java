@@ -5,9 +5,9 @@ import io.javalin.http.Context;
 /** Die beiden Cookies von auth. Flags und Laufzeiten sind fest, nur {@code Secure} hängt vom Mandanten ab. */
 final class Cookies {
 
-    static final String SESSION = "yb_session";
-    static final String DEVICE = "yb_device";
-    /** 30 Tage. */
+    private static final String SESSION = "yb_session";
+    private static final String DEVICE = "yb_device";
+    /** 30 Tage (Verlängerung bei Nutzung, höchstens bis 90 Tage nach Anlage). */
     static final int SESSION_MAX_AGE = 2_592_000;
     /** 400 Tage: die Obergrenze, die Browser für Max-Age erlauben. */
     static final int DEVICE_MAX_AGE = 34_560_000;
@@ -16,6 +16,18 @@ final class Cookies {
 
     Cookies(boolean secure) {
         this.secure = secure;
+    }
+
+    /**
+     * Außerhalb von dev mit Präfix {@code __Host-}: Der Browser nimmt solche Cookies nur mit Secure, Path=/ und ohne
+     * Domain an. Eine Subdomain kann so kein Cookie gleichen Namens setzen (Cookie Tossing).
+     */
+    String sessionName() {
+        return secure ? "__Host-" + SESSION : SESSION;
+    }
+
+    String deviceName() {
+        return secure ? "__Host-" + DEVICE : DEVICE;
     }
 
     /** Setzt das Cookie. {@code value} ist ein Token (Base64url), nie Nutzereingabe. */

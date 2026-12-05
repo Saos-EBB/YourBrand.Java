@@ -87,7 +87,7 @@ public final class AuthModule implements Module {
         ctx.job(RecurringJob.every("auth.purge_unverified", Duration.ofHours(1), Accounts::purgeUnverified));
         ctx.job(RecurringJob.every("auth.purge_expired", Duration.ofHours(1), Accounts::purgeExpired));
         ctx.gdpr(new AuthGdpr(ctx.crypto()));
-        ctx.principalResolver(new SessionResolver(ctx));
+        ctx.principalResolver(new SessionResolver(ctx, cookies));
         ctx.nav("auth.nav.login", "/login", Access.GUEST, 900);
         ctx.nav("auth.nav.register", "/register", Access.GUEST, 910);
         ctx.nav("auth.nav.logout", "/logout", Access.USER, 920);
@@ -98,6 +98,7 @@ public final class AuthModule implements Module {
             // Keine Zustandsänderung per GET: Mail-Scanner rufen Links auf. Erst das POST bestätigt.
             String token = c.queryParam("token");
             Web.render(c, "auth/deviceconfirm.jte", new AuthViews.DeviceConfirm(token == null ? "" : token));
+            c.header("Cache-Control", "no-store");
         });
         ctx.route(HandlerType.POST, "/device/confirm", RouteClass.NORMAL, Access.PUBLIC, login::confirm);
         ctx.route(HandlerType.GET, "/logout", RouteClass.LIGHT, Access.PUBLIC, c -> Web.render(c, "auth/logout.jte", null));
@@ -115,6 +116,8 @@ public final class AuthModule implements Module {
             // Keine Zustandsänderung per GET: Mail-Scanner rufen Links auf. Erst das POST bestätigt.
             String token = c.queryParam("token");
             Web.render(c, "auth/verify.jte", new AuthViews.Verify(token == null ? "" : token));
+            // Die URL trägt das Token: nie zwischenspeichern.
+            c.header("Cache-Control", "no-store");
         });
         ctx.route(HandlerType.POST, "/verify", RouteClass.NORMAL, Access.PUBLIC, c -> {
             String token = c.formParam("token");

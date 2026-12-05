@@ -565,8 +565,8 @@ class AuthLoginTest extends PostgresTest {
         assertNull(b.cookie("yb_device"));
         waitForMails(handle + "@example.org", "bestätige", 2);
         assertEquals("auth.not_verified", code(b.login(handle, PW)));
-        Thread.sleep(1000);
-        assertEquals(2, countMailsTo(handle + "@example.org", "bestätige"), "höchstens eine erneute Mail pro Stunde");
+        // Registrierung (1) + erneute Mail (1): das Token entsteht in derselben tx wie der Mail-Job.
+        assertEquals("2", one("SELECT count(*) FROM auth.tokens WHERE purpose = 'verify'"), "höchstens eine erneute Mail pro Stunde");
         // Mit falschem Passwort: bad_credentials, keine Info.
         assertEquals("auth.bad_credentials", code(b.login(handle, "wrong password 123")));
     }
@@ -660,9 +660,7 @@ class AuthLoginTest extends PostgresTest {
         Browser d2 = new Browser();
         Browser d3 = new Browser();
         assertEquals(303, d1.login(handle, PW).statusCode());
-        Thread.sleep(30);
         assertEquals(303, d2.login(handle, PW).statusCode());
-        Thread.sleep(30);
         // d2 zuletzt benutzt, d1 am längsten nicht: d1 fliegt raus.
         exec("UPDATE auth.sessions SET last_seen_at = now() - interval '1 minute' WHERE device_id = (SELECT id FROM auth.devices ORDER BY created_at LIMIT 1)");
         HttpResponse<String> r = d3.login(handle, PW);
@@ -899,5 +897,182 @@ class AuthLoginTest extends PostgresTest {
         assertEquals("0", one("SELECT count(*) FROM auth.devices"));
         assertEquals("0", one("SELECT count(*) FROM auth.tokens WHERE purpose = 'device'"));
         assertEquals("1", one("SELECT count(*) FROM auth.users"));
+    }
+
+    // ---- Review-Fixes ----
+
+    @Test
+    void accountLimitCountsOnlyFailuresAndConfirmedDeviceBypassesIt() throws Exception {
+        start(true);
+        String handle = user();
+        Browser owner = new Browser();
+        assertEquals(303, owner.login(handle, PW).statusCode());
+        // Erfolgreiche Logins zählen nicht: mehr als 5 gehen durch.
+        for (int i = 0; i < 7; i++) {
+            assertEquals(303, owner.login(handle, PW).statusCode(), "Login " + i);
+        }
+        // Ein Fremder sperrt mit 5 Fehlversuchen alle Anmeldungen ohne Gerät...
+        Browser attacker = new Browser();
+        for (int i = 0; i < 5; i++) {
+            assertEquals(401, attacker.login(handle, "wrong password " + i).statusCode());
+        }
+        assertEquals(429, new Browser().login(handle, PW).statusCode());
+        // ... aber nicht den Inhaber auf seinem bestätigten Gerät, mit richtigem und falschem Passwort.
+        assertEquals(303, owner.login(handle, PW).statusCode());
+        assertEquals(401, owner.login(handle, "wrong password x").statusCode());
+        // Ein Cookie eines Geräts eines anderen Users hilft nicht.
+        String other = user();
+        Browser otherB = new Browser();
+        assertEquals(303, otherB.login(other, PW).statusCode());
+        Browser mixed = new Browser();
+        mixed.jar.put("yb_device", otherB.cookie("yb_device"));
+        assertEquals(429, mixed.login(handle, PW).statusCode());
+        // Das IP-Limit gilt weiter, auch mit Gerät.
+        String ip = "198.51.100.9";
+        for (int i = 0; i < 20; i++) {
+            owner.post("/login", Map.of("login", handle, "password", PW), ip);
+        }
+        assertEquals(429, owner.post("/login", Map.of("login", handle, "password", PW), ip).statusCode());
+    }
+
+    @Test
+    void cookieNamesAreHostPrefixedOutsideDev() {
+        Cookies prod = new Cookies(true);
+        assertEquals("__Host-yb_session", prod.sessionName());
+        assertEquals("__Host-yb_device", prod.deviceName());
+        // __Host- verlangt Secure, Path=/ und kein Domain-Attribut.
+        String h = prod.header(prod.sessionName(), "T", Cookies.SESSION_MAX_AGE);
+        assertTrue(h.startsWith("__Host-yb_session=T;") && h.contains("; Secure") && h.contains("; Path=/")
+                && !h.toLowerCase().contains("domain"), h);
+        Cookies dev = new Cookies(false);
+        assertEquals("yb_session", dev.sessionName());
+        assertEquals("yb_device", dev.deviceName());
+    }
+
+    @Test
+    void sessionHasAbsoluteLifetimeOf90Days() throws Exception {
+        start(true);
+        String handle = user();
+        Browser b = new Browser();
+        b.login(handle, PW);
+        assertTrue(b.loggedIn());
+        exec("UPDATE auth.sessions SET created_at = now() - interval '91 days', expires_at = now() + interval '20 days'");
+        assertFalse(b.loggedIn(), "älter als 90 Tage, obwohl expires_at in der Zukunft liegt");
+
+        // Knapp unter 90 Tagen: gültig, die Verlängerung geht höchstens bis created_at + 90 Tage.
+        exec("UPDATE auth.sessions SET created_at = now() - interval '89 days', expires_at = now() + interval '1 hour', "
+                + "last_seen_at = now() - interval '10 minutes'");
+        assertTrue(b.loggedIn());
+        assertEquals("t", one("SELECT (expires_at > now() + interval '23 hours' AND expires_at <= created_at + interval '90 days')::text "
+                + "FROM auth.sessions").substring(0, 1));
+        assertEquals("t", one("SELECT (expires_at < now() + interval '2 days')::text FROM auth.sessions").substring(0, 1));
+    }
+
+    @Test
+    void startSessionRechecksUserStateAndKeepsOneSessionPerDevice() throws Exception {
+        start(true);
+        String handle = user();
+        String id = idOf(handle);
+        Browser b = new Browser();
+        b.login(handle, PW);
+        String dev = one("SELECT id FROM auth.devices");
+        String call = "SELECT auth.start_session('" + id + "', '" + dev + "', '\\x01'::bytea, interval '1 day')";
+
+        // Ein Gerät hat höchstens eine Session: die Login-Session ist ersetzt.
+        exec(call);
+        exec(call.replace("\\x01", "\\x02"));
+        assertEquals("1", one("SELECT count(*) FROM auth.sessions WHERE device_id = '" + dev + "'"));
+        assertFalse(b.loggedIn(), "die alte Session des Geräts ist weg");
+
+        exec("UPDATE auth.users SET banned_until = now() + interval '1 hour'");
+        assertEquals("YB001", sqlState(call));
+        exec("UPDATE auth.users SET banned_until = now() - interval '1 hour', verified_at = NULL");
+        assertEquals("YB002", sqlState(call));
+        exec("UPDATE auth.users SET verified_at = now(), deleted_at = now()");
+        assertEquals("YB003", sqlState(call));
+        assertEquals("YB003", sqlState("SELECT auth.start_session('" + UUID.randomUUID() + "', '" + dev
+                + "', '\\x01'::bytea, interval '1 day')"));
+        exec("UPDATE auth.users SET deleted_at = NULL");
+        exec(call);
+
+        // Abbildung auf die Antworten des Logins.
+        assertEquals("auth.banned", Login.sessionError(new yb.kernel.db.DbException("x", new java.sql.SQLException("m", "YB001"))).code());
+        assertEquals("auth.not_verified", Login.sessionError(new RuntimeException(new java.sql.SQLException("m", "YB002"))).code());
+        assertEquals("auth.bad_credentials", Login.sessionError(new java.sql.SQLException("m", "YB003")).code());
+        assertNull(Login.sessionError(new java.sql.SQLException("m", "23505")));
+        assertNull(Login.sessionError(new RuntimeException("x")));
+    }
+
+    private String sqlState(String sql) throws Exception {
+        try {
+            exec(sql);
+            return null;
+        } catch (java.sql.SQLException e) {
+            return e.getSQLState();
+        }
+    }
+
+    @Test
+    void presentedSessionIsAlwaysDropped() throws Exception {
+        start(false);
+        String handle = user();
+        Browser b = new Browser();
+        b.login(handle, PW);
+        b.post("/device/confirm", Map.of("token", deviceToken(deviceMail(handle + "@example.org", 1))), freshIp());
+        String session = b.cookie("yb_session");
+        assertTrue(sessionAlive(session));
+
+        // Falsches Passwort mit gültiger Session: die Session ist danach weg.
+        assertEquals(401, b.login(handle, "wrong password 1").statusCode());
+        assertFalse(sessionAlive(session));
+
+        // Neue Session, dann Login auf einem unbestätigten (neuen) Gerät: auch sie fällt weg.
+        assertEquals(303, b.login(handle, PW).statusCode());
+        String session2 = b.cookie("yb_session");
+        assertTrue(sessionAlive(session2));
+        b.jar.remove("yb_device");
+        assertEquals(200, b.login(handle, PW).statusCode());
+        assertFalse(sessionAlive(session2));
+    }
+
+    private boolean sessionAlive(String token) throws Exception {
+        return one("SELECT 1 FROM auth.sessions WHERE token_hash = decode('"
+                + java.util.HexFormat.of().formatHex(Tokens.hash(token)) + "', 'hex')") != null;
+    }
+
+    @Test
+    void moduleRoleCannotChangeRoleOrBanButCanLockRow() throws Exception {
+        start(true);
+        user();
+        try (Connection c = module("auth"); Statement s = c.createStatement()) {
+            for (String sql : List.of("UPDATE auth.users SET role = 'owner'", "UPDATE auth.users SET banned_until = now()",
+                    "UPDATE auth.users SET created_at = now()", "UPDATE auth.devices SET token_hash = '\\x00'",
+                    "UPDATE auth.sessions SET user_id = user_id")) {
+                assertThrows(java.sql.SQLException.class, () -> s.execute(sql), sql);
+            }
+            s.execute("SELECT 1 FROM auth.users FOR UPDATE");
+        }
+        assertEquals("f", one("SELECT has_table_privilege('auth', 'auth.users', 'UPDATE')"));
+    }
+
+    @Test
+    void tokenPagesAndTheirErrorsAreNeverCached() throws Exception {
+        start(true);
+        Browser b = new Browser();
+        for (String path : List.of("/device/confirm?token=abc", "/verify?token=abc")) {
+            HttpResponse<String> r = b.get(path);
+            assertEquals(200, r.statusCode());
+            assertTrue(r.headers().firstValue("Cache-Control").orElse("").contains("no-store"), path);
+        }
+        for (String path : List.of("/device/confirm", "/verify")) {
+            HttpResponse<String> r = b.post(path, Map.of("token", "nope"), freshIp());
+            assertEquals(400, r.statusCode());
+            assertTrue(r.headers().firstValue("Cache-Control").orElse("").contains("no-store"), path);
+        }
+        String handle = user();
+        HttpResponse<String> bad = b.login(handle, "wrong password 1");
+        assertTrue(bad.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+        HttpResponse<String> ok = b.login(handle, PW);
+        assertTrue(ok.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
     }
 }

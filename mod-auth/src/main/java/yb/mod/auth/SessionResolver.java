@@ -19,14 +19,16 @@ import java.util.UUID;
 final class SessionResolver implements PrincipalResolver {
 
     private final ModuleContext ctx;
+    private final Cookies cookies;
 
-    SessionResolver(ModuleContext ctx) {
+    SessionResolver(ModuleContext ctx, Cookies cookies) {
         this.ctx = ctx;
+        this.cookies = cookies;
     }
 
     @Override
     public Optional<Principal> resolve(Context c) {
-        String raw = Cookies.token(c, Cookies.SESSION);
+        String raw = Cookies.token(c, cookies.sessionName());
         if (raw == null) {
             return Optional.empty();
         }
@@ -41,7 +43,7 @@ final class SessionResolver implements PrincipalResolver {
                     FROM auth.sessions s
                     JOIN auth.users u ON u.id = s.user_id
                     JOIN auth.devices d ON d.id = s.device_id
-                    WHERE s.token_hash = ? AND s.expires_at > now()
+                    WHERE s.token_hash = ? AND s.expires_at > now() AND s.created_at > now() - interval '90 days'
                       AND u.deleted_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= now())
                       AND d.confirmed_at IS NOT NULL""")) {
                 p.setBytes(1, hash);
@@ -57,7 +59,8 @@ final class SessionResolver implements PrincipalResolver {
             }
             if (stale) {
                 try (PreparedStatement p = conn.prepareStatement(
-                        "UPDATE auth.sessions SET last_seen_at = now(), expires_at = now() + interval '30 days' "
+                        "UPDATE auth.sessions SET last_seen_at = now(), "
+                                + "expires_at = least(now() + interval '30 days', created_at + interval '90 days') "
                                 + "WHERE token_hash = ? AND last_seen_at < now() - interval '5 minutes'")) {
                     p.setBytes(1, hash);
                     p.executeUpdate();
