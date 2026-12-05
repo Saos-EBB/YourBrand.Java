@@ -12,6 +12,7 @@ kernel/                yb.kernel – Bibliothek
   http/                HttpServer (Security-Header, Request-Größe, Fehler-Mapping), ApiError,
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
   jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
+  events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
@@ -86,6 +87,26 @@ ctx.db().tx(user, c -> {
 - Der Handler läuft später in einer eigenen tx unter der Rolle des Moduls, mit dem `statement_timeout` aus `db.statementTimeoutMs`. Wirft er, versucht db-scheduler es nach 5 min erneut, ohne Obergrenze. Handler deshalb idempotent schreiben und Dauerfehler selbst abfangen.
 - Gleichzeitig laufende Jobs: `jobs.threads` in `tenant.json` (1–64). Der Kernel-Pool hat dafür `2 + jobs.threads` Verbindungen.
 - **Task-Daten sind Records** und werden als JSON gespeichert. Java-Serialisierung gibt es nicht.
+
+## Events
+
+```java
+record OrderPlaced(String orderId) {}
+
+ctx.events().on(OrderPlaced.class, (e, c) -> { /* … */ });          // nur in start(ctx)
+
+ctx.db().tx(user, c -> {
+    ctx.events().emit(new OrderPlaced(id));   // jetzt, gleiche tx, gleiche Verbindung
+    ctx.events().later(new OrderPlaced(id));  // als Job <modul>.event, bei Rollback nichts
+    return null;
+});
+```
+
+- `emit`: Alle Abonnenten laufen synchron auf der Verbindung des Auslösers, also **unter dessen Rolle und mit dessen Rechten**. Ein fremder Abonnent darf dort deshalb nur das tun, was er auch im Auslöser-Modul dürfte. Eigene Daten schreibt er über `later`. Wirft ein Abonnent, sind die Wirkungen aller Abonnenten dieses `emit` zurückgerollt (Savepoint), auch wenn der Auslöser die Exception fängt. Fängt er sie nicht, rollt die ganze tx zurück.
+- `later`: Jeder Abonnent läuft später in seiner eigenen tx unter seiner eigenen Rolle. Wirft einer, wird der ganze Job wiederholt, und die Abonnenten danach warten so lange. **`later`-Handler müssen idempotent sein**, sie können mehrfach laufen. Dauerfehler fängt der Handler selbst ab, sonst blockiert er die anderen.
+- **Ein Event ist Eingabe des Auslösers.** Jedes Modul kann jeden registrierten Typ mit beliebigem Inhalt auslösen. Abonnenten prüfen den Inhalt wie einen Request.
+- **Events sind Records** und werden als JSON gespeichert, nie per Java-Serialisierung. Aufgelöst werden nur Typen, die jemand mit `on` abonniert hat.
+- Der Job-Name `<modul>.event` ist für jedes Modul reserviert. `emit` und `later` gehen nur in `ctx.db().tx(...)`. Ohne Abonnenten tun sie nichts.
 
 ## Migrationen und DB-Zugriff
 

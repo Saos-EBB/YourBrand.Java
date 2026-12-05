@@ -58,6 +58,12 @@ class JobsRegistrationTest {
     }
 
     @Test
+    void eventNameIsReserved() {
+        assertFails(() -> new Jobs().register("shop", oneTime("shop.event")), "für Events reserviert");
+        assertFails(() -> new Jobs().register("shop", recurring("shop.event")), "für Events reserviert");
+    }
+
+    @Test
     void registrationAfterStopIsRejected() {
         Jobs jobs = new Jobs();
         jobs.stop();

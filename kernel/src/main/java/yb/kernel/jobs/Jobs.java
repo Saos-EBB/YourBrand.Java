@@ -43,7 +43,14 @@ public final class Jobs {
     /** Ohne Default-Typing: Jackson löst keine Klassen aus den Daten auf, der Zieltyp kommt vom Task. */
     private static final Serializer SERIALIZER = new JacksonSerializer();
 
-    private record OneTime(String module, OneTimeJob<?> job) {
+    /** {@code inModuleTx}: Handler läuft in {@code tx(module)}. Nur Kernel-Tasks (Event-Fan-out) laufen ohne. */
+    private record OneTime(String module, OneTimeJob<?> job, boolean inModuleTx) {
+    }
+
+    /** Handler eines Kernel-Tasks: läuft ohne tx-Hülle und öffnet selbst die nötigen Transaktionen. */
+    @FunctionalInterface
+    public interface KernelHandler<T> {
+        void run(T data);
     }
 
     private record Recurring(String module, RecurringJob job) {
@@ -57,13 +64,32 @@ public final class Jobs {
     private volatile SchedulerClient client;
 
     public synchronized void register(String module, OneTimeJob<?> job) {
+        checkReserved(module, job.name());
         checkName(module, job.name());
-        oneTime.put(job.name(), new OneTime(module, job));
+        oneTime.put(job.name(), new OneTime(module, job, true));
+    }
+
+    /**
+     * Nur für den Kernel: ein einmaliger Task im Namen von {@code module}, dessen Handler ohne tx läuft
+     * (z. B. {@code <modul>.event}, das pro Abonnent eine eigene tx öffnet).
+     */
+    public synchronized <T extends Record> void registerKernelTask(String module, String name, Class<T> type,
+                                                                   KernelHandler<T> handler) {
+        checkName(module, name);
+        oneTime.put(name, new OneTime(module, new OneTimeJob<>(name, type, (data, c) -> handler.run(data)), false));
     }
 
     public synchronized void register(String module, RecurringJob job) {
+        checkReserved(module, job.name());
         checkName(module, job.name());
         recurring.put(job.name(), new Recurring(module, job));
+    }
+
+    /** {@code <modul>.event} gehört dem Kernel (Events). */
+    private static void checkReserved(String module, String name) {
+        if (name.equals(module + ".event")) {
+            throw new ModuleException("Modul '" + module + "': Job-Name " + name + " ist für Events reserviert");
+        }
     }
 
     private void checkName(String module, String name) {
@@ -124,10 +150,24 @@ public final class Jobs {
         OneTimeJob<T> job = (OneTimeJob<T>) o.job();
         return Tasks.oneTime(job.name(), job.type())
                 .onFailure(new FailureHandler.OnFailureRetryLater<>(settings.retryInterval()))
-                .execute((instance, ctx) -> inTx(db, o.module(), c -> {
-                    job.handler().run(instance.getData(), c);
-                    return null;
-                }));
+                .execute((instance, ctx) -> {
+                    if (!o.inModuleTx()) {
+                        runWithoutTx(job, instance.getData());
+                        return;
+                    }
+                    inTx(db, o.module(), c -> {
+                        job.handler().run(instance.getData(), c);
+                        return null;
+                    });
+                });
+    }
+
+    private static <T extends Record> void runWithoutTx(OneTimeJob<T> job, T data) {
+        try {
+            job.handler().run(data, null);
+        } catch (SQLException e) {
+            throw new DbException("Job " + job.name() + " fehlgeschlagen: " + e.getMessage(), e);
+        }
     }
 
     private static void inTx(Db db, String module, SqlFn<Void> fn) {
@@ -136,6 +176,11 @@ public final class Jobs {
 
     private static Schedule schedule(RecurringJob job) {
         return job.every() != null ? Schedules.fixedDelay(job.every()) : Schedules.cron(job.cron());
+    }
+
+    /** Der Job-Zugang eines Moduls (auch für den Kernel im Namen eines Moduls, z. B. Events). */
+    public ModuleJobs forModule(String module) {
+        return new ModuleJobs(this, module);
     }
 
     /** Siehe {@link ModuleJobs#schedule}. */

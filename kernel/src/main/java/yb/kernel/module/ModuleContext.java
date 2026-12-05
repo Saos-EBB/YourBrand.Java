@@ -9,6 +9,8 @@ import yb.kernel.http.Access;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.http.PrincipalResolver;
 import yb.kernel.http.RouteClass;
+import yb.kernel.events.Events;
+import yb.kernel.events.ModuleEvents;
 import yb.kernel.jobs.Jobs;
 import yb.kernel.jobs.ModuleJobs;
 import yb.kernel.jobs.OneTimeJob;
@@ -29,9 +31,11 @@ public final class ModuleContext {
     private final ModuleRoutes routes;
     private final Jobs jobs;
     private final ModuleJobs moduleJobs;
+    private final ModuleEvents moduleEvents;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
-    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs) {
+    public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
+                         Events events) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -39,6 +43,7 @@ public final class ModuleContext {
         this.routes = routes;
         this.jobs = jobs;
         this.moduleJobs = new ModuleJobs(jobs, moduleName);
+        this.moduleEvents = new ModuleEvents(events, moduleName);
     }
 
     public String moduleName() {
@@ -81,6 +86,11 @@ public final class ModuleContext {
     /** Einplanen eigener Jobs, nur innerhalb von {@code db().tx(...)}. */
     public ModuleJobs jobs() {
         return moduleJobs;
+    }
+
+    /** Events: {@code on} beim Start, {@code emit}/{@code later} nur in {@code db().tx(...)}. */
+    public ModuleEvents events() {
+        return moduleEvents;
     }
 
     public <P> void provide(Class<P> port, P impl) {

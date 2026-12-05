@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.http.HttpServer;
 import yb.kernel.http.ModuleRoutes;
+import yb.kernel.events.Events;
 import yb.kernel.jobs.Jobs;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.Ports;
@@ -16,6 +17,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -29,8 +31,10 @@ class DemoModuleTest {
     @BeforeAll
     static void start() {
         ModuleRoutes routes = new ModuleRoutes();
+        Jobs jobs = new Jobs();
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");
-        new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes, new Jobs()));
+        new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes, jobs,
+                new Events(jobs, null, List.of("demo"))));
         TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5));
         app = HttpServer.start(http, r -> routes.install(r, http.limits()));
         client = HttpClient.newHttpClient();

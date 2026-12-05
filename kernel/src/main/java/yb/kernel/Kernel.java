@@ -8,6 +8,7 @@ import yb.kernel.config.TenantConfig;
 import yb.kernel.db.Db;
 import yb.kernel.db.Migrator;
 import yb.kernel.db.ModuleDb;
+import yb.kernel.events.Events;
 import yb.kernel.http.HttpServer;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.jobs.JobSettings;
@@ -54,7 +55,9 @@ public final class Kernel {
         Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());
         Jobs jobs = new Jobs();
         try {
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs);
+            Events events = new Events(jobs, db, names);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events);
+            events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
             String version = version();
             Javalin app = startHttp(cfg, db, version, names, routes);
@@ -80,12 +83,13 @@ public final class Kernel {
     }
 
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
-    private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs) {
+    private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
+                                             Events events) {
         Ports ports = new Ports();
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);
