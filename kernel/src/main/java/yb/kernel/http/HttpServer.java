@@ -2,6 +2,7 @@ package yb.kernel.http;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.javalin.Javalin;
+import io.javalin.config.JettyConfig;
 import io.javalin.config.RoutesConfig;
 import io.javalin.http.ContentType;
 import io.javalin.http.Context;
@@ -26,7 +27,13 @@ public final class HttpServer {
 
     /** Startet den Server. {@code routes} registriert die Routen (Kernel und Module). */
     public static Javalin start(TenantConfig.Http cfg, Consumer<RoutesConfig> routes) {
+        return start(cfg, jetty -> { }, routes);
+    }
+
+    /** Wie oben, {@code jetty} stellt zusätzlich Jetty ein (z. B. die WebSocket-Factory). */
+    public static Javalin start(TenantConfig.Http cfg, Consumer<JettyConfig> jetty, Consumer<RoutesConfig> routes) {
         return Javalin.create(config -> {
+            jetty.accept(config.jetty);
             config.concurrency.useVirtualThreads = true;
             config.startup.showJavalinBanner = false;
             config.jetty.port = cfg.port();

@@ -28,6 +28,11 @@ public abstract class PostgresTest {
     private static final String KERNEL_PASSWORD = "test-kernel-pw";
     private static final String MODULE_SECRET = "test-module-secret-mindestens-32-zeichen";
 
+    /** Der einzige erlaubte Origin der Test-Mandanten. */
+    protected static final String ORIGIN = "https://app.yb.example";
+    /** Die Dev-Werte aus tenants/dev/tenant.json. */
+    protected static final TenantConfig.Ws WS = new TenantConfig.Ws(1000, 5, 16384, 20, 60);
+
     protected static final PostgreSQLContainer PG = new PostgreSQLContainer("postgres:19")
             .withDatabaseName("yb")
             .withEnv(ConfigLoader.ENV_MIGRATOR_PASSWORD, MIGRATOR_PASSWORD)
@@ -57,8 +62,8 @@ public abstract class PostgresTest {
     }
 
     protected static TenantConfig tenant(String slug, List<String> modules, TenantConfig.Limits limits) {
-        return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024, limits), dbConfig(),
-                new TenantConfig.Jobs(2), modules, Map.of());
+        return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024, limits, List.of(ORIGIN)),
+                dbConfig(), new TenantConfig.Jobs(2), WS, modules, Map.of());
     }
 
     protected static Connection connectAs(String user, String password) throws SQLException {

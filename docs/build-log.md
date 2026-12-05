@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — feat(ws): /ws mit Login und Origin-Prüfung
+**Was:** `WebSockets` hängt `/ws` ein. `wsBeforeUpgrade` prüft Origin (403), Principal über den HTTP-Resolver (401), Verbindungs-Limits (503). `ctx.ws(type, handler)` mit Präfix-Regel, `WsCall` mit `principal()`, `data()`, `reply()`. Fehler als Frame `{"type":"error","code":…}`. Größe (1009) und Flut (1008, auch Pings) schließen die Verbindung. `tenant.json`: `http.allowedOrigins` und `ws` als Pflichtfelder. `WsTest` gegen den echten Server mit `java.net.http.WebSocket`.
+**Nicht gebaut:** keine Räume (PR B), kein Graceful Close (PR C), keine Binary-Nachrichten, kein Limit für ausgehende Frames, kein LoadGuard auf `/ws`.
+
 ## 2026-12-05 — feat(events): emit synchron, later als Job
 **Was:** `ctx.events()` mit `on`, `emit` (synchron, gleiche tx und Verbindung) und `later` (Job `<modul>.event` mit `{type, payload}`). Das Fan-out läuft pro Abonnent in eigener tx unter eigener Rolle. Dafür hat `Jobs` einen Kernel-Task-Typ ohne tx-Hülle (`registerKernelTask`) und `forModule`. `EventsTest`: werfender emit-Handler → kein Commit, emit auf derselben Verbindung (und unter der Rolle des Auslösers), emit außerhalb tx → Fehler, later + Rollback → nichts, later + Commit → beide Abonnenten unter eigener Rolle, einmal werfender Abonnent → Retry des ganzen Jobs, idempotente Wirkung genau einmal, unbekannter Typ → Fehler ohne Deserialisierung. Nach dem Review: Savepoint um `emit` (gefangene Exception → Wirkungen der Abonnenten weg, getestet), Payload einmal vor dem Fan-out lesen (null, fehlend, kaputt → Fehler, kein Abonnent sieht etwas, getestet), `java.time` im Event-Mapper (getestet), `later` außerhalb tx immer ein Fehler, `<modul>.event` als eigener Job-Name → „reserviert“.
 **Nicht gebaut:** keine Outbox, keine Event-Tabelle, kein Messaging nach außen, keine Grants auf DB-Ports, keine Reihenfolge-Garantie über die Registrierung hinaus.

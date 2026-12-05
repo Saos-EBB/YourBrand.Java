@@ -12,14 +12,21 @@ public record TenantConfig(
         Http http,
         Db db,
         Jobs jobs,
+        Ws ws,
         List<String> modules,
         Map<String, JsonNode> config) {
 
     /**
      * {@code maxRequestBytes}: größter Request-Body in Bytes, den ein Handler lesen darf.
      * {@code limits}: gleichzeitige Requests pro Lastklasse (LoadGuard).
+     * {@code allowedOrigins}: erlaubte {@code Origin}-Header für das WebSocket-Upgrade, exakt verglichen.
      */
-    public record Http(int port, long maxRequestBytes, Limits limits) {
+    public record Http(int port, long maxRequestBytes, Limits limits, List<String> allowedOrigins) {
+    }
+
+    /** Limits des WebSocket-Endpunkts {@code /ws}. Nachrichten pro Sekunde und Bytes gelten pro Verbindung. */
+    public record Ws(int maxConnections, int maxConnectionsPerUser, int maxMessageBytes, int maxMessagesPerSecond,
+                     int idleTimeoutSeconds) {
     }
 
     /** {@code threads}: wie viele Jobs gleichzeitig laufen. */

@@ -21,9 +21,11 @@ class ConfigLoaderTest {
 
         assertEquals("acme-1", cfg.slug());
         assertEquals("Acme", cfg.name());
-        assertEquals(new TenantConfig.Http(8080, 1048576, new TenantConfig.Limits(200, 50, 5)), cfg.http());
+        assertEquals(new TenantConfig.Http(8080, 1048576, new TenantConfig.Limits(200, 50, 5),
+                List.of("https://app.acme.example")), cfg.http());
         assertEquals(new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 10, 5000), cfg.db());
         assertEquals(new TenantConfig.Jobs(4), cfg.jobs());
+        assertEquals(new TenantConfig.Ws(1000, 5, 16384, 20, 60), cfg.ws());
         assertEquals(List.of("shop", "mail"), cfg.modules());
         assertEquals("EUR", cfg.config().get("shop").get("currency").asText());
     }
@@ -71,6 +73,38 @@ class ConfigLoaderTest {
     @Test
     void rejectsMaxRequestBytesOutOfRange() {
         assertFails("http-bad-max-request.json", "Feld 'http.maxRequestBytes' muss zwischen 1024 und 52428800 liegen, ist 1023");
+    }
+
+    @Test
+    void rejectsOriginWithoutHttps() {
+        assertFails("http-bad-origin.json", "Feld 'http.allowedOrigins' Eintrag 'http://evil.example' muss");
+    }
+
+    @Test
+    void rejectsDefaultHttpsPortInOrigin() {
+        assertFails("http-bad-origin-port.json", "Eintrag 'https://app.acme.example:443' hat einen ungültigen Port");
+    }
+
+    @Test
+    void rejectsMissingWs() {
+        assertFails("ws-missing.json", "Feld 'ws' fehlt");
+    }
+
+    @Test
+    void rejectsWsLimitsOutOfRange() {
+        assertFails("ws-bad-per-user.json", "Feld 'ws.maxConnectionsPerUser' muss zwischen 1 und 100 liegen, ist 1001");
+        assertFails("ws-bad-message-bytes.json", "Feld 'ws.maxMessageBytes' muss zwischen 256 und 1048576 liegen, ist 100");
+    }
+
+    @Test
+    void originPattern() {
+        for (String ok : List.of("https://app.example.com", "https://a.b:8443", "http://localhost:5173")) {
+            assertTrue(ConfigLoader.ORIGIN.matcher(ok).matches(), ok);
+        }
+        for (String bad : List.of("http://app.example.com", "https://app.example.com/", "https://app.example.com/x",
+                "*", "null", "http://localhost", "https://App.example.com", "https://-a.example")) {
+            assertFalse(ConfigLoader.ORIGIN.matcher(bad).matches(), bad);
+        }
     }
 
     @Test
