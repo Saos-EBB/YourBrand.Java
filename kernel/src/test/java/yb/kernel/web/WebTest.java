@@ -96,7 +96,7 @@ class WebTest extends PostgresTest {
         TenantConfig base = tenant("web", List.of("testauth", "testweb"));
         TenantConfig.Http h = base.http();
         TenantConfig dev = new TenantConfig(base.slug(), base.name(),
-                new TenantConfig.Http(h.port(), h.maxRequestBytes(), h.limits(), h.allowedOrigins(), true),
+                new TenantConfig.Http(h.port(), h.maxRequestBytes(), h.limits(), h.allowedOrigins(), h.trustedProxies(), true),
                 base.db(), base.jobs(), base.ws(), base.texts(), base.modules(), base.config());
         kernel = Kernel.start(dev, secrets(), crypto(), List.of(auth, web));
         client = HttpClient.newHttpClient();
