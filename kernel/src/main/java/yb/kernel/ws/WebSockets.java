@@ -35,6 +35,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -81,6 +83,10 @@ public final class WebSockets {
         Set<String> leftDuringInit = new HashSet<>();
         private long second;
         private int count;
+        /** Letzter eingehender Frame (Nachricht, Ping, Pong), {@code System.nanoTime()}. */
+        volatile long lastSeen = System.nanoTime();
+        /** Vom Sweeper als tot geschlossen: keine Pings mehr, damit Jettys Idle-Timeout greift. */
+        volatile boolean dead;
 
         Conn(Principal principal, WsContext ctx) {
             this.principal = principal;
@@ -88,7 +94,8 @@ public final class WebSockets {
         }
 
         synchronized boolean allow(int max) {
-            long now = System.nanoTime() / 1_000_000_000L;
+            lastSeen = System.nanoTime();
+            long now = lastSeen / 1_000_000_000L;
             if (now != second) {
                 second = now;
                 count = 0;
@@ -110,6 +117,8 @@ public final class WebSockets {
     private final Map<Session, Conn> conns = new ConcurrentHashMap<>();
     private final Map<UUID, Set<Conn>> byUser = new HashMap<>();
     private final Map<String, Set<Conn>> rooms = new HashMap<>();
+    private final ScheduledExecutorService sweeper = Executors.newSingleThreadScheduledExecutor(
+            r -> Thread.ofPlatform().daemon().name("yb-ws-ping").unstarted(r));
     /** Ab {@link #closeAll} gesetzt: keine neuen Verbindungen mehr. */
     private boolean closing;
 
@@ -162,8 +171,7 @@ public final class WebSockets {
 
     /**
      * Idle-Timeout und Nachrichtengröße. Eine zu große Nachricht schließt Jetty selbst mit 1009 (Message too big).
-     * Lebende Verbindungen hält der Server mit Pings im halben Idle-Timeout offen (siehe {@code onConnect}),
-     * der Idle-Timeout schließt also nur tote.
+     * Lebende Verbindungen hält der Server mit eigenen Pings offen, tote schließt er selbst (siehe {@link #sweep}).
      */
     public void configure(JettyConfig jetty) {
         jetty.modifyWebSocketServletFactory(f -> {
@@ -182,6 +190,34 @@ public final class WebSockets {
         }
         routes.wsBeforeUpgrade(PATH, ctx -> beforeUpgrade(ctx, principals));
         routes.ws(PATH, this::endpoint);
+        long interval = Math.max(1, cfg.idleTimeoutSeconds() / 2);
+        sweeper.scheduleAtFixedRate(this::sweep, interval, interval, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Pingt jede Verbindung im halben Idle-Timeout. Kam länger als der Idle-Timeout nichts zurück (kein Pong, keine
+     * Nachricht), ist die Gegenseite weg: Close 1001 und keine Pings mehr. Javalins {@code enableAutomaticPings}
+     * reicht dafür nicht. Jeder gesendete Ping setzt Jettys Idle-Timer zurück, eine tote Verbindung würde also nie
+     * geschlossen und belegte ihren Platz in den Limits.
+     */
+    private void sweep() {
+        long idle = TimeUnit.SECONDS.toNanos(cfg.idleTimeoutSeconds());
+        long now = System.nanoTime();
+        for (Conn c : conns.values()) {
+            if (c.dead) {
+                continue;
+            }
+            try {
+                if (now - c.lastSeen > idle) {
+                    c.dead = true;
+                    c.ctx.closeSession(WsCloseStatus.GOING_AWAY, "ws.idle");
+                } else {
+                    c.ctx.sendPing();
+                }
+            } catch (RuntimeException e) {
+                LOG.debug("Ping übersprungen: {}", e.toString());
+            }
+        }
     }
 
     private void beforeUpgrade(Context ctx, PrincipalResolver principals) {
@@ -218,9 +254,6 @@ public final class WebSockets {
                 }
                 return;
             }
-            // Javalin-Doku: automatische Pings verhindern den Idle-Timeout. Beim Close schaltet Javalin sie selbst ab.
-            long interval = Math.max(1, cfg.idleTimeoutSeconds() / 2);
-            ctx.enableAutomaticPings(interval, TimeUnit.SECONDS);
             Set<String> initial = initialRooms(p.userId());
             synchronized (this) {
                 if (conns.get(ctx.session) == c) { // inzwischen geschlossen: nichts mehr eintragen
@@ -369,6 +402,7 @@ public final class WebSockets {
      */
     public void closeAll(Duration maxWait) {
         List<Conn> all;
+        sweeper.shutdownNow();
         synchronized (this) {
             closing = true;
             all = List.copyOf(conns.values());

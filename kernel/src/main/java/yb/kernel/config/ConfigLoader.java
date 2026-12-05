@@ -144,7 +144,7 @@ public final class ConfigLoader {
         checkRange(path, "ws.maxConnections", ws.maxConnections(), 1, 100_000);
         checkRange(path, "ws.maxConnectionsPerUser", ws.maxConnectionsPerUser(), 1, Math.min(100, ws.maxConnections()));
         checkRange(path, "ws.maxMessageBytes", ws.maxMessageBytes(), 256, 1024 * 1024);
-        checkRange(path, "ws.maxMessagesPerSecond", ws.maxMessagesPerSecond(), 1, 1000);
+        checkRange(path, "ws.maxMessagesPerSecond", ws.maxMessagesPerSecond(), 5, 1000);
         checkRange(path, "ws.idleTimeoutSeconds", ws.idleTimeoutSeconds(), 10, 3600);
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");
