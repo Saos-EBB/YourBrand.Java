@@ -73,6 +73,11 @@ public final class WebSockets {
         final WsContext ctx;
         /** Geändert nur unter dem Lock von {@link WebSockets}. */
         final Set<String> rooms = new HashSet<>();
+        /**
+         * Räume, die ein {@code leave} verlassen hat, während {@code rooms()} der Module noch lief. Sonst würde der
+         * spätere Eintrag der Anfangsräume das {@code leave} rückgängig machen. {@code null} nach dem Eintrag.
+         */
+        Set<String> leftDuringInit = new HashSet<>();
         private long second;
         private int count;
 
@@ -135,6 +140,10 @@ public final class WebSockets {
 
     /** Der Hub im Namen eines Moduls: publish, join, leave, disconnect. */
     public WsHub forModule(String module) {
+        // user:<uuid> gehört dem Kernel. Ein Modul "user" verhindert schon der ModuleLoader, hier zur Sicherheit.
+        if (USER_ROOM.equals(module + ":")) {
+            throw new ModuleException("Modulname 'user' ist reserviert");
+        }
         return new WsHub(this, module);
     }
 
@@ -197,8 +206,10 @@ public final class WebSockets {
             Set<String> initial = initialRooms(p.userId());
             synchronized (this) {
                 if (conns.get(ctx.session) == c) { // inzwischen geschlossen: nichts mehr eintragen
+                    initial.removeAll(c.leftDuringInit);
                     initial.forEach(room -> join(c, room));
                 }
+                c.leftDuringInit = null;
             }
         });
         ws.onMessage(this::message);
@@ -218,13 +229,14 @@ public final class WebSockets {
         }
         conns.put(c.ctx.session, c);
         byUser.computeIfAbsent(user, k -> new HashSet<>()).add(c);
+        // Der eigene User-Raum gilt sofort, auch wenn rooms() eines Moduls dauert.
+        join(c, USER_ROOM + user);
         return true;
     }
 
-    /** {@code user:<uuid>} plus die Räume aller Module. Ein Raum mit fremdem Präfix wird verworfen. */
+    /** Die Räume aller Module. Ein Raum mit fremdem Präfix wird verworfen. */
     private Set<String> initialRooms(UUID user) {
         Set<String> result = new LinkedHashSet<>();
-        result.add(USER_ROOM + user);
         for (RoomSource s : liveRoomSources) {
             Set<String> found;
             try {
@@ -292,19 +304,36 @@ public final class WebSockets {
         synchronized (this) {
             targets = List.copyOf(rooms.getOrDefault(room, Set.of()));
         }
-        targets.forEach(c -> c.ctx.send(frame));
+        for (Conn c : targets) {
+            try {
+                c.ctx.send(frame);
+            } catch (RuntimeException e) {
+                // Eine Verbindung, die gerade schließt, darf die übrigen Empfänger nicht aufhalten.
+                LOG.debug("publish an {} übersprungen: {}", room, e.toString());
+            }
+        }
     }
 
     /** Siehe {@link WsHub#join}. */
     synchronized void join(String module, UUID user, String room) {
         checkRoom(module, room, false);
-        byUser.getOrDefault(user, Set.of()).forEach(c -> join(c, room));
+        byUser.getOrDefault(user, Set.of()).forEach(c -> {
+            join(c, room);
+            if (c.leftDuringInit != null) {
+                c.leftDuringInit.remove(room);
+            }
+        });
     }
 
     /** Siehe {@link WsHub#leave}. */
     synchronized void leave(String module, UUID user, String room) {
         checkRoom(module, room, false);
-        byUser.getOrDefault(user, Set.of()).forEach(c -> leave(c, room));
+        byUser.getOrDefault(user, Set.of()).forEach(c -> {
+            leave(c, room);
+            if (c.leftDuringInit != null) {
+                c.leftDuringInit.add(room);
+            }
+        });
     }
 
     /** Siehe {@link WsHub#disconnect}. */
@@ -317,8 +346,13 @@ public final class WebSockets {
     }
 
     /** Die Räume mit mindestens einer Verbindung, für Tests und Diagnose. */
-    public synchronized Set<String> rooms() {
+    public synchronized Set<String> activeRooms() {
         return Set.copyOf(rooms.keySet());
+    }
+
+    /** Anzahl offener Verbindungen, für Tests und Diagnose. */
+    public int connectionCount() {
+        return conns.size();
     }
 
     private synchronized void unregister(Session session) {

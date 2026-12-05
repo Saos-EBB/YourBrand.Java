@@ -40,7 +40,7 @@ Lokal braucht Maven ein vollständiges JDK 25 mit `javac`. Fehlt `javac`, ist nu
 Vorlage ist `mod-demo`.
 
 1. Maven-Modul `mod-<name>` anlegen (im Parent unter `<modules>` und `<dependencyManagement>` eintragen). Es hängt nur an `kernel`.
-2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel` ist reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
+2. `yb.kernel.module.Module` implementieren. `name()` muss auf `^[a-z][a-z0-9_]{1,30}$` passen, `kernel` und `user` sind reserviert. Alles, was das Modul anbietet, registriert es selbst in `start(ctx)`.
 3. Datei `src/main/resources/META-INF/services/yb.kernel.module.Module` mit dem voll qualifizierten Klassennamen anlegen.
 4. Dependency `mod-<name>` in `app/pom.xml` eintragen.
 5. Modul in `tenant.json` unter `modules` aktivieren. Den Config-Block, falls nötig, unter `config.<name>` ablegen.
@@ -132,7 +132,7 @@ ctx.rooms(user -> ctx.db().tx(user, c -> /* SELECT chat_id FROM chat.members WHE
 - `WsCall`: `principal()` (nie null), `data()` (`JsonNode`, `NullNode` ohne `data`, Eingabe des Clients, also prüfen), `reply(type, Object)`.
 - **Räume immer aus der DB ableiten, nie speichern.** `rooms(user)` läuft bei jeder neuen Verbindung, für jedes Modul. Nach einem Neustart (Blue-Green) verbinden sich die Clients neu und landen so wieder in ihren Räumen. Wirft `rooms`, steht die Verbindung trotzdem, nur ohne die Räume dieses Moduls (Log mit `logId`).
 - **Präfix-Regel für Räume:** `<modul>:<id>` (`^[a-z][a-z0-9_]*:[A-Za-z0-9_.-]{1,100}$`). Ein Raum mit fremdem Präfix aus `rooms` wird verworfen (Warnung im Log). Der Kernel gibt jedem User `user:<uuid>`. Der Modulname `user` ist deshalb reserviert.
-- `ctx.wsHub()`: `publish(room, type, data)` an eigene Räume und an `user:<uuid>`, `join`/`leave(userId, room)` nur für eigene Räume und für alle Verbindungen des Users, `disconnect(userId)` schließt alle seine Verbindungen (1000). Ein fremder Raum oder Typ ist eine `ModuleException`. **Alles wirkt nur auf Verbindungen in dieser JVM.**
+- `ctx.wsHub()`: `publish(room, type, data)` an eigene Räume und an `user:<uuid>`, `join`/`leave(userId, room)` nur für eigene Räume und für alle Verbindungen des Users, `disconnect(userId)` schließt alle seine Verbindungen (1000). Ein fremder Raum oder Typ ist eine `ModuleException`. **Alles wirkt nur auf Verbindungen in dieser JVM.** `join`/`leave` gelten nur bis zum nächsten Verbinden: Was bleiben soll, muss in der DB stehen, damit `rooms` es wieder liefert.
 - Fehler wirft der Handler wie bei HTTP als `ApiError`. Der Client bekommt `{"type":"error","code":"…"}`, die Verbindung bleibt offen. Jede andere Exception wird zu `ws.internal` mit `logId`, ohne Details. Kaputtes JSON gibt `ws.bad_message`, ein unbekannter Typ `ws.unknown_type`.
 - Vor dem Upgrade prüft der Kernel: `Origin` steht in `http.allowedOrigins` (sonst 403), Principal vom selben `PrincipalResolver` wie bei HTTP (sonst 401), `ws.maxConnections` und `ws.maxConnectionsPerUser` (sonst 503).
 - Pro Verbindung: mehr als `ws.maxMessageBytes` → Close 1009, mehr als `ws.maxMessagesPerSecond` → Close 1008, Binary-Nachrichten → Close 1003.

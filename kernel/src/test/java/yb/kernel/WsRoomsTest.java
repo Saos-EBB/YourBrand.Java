@@ -13,9 +13,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +29,9 @@ class WsRoomsTest extends PostgresTest {
     private static Kernel kernel;
     private static HttpClient http;
     private static WsHub hub;
+    private static volatile UUID slowUser;
+    private static final CountDownLatch slowEntered = new CountDownLatch(1);
+    private static final CountDownLatch slowRelease = new CountDownLatch(1);
 
     @BeforeAll
     static void start() {
@@ -37,8 +44,21 @@ class WsRoomsTest extends PostgresTest {
         Module broken = new M("testbroken", ctx -> ctx.rooms(user -> {
             throw new IllegalStateException("DB weg");
         }));
-        kernel = Kernel.start(tenant("wsrooms", List.of("testauth", "testroom", "testbroken")), secrets(),
-                List.of(auth, room, broken));
+        // Für SLOW_USER hängt rooms(), bis der Test es freigibt.
+        Module slow = new M("testslow", ctx -> ctx.rooms(user -> {
+            if (!user.equals(slowUser)) {
+                return Set.of();
+            }
+            slowEntered.countDown();
+            try {
+                slowRelease.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return Set.of("testslow:x");
+        }));
+        kernel = Kernel.start(tenant("wsrooms", List.of("testauth", "testroom", "testbroken", "testslow")), secrets(),
+                List.of(auth, room, broken, slow));
         http = HttpClient.newHttpClient();
         hub = kernel.webSockets().forModule("testroom");
     }
@@ -88,23 +108,59 @@ class WsRoomsTest extends PostgresTest {
         UUID user = UUID.randomUUID();
         WsClient a1 = connect(user);
         WsClient a2 = connect(user);
+        WsClient other = connect(UUID.randomUUID());
         String room = "testroom:chat-" + user;
         try {
             hub.join(user, room);
             hub.publish(room, "testroom.chat", "hallo");
             assertEquals("{\"type\":\"testroom.chat\",\"data\":\"hallo\"}", a1.next());
             assertEquals("{\"type\":\"testroom.chat\",\"data\":\"hallo\"}", a2.next());
-            assertTrue(kernel.webSockets().rooms().contains(room));
+            hub.publish("testroom:all", "testroom.marker", null);
+            assertEquals("{\"type\":\"testroom.marker\",\"data\":null}", other.next(), "fremder User war im Raum");
+            a1.next();
+            a2.next();
+            assertTrue(kernel.webSockets().activeRooms().contains(room));
 
             hub.leave(user, room);
             hub.publish(room, "testroom.chat", "weg");
             hub.publish("testroom:all", "testroom.marker", null);
             assertEquals("{\"type\":\"testroom.marker\",\"data\":null}", a1.next());
             assertEquals("{\"type\":\"testroom.marker\",\"data\":null}", a2.next());
-            assertTrue(!kernel.webSockets().rooms().contains(room), "leerer Raum wurde nicht entfernt");
+            assertTrue(!kernel.webSockets().activeRooms().contains(room), "leerer Raum wurde nicht entfernt");
         } finally {
             a1.close();
             a2.close();
+            other.close();
+        }
+    }
+
+    /** Ein leave, während rooms() noch läuft, wird durch den späteren Eintrag der Anfangsräume nicht rückgängig. */
+    @Test
+    void leaveDuringRoomsIsNotUndoneAndUserRoomWorksAtOnce() throws Exception {
+        UUID user = UUID.randomUUID();
+        slowUser = user;
+        CompletableFuture<WsClient> connecting = CompletableFuture.supplyAsync(
+                () -> WsClient.connect(http, kernel.port(), ORIGIN, user));
+        assertTrue(slowEntered.await(5, TimeUnit.SECONDS), "rooms() wurde nicht aufgerufen");
+        WsHub slowHub = kernel.webSockets().forModule("testslow");
+
+        slowHub.leave(user, "testslow:x");
+        WsClient a = connecting.get(5, TimeUnit.SECONDS);
+        // user:<uuid> wirkt schon, während rooms() noch hängt.
+        hub.publish("user:" + user, "testroom.early", null);
+        assertEquals("{\"type\":\"testroom.early\",\"data\":null}", a.next());
+        slowRelease.countDown();
+        try {
+            a.send("{\"type\":\"testroom.echo\"}");
+            a.next(); // onConnect ist durch
+
+            slowHub.publish("testslow:x", "testslow.chat", "weg");
+            hub.publish("user:" + user, "testroom.marker", null);
+            assertEquals("{\"type\":\"testroom.marker\",\"data\":null}", a.next());
+            assertFalse(kernel.webSockets().activeRooms().contains("testslow:x"));
+        } finally {
+            slowUser = null;
+            a.close();
         }
     }
 
@@ -140,6 +196,8 @@ class WsRoomsTest extends PostgresTest {
         // user:<uuid> gehört dem Kernel: hinein- oder herausnehmen darf ein Modul dort niemanden.
         assertThrows(ModuleException.class, () -> hub.join(UUID.randomUUID(), "user:" + UUID.randomUUID()));
         assertThrows(ModuleException.class, () -> hub.leave(UUID.randomUUID(), "chat:1"));
+        assertThrows(ModuleException.class, () -> hub.join(UUID.randomUUID(), "chat:1"));
+        assertThrows(ModuleException.class, () -> kernel.webSockets().forModule("user"));
     }
 
     @Test
@@ -147,7 +205,7 @@ class WsRoomsTest extends PostgresTest {
         UUID user = UUID.randomUUID();
         WsClient a = connect(user);
         try {
-            Set<String> rooms = kernel.webSockets().rooms();
+            Set<String> rooms = kernel.webSockets().activeRooms();
             assertTrue(rooms.containsAll(Set.of("testroom:all", "user:" + user)), rooms.toString());
             assertTrue(rooms.stream().noneMatch(r -> r.startsWith("testbroken:") || r.startsWith("chat:")),
                     rooms.toString());
@@ -165,8 +223,9 @@ class WsRoomsTest extends PostgresTest {
         a.closeCode();
         b.closeCode();
 
-        await(() -> kernel.webSockets().rooms().isEmpty(), "Räume bleiben nach dem Schließen: "
-                + kernel.webSockets().rooms());
+        await(() -> kernel.webSockets().activeRooms().isEmpty(), "Räume bleiben nach dem Schließen: "
+                + kernel.webSockets().activeRooms());
+        assertEquals(0, kernel.webSockets().connectionCount());
     }
 
     /** Verbindet und wartet per Echo, bis onConnect samt Räumen durch ist. */

@@ -1,7 +1,7 @@
 # Build-Log
 
 ## 2026-12-05 — feat(ws): Räume aus den Modulen, publish, join/leave, disconnect
-**Was:** `ctx.rooms(user -> Set<String>)` wird bei jeder Verbindung für jedes Modul aufgerufen, dazu `user:<uuid>`. Fremdes Präfix → verworfen mit Warnung, Exception → Verbindung ohne diese Räume, Log mit `logId`. `ctx.wsHub()` mit `publish`, `join`, `leave`, `disconnect`. Raum-Map ohne leere Räume. Modulname `user` reserviert. `mod-demo`: `demo.echo` und `demo:all`. `WsRoomsTest` und `DemoModuleTest`.
+**Was:** `ctx.rooms(user -> Set<String>)` wird bei jeder Verbindung für jedes Modul aufgerufen, dazu `user:<uuid>`. Fremdes Präfix → verworfen mit Warnung, Exception → Verbindung ohne diese Räume, Log mit `logId`. `ctx.wsHub()` mit `publish`, `join`, `leave`, `disconnect`. Raum-Map ohne leere Räume. Modulname `user` reserviert. `mod-demo`: `demo.echo` und `demo:all`. `WsRoomsTest` und `DemoModuleTest`. Nach dem Review: `user:<uuid>` sofort bei der Anmeldung, `leave` während `rooms` bleibt wirksam, ein Sendefehler bricht `publish` nicht ab.
 **Nicht gebaut:** kein Broker, keine Persistenz von Nachrichten oder Räumen, keine Liste der Räume für Module, kein Limit für ausgehende Frames.
 
 ## 2026-12-05 — feat(ws): /ws mit Login und Origin-Prüfung
