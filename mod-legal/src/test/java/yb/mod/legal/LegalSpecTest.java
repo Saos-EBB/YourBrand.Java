@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import yb.kernel.Kernel;
+import yb.kernel.TestKernel;
 import yb.kernel.PostgresTest;
 import yb.kernel.gdpr.DeleteOptions;
 import yb.kernel.gdpr.GdprService;
@@ -96,7 +97,7 @@ class LegalSpecTest extends PostgresTest {
         Module consumer = new M("legalcons", Set.of("legal"), Set.of(RECORD, "legal.current_versions()"), cons::set);
         Module other = new M("legalnone", Set.of("legal"), Set.of(), none::set);
         List<Module> modules = List.of(new LegalModule(), consumer, other);
-        return Kernel.start(tenant(slug, List.of("legal", "legalcons", "legalnone")), secrets(), crypto(),
+        return TestKernel.start(tenant(slug, List.of("legal", "legalcons", "legalnone")), secrets(), crypto(),
                 tenantDir, modules);
     }
 

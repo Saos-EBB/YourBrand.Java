@@ -38,7 +38,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.ServiceLoader;
 
 /** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, Scheduler starten, HTTP starten. */
@@ -68,8 +67,8 @@ public final class Kernel {
         return start(cfg, secrets, crypto, tenantDir, ServiceLoader.load(Module.class), JobSettings.DEFAULT);
     }
 
-    /** Mit vorgegebenen Modulen und Mandanten-Ordner (für Tests, {@code tenantDir} darf null sein). */
-    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir,
+    /** Mit vorgegebenen Modulen und Mandanten-Ordner (Tests über {@code yb.kernel.TestKernel}). */
+    static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir,
                                Iterable<Module> found) {
         return start(cfg, secrets, crypto, tenantDir, found, JobSettings.DEFAULT);
     }
@@ -153,10 +152,10 @@ public final class Kernel {
         Ports ports = new Ports();
         ports.provide("kernel", GdprService.class, gdpr);
         ModuleRoutes routes = new ModuleRoutes();
-        TenantInfo tenant = new TenantInfo(cfg.slug(), cfg.texts().defaultLanguage(), cfg.texts().languages(),
-                Optional.ofNullable(tenantDir));
         for (Module m : modules) {
             try {
+                TenantInfo tenant = new TenantInfo(cfg.slug(), cfg.texts().defaultLanguage(), cfg.texts().languages(),
+                        tenantDir == null ? null : tenantDir.resolve(m.name()));
                 m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto,
                         gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name()), tenant));
             } catch (RuntimeException e) {

@@ -231,7 +231,7 @@ ctx.route(HandlerType.POST, "/demo/greet", RouteClass.NORMAL, Access.PUBLIC, c -
 
 ## Rechtliches (Modul legal)
 
-Dokumente liegen in `tenants/<slug>/legal/<kind>.<lang>.md` (`terms`, `privacy`, `imprint`, je Sprache aus `texts.languages`). Beim Start legt `legal` bei geändertem SHA-256 eine neue Version an. Ohne `terms` und `privacy` in der Standardsprache startet es nicht (Mandant `dev`: Platzhalter). `imprint` darf fehlen (Seite 404). Seiten `/legal/terms|privacy|imprint` zeigen Text, Version und Datum.
+Dokumente liegen in `tenants/<slug>/legal/<kind>.<lang>.md` (das ist `ctx.tenant().moduleDir()` des Moduls: jedes Modul sieht nur `tenants/<slug>/<modulname>/`, nie den ganzen Mandanten-Ordner) (`terms`, `privacy`, `imprint`, je Sprache aus `texts.languages`). Beim Start legt `legal` bei geändertem SHA-256 des normalisierten Textes (ohne BOM, LF, gestrippt) eine neue Version an. Ein Symlink oder Ordner als Dokument ist ein Startfehler. Tests starten den Kernel mit Mandanten-Ordner über `yb.kernel.TestKernel.start(cfg, secrets, crypto, tenantDir, modules)` (Test-JAR des Kernels). Ohne `terms` und `privacy` in der Standardsprache startet es nicht (Mandant `dev`: Platzhalter). `imprint` darf fehlen (Seite 404). Seiten `/legal/terms|privacy|imprint` zeigen Text, Version und Datum.
 
 Für auth (Registrierung) bietet `legal` zwei DB-Ports. Wer sie nutzt: `requires()` oder `uses()` mit `legal` und in `dbUses()`:
 
@@ -243,7 +243,8 @@ Set.of("legal.current_versions()", "legal.record_consent(uuid, text[])")
 
 - `record_consent` trägt für jede `kind` die aktuelle Version der Standardsprache ein, in der tx des Aufrufers. Unbekannte `kind`, `kind` ohne Dokument, NULL-User oder leere Liste werfen, dann wird nichts geschrieben.
 - `current_versions()` liefert `(kind, version)` der Standardsprache, z. B. um zu prüfen, ob ein User zustimmen muss.
-- `legal.consents` ist nur zum Anhängen und bleibt bei der DSGVO-Löschung stehen (Nachweis, Art. 7 Abs. 1).
+- **Nur auth darf `legal.record_consent` in `dbUses` nennen.** Die Funktion schreibt eine Einwilligung für jede beliebige User-UUID. Jedes andere Modul mit diesem Eintrag könnte Einwilligungen fälschen, das gehört in den Review. Die Rolle `legal` selbst hat auf `consents` nur `SELECT`.
+- `legal.consents` hat `document_id` (das Dokument, dem zugestimmt wurde) und ist nur zum Anhängen und bleibt bei der DSGVO-Löschung stehen (Nachweis, Art. 7 Abs. 1).
 
 ## Texte
 

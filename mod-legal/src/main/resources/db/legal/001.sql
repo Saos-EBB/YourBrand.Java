@@ -12,7 +12,8 @@ CREATE TABLE documents (
 
 CREATE TABLE consents (
     id       uuid PRIMARY KEY DEFAULT uuidv7(),
-    user_id  uuid NOT NULL,
+    user_id     uuid NOT NULL,
+    document_id uuid NOT NULL REFERENCES documents (id),
     kind     text NOT NULL CHECK (kind IN ('terms', 'privacy', 'imprint')),
     version  int  NOT NULL,
     given_at timestamptz NOT NULL DEFAULT now()
@@ -37,7 +38,8 @@ CREATE TRIGGER consents_no_truncate BEFORE TRUNCATE ON consents
     FOR EACH STATEMENT EXECUTE FUNCTION consents_append_only();
 
 GRANT SELECT, INSERT ON documents TO legal;
-GRANT SELECT, INSERT ON consents TO legal;
+-- Nur lesen (Export): Einwilligungen entstehen ausschließlich über record_consent.
+GRANT SELECT ON consents TO legal;
 GRANT SELECT, INSERT, UPDATE ON state TO legal;
 
 CREATE FUNCTION current_versions() RETURNS TABLE (kind text, version int)
@@ -52,7 +54,6 @@ CREATE FUNCTION record_consent(p_user uuid, p_kinds text[]) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, legal, pg_temp AS $$
 DECLARE
     k text;
-    v int;
 BEGIN
     IF p_user IS NULL THEN
         RAISE EXCEPTION 'legal.record_consent: user ist null';
@@ -60,17 +61,18 @@ BEGIN
     IF p_kinds IS NULL OR cardinality(p_kinds) = 0 THEN
         RAISE EXCEPTION 'legal.record_consent: keine kinds';
     END IF;
-    -- Erst alles prüfen, dann schreiben: ein unbekannter kind schreibt nichts.
-    FOREACH k IN ARRAY p_kinds LOOP
+    -- Erst alles prüfen, dann schreiben: ein unbekannter kind schreibt nichts. Doppelte kinds zählen einmal.
+    FOR k IN SELECT DISTINCT unnest(p_kinds) LOOP
         IF k IS NULL OR NOT EXISTS (SELECT 1 FROM legal.current_versions() c WHERE c.kind = k) THEN
             RAISE EXCEPTION 'legal.record_consent: kein Dokument für kind %', k;
         END IF;
     END LOOP;
-    FOR k, v IN
-        SELECT c.kind, c.version FROM legal.current_versions() c WHERE c.kind = ANY (p_kinds)
-    LOOP
-        INSERT INTO legal.consents (user_id, kind, version) VALUES (p_user, k, v);
-    END LOOP;
+    -- document_id ist der Beleg: genau das Dokument, dem zugestimmt wurde (neueste Version der Standardsprache).
+    INSERT INTO legal.consents (user_id, document_id, kind, version)
+    SELECT p_user, d.id, d.kind, d.version
+    FROM legal.documents d JOIN legal.state s ON s.default_lang = d.lang
+    WHERE d.kind = ANY (p_kinds)
+      AND d.version = (SELECT max(m.version) FROM legal.documents m WHERE m.kind = d.kind AND m.lang = d.lang);
 END
 $$;
 REVOKE EXECUTE ON FUNCTION record_consent(uuid, text[]) FROM PUBLIC;

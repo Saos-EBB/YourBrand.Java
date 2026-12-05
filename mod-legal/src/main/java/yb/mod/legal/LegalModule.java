@@ -46,7 +46,7 @@ public final class LegalModule implements Module {
     @Override
     public void start(ModuleContext ctx) {
         TenantInfo tenant = ctx.tenant();
-        var dir = tenant.dir().orElseThrow(() -> new ModuleException("Modul legal braucht den Ordner der tenant.json"));
+        var dir = tenant.moduleDir().orElseThrow(() -> new ModuleException("Modul legal braucht den Mandanten-Ordner (tenants/<slug>/legal/)"));
         String lang = tenant.defaultLanguage();
         LegalImport.run(ctx.db(), dir, tenant.slug(), lang, tenant.languages());
 
