@@ -11,3 +11,4 @@
     </p>
     <button type="submit">${page.t("auth.login.submit")}</button>
 </form>
+<p><a href="/reset">${page.t("auth.login.forgot")}</a></p>

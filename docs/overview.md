@@ -18,7 +18,7 @@ Vor dem ersten Start `.env` anlegen und die Keys erzeugen, siehe [README → Sta
 | [`kernel/`](../kernel/src/main/java/yb/kernel/) | Start, HTTP und Seiten, DB-Rollen, Migrationen, Jobs, Events, WebSocket, DSGVO, Mail, Storage, Crypto | [AGENTS.md → Struktur](../AGENTS.md#struktur) |
 | [`mod-demo/`](../mod-demo/) | Vorlage für neue Module | [AGENTS.md → Neues Modul anlegen](../AGENTS.md#neues-modul-anlegen) |
 | [`mod-legal/`](../mod-legal/) | Versionierte Rechtstexte und Einwilligungen, die nur angehängt werden | [AGENTS.md → Rechtliches](../AGENTS.md#rechtliches-modul-legal) |
-| [`mod-auth/`](../mod-auth/) | Registrierung, Login, Geräte, Sessions, Principal | [AGENTS.md → Modul auth](../AGENTS.md#modul-auth) |
+| [`mod-auth/`](../mod-auth/) | Registrierung, Login, Geräte, Sessions, Principal, Reset, Konto-Seite `/account` | [AGENTS.md → Modul auth](../AGENTS.md#modul-auth) |
 | [`mod-media/`](../mod-media/) | Fotos, Audio, Video hochladen (Budget, Tageslimit) und ausliefern | [AGENTS.md → Modul media](../AGENTS.md#modul-media) |
 | [`app/`](../app/src/main/java/yb/app/Main.java) | Nur `Main`, baut `app.jar` | – |
 | [`tenants/<slug>/`](../tenants/dev/) | Eine `tenant.json` pro Mandant (ohne Secrets), dazu Texte und Rechtstexte | [README → Mandant wählen](../README.md#mandant-wählen-yb_tenant) |
