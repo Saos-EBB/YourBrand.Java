@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-04 — feat(http): Modul-Routen mit Access-Kontrolle
+**Was:** `ctx.route(...)` und `ctx.principalResolver(...)` im `ModuleContext`. `ModuleRoutes` prüft beim Start und wickelt jeden Handler ein (Principal → Access → Handler). `Access` (PUBLIC/USER/role), `Principal`, `PrincipalResolver`, `Http.principal`/`requirePrincipal`, `RouteClass` (noch ohne Wirkung). Javalins `HttpResponseException` wird über eine feste Code-Tabelle zu problem+json, die Message nie in die Antwort. Die `error(…)`-Handler sind damit weg. `mod-demo` hat `GET /demo/hello` (PUBLIC) und `GET /demo/me` (USER, ohne auth 401), getestet ohne DB in `DemoModuleTest`.
+**Nicht gebaut:** kein Login- oder Session-Code, keine Wirkung von `RouteClass`, keine Normalisierung von Pfadparametern beim Duplikat-Check, kein eigener Handler-Typ.
+
 ## 2026-12-04 — feat(http): problem+json, Security-Header, Request-Größe
 **Was:** `HttpServer` baut Javalin jetzt an einer Stelle: Security-Header in `before`, `maxRequestSize` aus dem neuen Pflichtfeld `http.maxRequestBytes`, Fehler-Mapping auf problem+json (`ApiError`, 404/405/413 von Javalin, sonst 500 mit `logId`). Der Kernel hängt `/health` darüber ein. Dev-`tenant.json`: `poolSizePerModule` 3, `maxRequestBytes` 1 MB. Das Verhalten von Javalin 7.3.0 (Einheit und Zeitpunkt von `maxRequestSize`, 405 nur mit `prefer405over404`, `after` auch nach Exceptions) wurde per Wegwerf-Programm geprüft, weil die Doku es offen lässt.
 **Nicht gebaut:** kein Vorab-Check auf `Content-Length`, keine CSP, kein CORS, kein Wrapper über Javalins Handler. `ApiError` lässt zusätzlich nur Status 400–599 zu.

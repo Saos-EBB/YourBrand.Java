@@ -1,6 +1,12 @@
 package yb.kernel.http;
 
 import io.javalin.Javalin;
+import io.javalin.http.BadRequestResponse;
+import io.javalin.http.ConflictResponse;
+import io.javalin.http.ForbiddenResponse;
+import io.javalin.http.ImATeapotResponse;
+import io.javalin.http.NotFoundResponse;
+import io.javalin.http.UnauthorizedResponse;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -37,6 +43,25 @@ class HttpServerTest {
                 throw new IllegalStateException(SECRET);
             });
             routes.post("/echo", ctx -> ctx.result(ctx.body()));
+            routes.get("/bad", ctx -> {
+                throw new BadRequestResponse(SECRET);
+            });
+            routes.get("/conflict", ctx -> {
+                throw new ConflictResponse(SECRET);
+            });
+            routes.get("/teapot", ctx -> {
+                throw new ImATeapotResponse(SECRET);
+            });
+            routes.get("/unauthorized", ctx -> {
+                throw new UnauthorizedResponse(SECRET);
+            });
+            routes.get("/forbidden", ctx -> {
+                throw new ForbiddenResponse(SECRET);
+            });
+            routes.get("/notfound", ctx -> {
+                throw new NotFoundResponse(SECRET);
+            });
+            routes.get("/redirect", ctx -> ctx.redirect("/ok"));
         });
         client = HttpClient.newHttpClient();
     }
@@ -70,6 +95,36 @@ class HttpServerTest {
         assertTrue(res.body().matches(
                 "\\{\"type\":\"about:blank\",\"title\":\"http.internal\",\"status\":500,\"code\":\"http.internal\","
                         + "\"logId\":\"[0-9a-f-]{36}\"}"), res.body());
+    }
+
+    /** Die Message von Javalins Antwort-Exceptions kann Nutzereingaben enthalten und landet nie in der Antwort. */
+    @Test
+    void javalinResponseExceptionsBecomeProblemWithoutMessage() throws Exception {
+        Map<String, Integer> cases = Map.of(
+                "/bad", 400, "/unauthorized", 401, "/forbidden", 403, "/notfound", 404, "/conflict", 409, "/teapot", 418);
+        Map<Integer, String> codes = Map.of(400, "http.bad_request", 401, "http.unauthorized", 403, "http.forbidden",
+                404, "http.not_found", 409, "http.conflict", 418, "http.status_418");
+        for (var c : cases.entrySet()) {
+            HttpResponse<String> res = send(get(c.getKey()));
+            int status = c.getValue();
+            String code = codes.get(status);
+
+            assertEquals(status, res.statusCode(), c.getKey());
+            assertEquals(PROBLEM, contentType(res), c.getKey());
+            assertEquals("{\"type\":\"about:blank\",\"title\":\"" + code + "\",\"status\":" + status
+                    + ",\"code\":\"" + code + "\"}", res.body(), c.getKey());
+            assertFalse(res.body().contains(SECRET), c.getKey());
+        }
+    }
+
+    /** Unter 400 kein Problem-Body: ein Redirect bleibt ein Redirect. */
+    @Test
+    void redirectStaysRedirect() throws Exception {
+        HttpResponse<String> res = send(get("/redirect"));
+
+        assertEquals(302, res.statusCode());
+        assertEquals("/ok", res.headers().firstValue("Location").orElse(null));
+        assertFalse(contentType(res).equals(PROBLEM));
     }
 
     @Test
