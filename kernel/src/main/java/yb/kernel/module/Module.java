@@ -21,5 +21,24 @@ public interface Module {
         return Set.of();
     }
 
+    /**
+     * DB-Objekte, die dieses Modul anderen anbietet: Funktionen {@code schema.name(argtyp, …)} mit der exakten
+     * Postgres-Signatur, Views {@code schema.name}. Das Schema ist der eigene Modulname. Funktionen müssen
+     * SECURITY DEFINER mit festem search_path sein und dürfen für PUBLIC nicht ausführbar sein, Views brauchen
+     * {@code security_barrier}. Der Kernel prüft das beim Start.
+     */
+    default Set<String> dbPorts() {
+        return Set.of();
+    }
+
+    /**
+     * DB-Objekte anderer Module (aus deren {@link #dbPorts()}), die dieses Modul benutzt. Das Modul des Objekts muss
+     * in {@link #requires()} oder {@link #uses()} stehen. Der Kernel vergibt die Rechte beim Start und nimmt sie zurück,
+     * wenn der Eintrag entfällt. Ein Eintrag für ein inaktives {@code uses}-Modul wird übersprungen.
+     */
+    default Set<String> dbUses() {
+        return Set.of();
+    }
+
     void start(ModuleContext ctx);
 }

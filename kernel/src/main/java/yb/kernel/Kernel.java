@@ -86,7 +86,7 @@ public final class Kernel {
         modules.forEach(m -> loaders.put(m.name(), m.getClass().getClassLoader()));
         Texts texts = Texts.load(loaders, cfg.texts(), tenantDir == null ? null : tenantDir.resolve("texts"));
 
-        Migrator.run(cfg.db().url(), secrets, names);
+        Migrator.runModules(cfg.db().url(), secrets, modules);
         Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());
         Jobs jobs = new Jobs();
         WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins(), texts);
