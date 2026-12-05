@@ -35,6 +35,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -80,6 +83,10 @@ public final class WebSockets {
         Set<String> leftDuringInit = new HashSet<>();
         private long second;
         private int count;
+        /** Letzter eingehender Frame (Nachricht, Ping, Pong), {@code System.nanoTime()}. */
+        volatile long lastSeen = System.nanoTime();
+        /** Vom Sweeper als tot geschlossen: keine Pings mehr, damit Jettys Idle-Timeout greift. */
+        volatile boolean dead;
 
         Conn(Principal principal, WsContext ctx) {
             this.principal = principal;
@@ -87,7 +94,8 @@ public final class WebSockets {
         }
 
         synchronized boolean allow(int max) {
-            long now = System.nanoTime() / 1_000_000_000L;
+            lastSeen = System.nanoTime();
+            long now = lastSeen / 1_000_000_000L;
             if (now != second) {
                 second = now;
                 count = 0;
@@ -109,6 +117,10 @@ public final class WebSockets {
     private final Map<Session, Conn> conns = new ConcurrentHashMap<>();
     private final Map<UUID, Set<Conn>> byUser = new HashMap<>();
     private final Map<String, Set<Conn>> rooms = new HashMap<>();
+    private final ScheduledExecutorService sweeper = Executors.newSingleThreadScheduledExecutor(
+            r -> Thread.ofPlatform().daemon().name("yb-ws-ping").unstarted(r));
+    /** Ab {@link #closeAll} gesetzt: keine neuen Verbindungen mehr. */
+    private boolean closing;
 
     public WebSockets(TenantConfig.Ws cfg, List<String> allowedOrigins) {
         this.cfg = cfg;
@@ -157,7 +169,10 @@ public final class WebSockets {
         }
     }
 
-    /** Idle-Timeout und Nachrichtengröße. Eine zu große Nachricht schließt Jetty selbst mit 1009 (Message too big). */
+    /**
+     * Idle-Timeout und Nachrichtengröße. Eine zu große Nachricht schließt Jetty selbst mit 1009 (Message too big).
+     * Lebende Verbindungen hält der Server mit eigenen Pings offen, tote schließt er selbst (siehe {@link #sweep}).
+     */
     public void configure(JettyConfig jetty) {
         jetty.modifyWebSocketServletFactory(f -> {
             f.setIdleTimeout(Duration.ofSeconds(cfg.idleTimeoutSeconds()));
@@ -175,6 +190,34 @@ public final class WebSockets {
         }
         routes.wsBeforeUpgrade(PATH, ctx -> beforeUpgrade(ctx, principals));
         routes.ws(PATH, this::endpoint);
+        long interval = Math.max(1, cfg.idleTimeoutSeconds() / 2);
+        sweeper.scheduleAtFixedRate(this::sweep, interval, interval, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Pingt jede Verbindung im halben Idle-Timeout. Kam länger als der Idle-Timeout nichts zurück (kein Pong, keine
+     * Nachricht), ist die Gegenseite weg: Close 1001 und keine Pings mehr. Javalins {@code enableAutomaticPings}
+     * reicht dafür nicht. Jeder gesendete Ping setzt Jettys Idle-Timer zurück, eine tote Verbindung würde also nie
+     * geschlossen und belegte ihren Platz in den Limits.
+     */
+    private void sweep() {
+        long idle = TimeUnit.SECONDS.toNanos(cfg.idleTimeoutSeconds());
+        long now = System.nanoTime();
+        for (Conn c : conns.values()) {
+            if (c.dead) {
+                continue;
+            }
+            try {
+                if (now - c.lastSeen > idle) {
+                    c.dead = true;
+                    c.ctx.closeSession(WsCloseStatus.GOING_AWAY, "ws.idle");
+                } else {
+                    c.ctx.sendPing();
+                }
+            } catch (RuntimeException e) {
+                LOG.debug("Ping übersprungen: {}", e.toString());
+            }
+        }
     }
 
     private void beforeUpgrade(Context ctx, PrincipalResolver principals) {
@@ -185,13 +228,17 @@ public final class WebSockets {
         Principal p = principals.resolve(ctx).orElseThrow(() -> new ApiError(401, "http.unauthorized"));
         if (!hasCapacity(p.userId())) {
             ctx.header("Retry-After", "1");
-            throw new ApiError(503, "ws.too_many_connections");
+            throw new ApiError(503, closingNow() ? "ws.restarting" : "ws.too_many_connections");
         }
         ctx.attribute(PRINCIPAL, p);
     }
 
+    private synchronized boolean closingNow() {
+        return closing;
+    }
+
     private synchronized boolean hasCapacity(UUID user) {
-        return conns.size() < cfg.maxConnections() && byUser.getOrDefault(user, Set.of()).size() < cfg.maxConnectionsPerUser();
+        return !closing && conns.size() < cfg.maxConnections() && byUser.getOrDefault(user, Set.of()).size() < cfg.maxConnectionsPerUser();
     }
 
     private void endpoint(WsConfig ws) {
@@ -200,7 +247,11 @@ public final class WebSockets {
             Conn c = new Conn(p, ctx);
             if (!register(c)) {
                 // Zwei Upgrades gleichzeitig können beide durch hasCapacity kommen. Hier entscheidet der Zähler.
-                ctx.closeSession(WsCloseStatus.TRY_AGAIN_LATER, "ws.too_many_connections");
+                if (closingNow()) {
+                    ctx.closeSession(WsCloseStatus.SERVICE_RESTART, "ws.restarting");
+                } else {
+                    ctx.closeSession(WsCloseStatus.TRY_AGAIN_LATER, "ws.too_many_connections");
+                }
                 return;
             }
             Set<String> initial = initialRooms(p.userId());
@@ -224,7 +275,7 @@ public final class WebSockets {
     private synchronized boolean register(Conn c) {
         UUID user = c.principal.userId();
         Set<Conn> mine = byUser.getOrDefault(user, Set.of());
-        if (conns.size() >= cfg.maxConnections() || mine.size() >= cfg.maxConnectionsPerUser()) {
+        if (closing || conns.size() >= cfg.maxConnections() || mine.size() >= cfg.maxConnectionsPerUser()) {
             return false;
         }
         conns.put(c.ctx.session, c);
@@ -343,6 +394,35 @@ public final class WebSockets {
             mine = List.copyOf(byUser.getOrDefault(user, Set.of()));
         }
         mine.forEach(c -> c.ctx.closeSession(WsCloseStatus.NORMAL_CLOSURE, "ws.disconnected"));
+    }
+
+    /**
+     * Schließt alle Verbindungen mit 1012 (Service Restart), damit die Clients sich neu verbinden, und nimmt keine
+     * neuen mehr an. Wartet höchstens {@code maxWait}, bis die Clients den Close beantwortet haben.
+     */
+    public void closeAll(Duration maxWait) {
+        List<Conn> all;
+        sweeper.shutdownNow();
+        synchronized (this) {
+            closing = true;
+            all = List.copyOf(conns.values());
+        }
+        for (Conn c : all) {
+            try {
+                c.ctx.closeSession(WsCloseStatus.SERVICE_RESTART, "ws.restarting");
+            } catch (RuntimeException e) {
+                LOG.debug("Close beim Shutdown übersprungen: {}", e.toString());
+            }
+        }
+        long until = System.nanoTime() + maxWait.toNanos();
+        while (!conns.isEmpty() && System.nanoTime() < until) {
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     /** Die Räume mit mindestens einer Verbindung, für Tests und Diagnose. */
