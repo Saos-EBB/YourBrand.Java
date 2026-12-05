@@ -26,6 +26,7 @@ import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
 import yb.kernel.module.ModuleLoader;
 import yb.kernel.module.Ports;
+import yb.kernel.module.TenantInfo;
 import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
 import yb.kernel.web.WebRuntime;
@@ -66,6 +67,12 @@ public final class Kernel {
         return start(cfg, secrets, crypto, tenantDir, ServiceLoader.load(Module.class), JobSettings.DEFAULT);
     }
 
+    /** Mit vorgegebenen Modulen und Mandanten-Ordner (Tests über {@code yb.kernel.TestKernel}). */
+    static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir,
+                               Iterable<Module> found) {
+        return start(cfg, secrets, crypto, tenantDir, found, JobSettings.DEFAULT);
+    }
+
     /** Mit vorgegebenen Modulen und ohne Text-Overrides (für Tests). */
     public static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Iterable<Module> found) {
         return start(cfg, secrets, crypto, null, found, JobSettings.DEFAULT);
@@ -99,7 +106,7 @@ public final class Kernel {
             Settings settings = new Settings(db);
             GdprRegistry gdprHooks = new GdprRegistry(names);
             gdpr = gdprHooks.service(jobs, db, ws);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto, gdprHooks, gdpr, mail);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto, gdprHooks, gdpr, mail, tenantDir);
             gdprHooks.close();
             settings.start();
             events.start();
@@ -140,15 +147,17 @@ public final class Kernel {
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
                                              Events events, WebSockets ws, Texts texts, Settings settings, Crypto crypto,
-                                             GdprRegistry gdprHooks, GdprService gdpr, Mail mail) {
+                                             GdprRegistry gdprHooks, GdprService gdpr, Mail mail, Path tenantDir) {
         Path storageRoot = cfg.storage() == null ? null : Path.of(cfg.storage().path()).resolve(cfg.slug());
         Ports ports = new Ports();
         ports.provide("kernel", GdprService.class, gdpr);
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
+                TenantInfo tenant = new TenantInfo(cfg.slug(), cfg.texts().defaultLanguage(), cfg.texts().languages(),
+                        tenantDir == null ? null : tenantDir.resolve(m.name()));
                 m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto,
-                        gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name())));
+                        gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name()), tenant));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);

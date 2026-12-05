@@ -13,6 +13,7 @@
         <module>ports</module>
         <module>kernel</module>
         <module>mod-demo</module>
+        <module>mod-legal</module>
         <module>app</module>
     </modules>
 
@@ -55,6 +56,17 @@
                 <groupId>yb</groupId>
                 <artifactId>mod-demo</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>yb</groupId>
+                <artifactId>mod-legal</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>yb</groupId>
+                <artifactId>kernel</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
             </dependency>
             <dependency>
                 <groupId>gg.jte</groupId>
