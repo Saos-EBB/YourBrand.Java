@@ -77,6 +77,11 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void rejectsBadTrustedProxy() {
+        assertFails("http-bad-proxy.json", "Feld 'http.trustedProxies' Eintrag 1 ist keine IP-Adresse oder CIDR");
+    }
+
+    @Test
     void rejectsOriginWithoutHttps() {
         assertFails("http-bad-origin.json", "Feld 'http.allowedOrigins' Eintrag 'http://evil.example' muss");
     }
