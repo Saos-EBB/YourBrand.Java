@@ -10,7 +10,12 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 /**
  * Begrenzt den Request-Body jedes Requests auf {@code http.maxRequestBytes}, auch wenn Javalins globales
@@ -19,13 +24,16 @@ import java.io.IOException;
  */
 final class BodyLimitFilter implements Filter {
 
-    static final String LIMIT = "yb.bodyLimit";
-    static final String PROXIES = "yb.trustedProxies";
+    /** Zufällige Schlüssel, damit ein Modul die Attribute nicht per {@code ctx.attribute(...)} überschreiben kann. */
+    static final String LIMIT = "yb.bodyLimit." + UUID.randomUUID();
+    static final String PROXIES = "yb.trustedProxies." + UUID.randomUUID();
 
     /** Zähler und Grenze eines Requests. Ein Request läuft in einem Thread, kein Locking nötig. */
     static final class Limit {
         long max;
         long read;
+        /** Gesetzt, sobald mehr gelesen wurde als erlaubt. Ein Handler kann das Abbrechen nicht verschlucken. */
+        boolean exceeded;
 
         Limit(long max) {
             this.max = max;
@@ -59,10 +67,24 @@ final class BodyLimitFilter implements Filter {
                 }
                 return stream;
             }
+
+            @Override
+            public BufferedReader getReader() throws IOException {
+                Charset cs = StandardCharsets.UTF_8;
+                try {
+                    String enc = getCharacterEncoding();
+                    if (enc != null) {
+                        cs = Charset.forName(enc);
+                    }
+                } catch (IllegalArgumentException e) {
+                    // unbekannte Kodierung: UTF-8
+                }
+                return new BufferedReader(new InputStreamReader(getInputStream(), cs));
+            }
         }, res);
     }
 
-    private static final class Limited extends ServletInputStream {
+    static final class Limited extends ServletInputStream {
         private final ServletInputStream in;
         private final Limit limit;
 
@@ -74,6 +96,7 @@ final class BodyLimitFilter implements Filter {
         private void count(long n) {
             limit.read += n;
             if (limit.read > limit.max) {
+                limit.exceeded = true;
                 throw new ApiError(413, "http.too_large");
             }
         }

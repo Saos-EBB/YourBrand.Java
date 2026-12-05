@@ -52,16 +52,23 @@ public final class TrustedProxies {
         byte[] b = a.getAddress();
         int prefix = b.length * 8;
         if (slash >= 0) {
+            if (b.length == 4 && ip(s, slash).indexOf(':') >= 0) {
+                return null; // IPv4-mapped mit Prefix: die Prefix-Länge wäre mehrdeutig (96 + n)
+            }
             String p = s.substring(slash + 1);
             if (!PREFIX.matcher(p).matches()) {
                 return null;
             }
             prefix = Integer.parseInt(p);
-            if (prefix > b.length * 8) {
+            if (prefix == 0 || prefix > b.length * 8) { // /0 würde jeden Peer vertrauen
                 return null;
             }
         }
         return new Net(b, prefix);
+    }
+
+    private static String ip(String s, int slash) {
+        return s.substring(0, slash);
     }
 
     public boolean contains(InetAddress a) {

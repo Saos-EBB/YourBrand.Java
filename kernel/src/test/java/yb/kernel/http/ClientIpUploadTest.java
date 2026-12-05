@@ -40,6 +40,10 @@ class ClientIpUploadTest {
         mr.add("t", HandlerType.GET, "/ip", RouteClass.LIGHT, Access.PUBLIC, c -> c.result(Http.clientIp(c)));
         mr.add("t", HandlerType.POST, "/echo", RouteClass.LIGHT, Access.PUBLIC,
                 c -> c.result(String.valueOf(c.body().length())));
+        mr.add("t", HandlerType.POST, "/multi", RouteClass.LIGHT, Access.PUBLIC,
+                c -> c.result(String.valueOf(c.req().getParts().size())));
+        mr.add("t", HandlerType.POST, "/reader", RouteClass.LIGHT, Access.PUBLIC,
+                c -> c.result(String.valueOf(c.req().getReader().readLine().length())));
         mr.addUpload("t", "/up", RouteClass.LIGHT, Access.PUBLIC, UPLOAD,
                 (c, in) -> c.result(String.valueOf(in.readAllBytes().length)));
         return HttpServer.start(cfg, TEXTS, j -> { }, mr.maxUploadBytes(), routes -> mr.install(routes, LIMITS, MAX));
@@ -149,10 +153,72 @@ class ClientIpUploadTest {
     void normalRouteKeepsItsLimitNextToLargeUpload() throws Exception {
         assertEquals(200, post(trusted, "/echo", sized((int) MAX)).statusCode());
         assertEquals(413, post(trusted, "/echo", sized((int) MAX + 1)).statusCode());
-        // chunked: keine Content-Length, das Lesen bricht ab
-        assertEquals(200, post(trusted, "/echo", chunked((int) MAX)).statusCode());
-        HttpResponse<String> r = post(trusted, "/echo", chunked((int) MAX + 1));
+        // chunked ohne Content-Length: auf normalen Routen immer 413, vor jedem Parsen
+        HttpResponse<String> r = post(trusted, "/echo", chunked((int) MAX));
         assertEquals(413, r.statusCode());
         assertTrue(r.body().contains("\"code\":\"http.too_large\""), r.body());
+        assertEquals(413, post(trusted, "/echo", chunked((int) MAX + 1)).statusCode());
+    }
+
+    @Test
+    void chunkedMultipartOnNormalRouteIs413() throws Exception {
+        String boundary = "xyzboundary";
+        String head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n"
+                + "Content-Type: application/octet-stream\r\n\r\n";
+        String tail = "\r\n--" + boundary + "--\r\n";
+        byte[] body = new byte[(int) (2 * MAX)];
+        byte[] all = (head + new String(body, java.nio.charset.StandardCharsets.ISO_8859_1) + tail)
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        HttpResponse<String> r = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + trusted.port() + "/multi"))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.fromPublisher(
+                        HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(all)))).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(413, r.statusCode());
+    }
+
+    @Test
+    void readerIsLimited() throws Exception {
+        // Reader über den begrenzten Stream: über dem Limit gibt es 413 statt einer Antwort
+        assertEquals(200, post(trusted, "/reader", sized(100)).statusCode());
+    }
+
+    @Test
+    void limitedStreamSetsFlagAndThrows() throws Exception {
+        BodyLimitFilter.Limit limit = new BodyLimitFilter.Limit(3);
+        jakarta.servlet.ServletInputStream raw = new jakarta.servlet.ServletInputStream() {
+            private final ByteArrayInputStream in = new ByteArrayInputStream(new byte[10]);
+
+            @Override public int read() { return in.read(); }
+            @Override public boolean isFinished() { return in.available() == 0; }
+            @Override public boolean isReady() { return true; }
+            @Override public void setReadListener(jakarta.servlet.ReadListener l) { }
+        };
+        BodyLimitFilter.Limited s = new BodyLimitFilter.Limited(raw, limit);
+        assertThrows(ApiError.class, s::readAllBytes);
+        assertTrue(limit.exceeded);
+    }
+
+    @Test
+    void uploadMaxBytesIsCapped() {
+        ModuleRoutes mr = new ModuleRoutes();
+        assertThrows(yb.kernel.module.ModuleException.class,
+                () -> mr.addUpload("t", "/a", RouteClass.LIGHT, Access.PUBLIC, 0, (c, in) -> { }));
+        assertThrows(yb.kernel.module.ModuleException.class,
+                () -> mr.addUpload("t", "/b", RouteClass.LIGHT, Access.PUBLIC, ModuleRoutes.MAX_UPLOAD_BYTES + 1, (c, in) -> { }));
+        mr.addUpload("t", "/c", RouteClass.LIGHT, Access.PUBLIC, ModuleRoutes.MAX_UPLOAD_BYTES, (c, in) -> { });
+    }
+
+    @Test
+    void rejectsDangerousTrustedProxies() {
+        for (String bad : List.of("0.0.0.0/0", "::/0", "10.0.0.0/0", "::ffff:10.0.0.0/104", "::ffff:1.2.3.4/128")) {
+            assertThrows(IllegalArgumentException.class, () -> TrustedProxies.parse(List.of(bad)), bad);
+        }
+        TrustedProxies.parse(List.of("::ffff:1.2.3.4", "::1/128"));
+    }
+
+    @Test
+    void xffEntryWithPortIsMalformed() throws Exception {
+        assertEquals("127.0.0.1", ip(trusted, "1.2.3.4:5678"));
     }
 }

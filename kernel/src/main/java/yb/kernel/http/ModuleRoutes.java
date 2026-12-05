@@ -23,6 +23,8 @@ import java.util.concurrent.Semaphore;
  */
 public final class ModuleRoutes {
 
+    /** Obergrenze für das Limit einer Upload-Route: 4 GiB. */
+    public static final long MAX_UPLOAD_BYTES = 4L * 1024 * 1024 * 1024;
     public static final String HEALTH = "/health";
     /** Der WebSocket-Endpunkt des Kernels, siehe {@code WebSockets}. */
     public static final String WS = "/ws";
@@ -36,7 +38,7 @@ public final class ModuleRoutes {
     private String resolverModule;
     private volatile PrincipalResolver resolver;
     private boolean installed;
-    private volatile long maxRequestBytes = Long.MAX_VALUE;
+    private volatile long maxRequestBytes;
 
     public void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                     Handler handler) {
@@ -47,8 +49,9 @@ public final class ModuleRoutes {
     public void addUpload(String module, String path, RouteClass routeClass, Access access, long maxBytes,
                           UploadHandler handler) {
         Objects.requireNonNull(handler, "handler");
-        if (maxBytes < 1) {
-            throw new ModuleException("Modul '" + module + "': maxBytes muss mindestens 1 sein, ist " + maxBytes);
+        if (maxBytes < 1 || maxBytes > MAX_UPLOAD_BYTES) {
+            throw new ModuleException("Modul '" + module + "': maxBytes muss zwischen 1 und " + MAX_UPLOAD_BYTES
+                    + " liegen, ist " + maxBytes);
         }
         add(module, HandlerType.POST, path, routeClass, access, ctx -> handler.handle(ctx, ctx.bodyInputStream()),
                 maxBytes);
@@ -99,12 +102,10 @@ public final class ModuleRoutes {
         resolver = r;
     }
 
-    /** Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}. */
-    public void install(RoutesConfig config, TenantConfig.Limits limits) {
-        install(config, limits, Long.MAX_VALUE);
-    }
-
-    /** Wie oben. {@code maxRequestBytes}: Limit für Content-Length bei Routen ohne eigenes Upload-Limit. */
+    /**
+     * Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}.
+     * {@code maxRequestBytes}: Limit für Content-Length bei Routen ohne eigenes Upload-Limit.
+     */
     public void install(RoutesConfig config, TenantConfig.Limits limits, long maxRequestBytes) {
         this.maxRequestBytes = maxRequestBytes;
         List<Route> snapshot;
@@ -149,10 +150,14 @@ public final class ModuleRoutes {
     }
 
     private void handle(Route r, Context ctx) throws Exception {
+        checkBodySize(r, ctx);
         principal(ctx).ifPresent(p -> ctx.attribute(Http.PRINCIPAL, p));
         checkAccess(r.access(), Http.principal(ctx));
-        checkBodySize(r, ctx);
         r.handler().handle(ctx);
+        // Ein Handler kann den Abbruch des Streams fangen. Wurde das Limit überschritten, gilt trotzdem 413.
+        if (ctx.req().getAttribute(BodyLimitFilter.LIMIT) instanceof BodyLimitFilter.Limit l && l.exceeded) {
+            throw new ApiError(413, "http.too_large");
+        }
     }
 
     /**
@@ -169,7 +174,9 @@ public final class ModuleRoutes {
             if (limit instanceof BodyLimitFilter.Limit l) {
                 l.max = r.uploadMax();
             }
-        } else if (len > maxRequestBytes) {
+        } else if (len > maxRequestBytes
+                || (len < 0 && ctx.req().getHeader("Transfer-Encoding") != null)) {
+            // Chunked ohne Länge: Form- und Multipart-Parsing von Jetty läuft am Filter vorbei, also gar nicht erst.
             throw new ApiError(413, "http.too_large");
         }
     }

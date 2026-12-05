@@ -27,18 +27,20 @@ public final class Http {
     }
 
     /**
-     * Die IP des Clients als normalisierter Text (IPv6 komprimiert, IPv4-mapped als IPv4). Nie {@code ctx.ip()} benutzen.
+     * Die IP des Clients als normalisierter Text (IPv4 dotted, IPv6 in Javas Form von {@code getHostAddress}: acht Gruppen, ohne führende Nullen, nicht komprimiert, z. B. {@code 2001:db8:0:0:0:0:0:1}; IPv4-mapped als IPv4). Nie {@code ctx.ip()} benutzen.
      * <p>
      * {@code X-Forwarded-For} zählt nur, wenn die direkte Gegenstelle ein {@code http.trustedProxies}-Eintrag ist.
      * Dann läuft der Header (mehrere Header-Zeilen zusammengefasst) von rechts nach links, und der erste Eintrag,
      * der kein vertrauenswürdiger Proxy ist, gewinnt. Sind alle vertrauenswürdig, gilt der linkeste. Ein kaputter
      * Eintrag (kein IP-Literal, leer) beendet den Lauf, es gilt der letzte vertrauenswürdige Hop (rechts davon),
-     * sonst die direkte Gegenstelle. Es gibt nie DNS, nur Literale werden geparst. Ist auch die Gegenstelle kein
-     * Literal, kommt ihr Text unverändert zurück.
+     * sonst die direkte Gegenstelle. Es gibt nie DNS, nur Literale werden geparst. Ein Eintrag mit Port
+     * ({@code 1.2.3.4:5678}) zählt als kaputt, der Lauf endet dort (sicher). Die Gegenstelle wird normalisiert (eine
+     * Zone wie {@code %eth0} wird abgeschnitten), ist sie kein Literal, kommt ihr Text unverändert zurück.
      */
     public static String clientIp(Context ctx) {
         String remote = ctx.req().getRemoteAddr();
-        InetAddress peer = TrustedProxies.parseIp(remote);
+        int zone = remote.indexOf('%');
+        InetAddress peer = TrustedProxies.parseIp(zone < 0 ? remote : remote.substring(0, zone));
         Object attr = ctx.req().getAttribute(BodyLimitFilter.PROXIES);
         TrustedProxies proxies = attr instanceof TrustedProxies t ? t : TrustedProxies.NONE;
         if (peer == null) {

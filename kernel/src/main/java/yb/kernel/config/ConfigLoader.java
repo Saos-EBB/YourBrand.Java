@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
+import yb.kernel.http.TrustedProxies;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -118,7 +119,7 @@ public final class ConfigLoader {
             checkOriginPort(path, origin);
         }
         try {
-            yb.kernel.http.TrustedProxies.parse(cfg.http().trustedProxies());
+            TrustedProxies.parse(cfg.http().trustedProxies());
         } catch (IllegalArgumentException e) {
             fail(path, "http.trustedProxies", e.getMessage());
         }
