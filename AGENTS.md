@@ -28,6 +28,7 @@ kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + en
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 mod-legal/             yb.mod.legal – Dokumente (terms/privacy/imprint, versioniert), Einwilligungen (nur anhängen), Seiten /legal/*
+mod-auth/              yb.mod.auth – Konten: Registrierung, E-Mail-Bestätigung, Setup-Token (Login/Sessions folgen), Argon2id, Leak-Prüfung
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
@@ -228,6 +229,26 @@ ctx.route(HandlerType.POST, "/demo/greet", RouteClass.NORMAL, Access.PUBLIC, c -
 - Prod nutzt vorübersetzte Templates (`jte-maven-plugin`, im Modul-POM `<plugin>` ohne Version eintragen). Dev: `"http": {"devTemplates": true}` lädt `kernel/src/main/jte` und `mod-<name>/src/main/jte` aus dem Arbeitsordner (Repo-Root) neu, braucht das JDK und ist **nur im Mandanten `dev` erlaubt** (jeder andere Slug ist ein Startfehler der Config). Die übersetzten Klassen liegen in einem Temp-Ordner des Systems, den ein Shutdown-Hook rekursiv löscht.
 - `/` (Startseite) und `/static/…` gehören dem Kernel und sind für Module reserviert. Die Startseite läuft wie eine Modul-Route durch den LoadGuard (LIGHT) und den Resolver. Fehlerseiten rufen den Resolver nie auf (unbekannte Pfade, 429, 503 zeigen nur die öffentliche Navigation), sie nutzen nur einen schon gesetzten Principal.
 - `ctx.nav`-Pfade: `^/([A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*)?$`, ohne `//`, `.` und `..`.
+
+## Modul auth
+
+Konten (PR A: Registrierung). `requires()` ist `legal`, `dbUses` sind `legal.record_consent(uuid, text[])` und `legal.current_versions()`. Braucht `mail` in `tenant.json` und mindestens einen Eintrag in `http.allowedOrigins` (der erste ist die Basis der Links in Mails).
+
+```json
+"auth": { "argon2": { "memoryKiB": 19456, "iterations": 2, "parallelism": 1 },
+          "leakCheck": true, "leakCheckUrl": "https://api.pwnedpasswords.com/range/", "maxParallelHashes": 4 }
+```
+
+- **Argon2:** nur die OWASP-Paare memoryKiB/iterations 47104/1, 19456/2, 12288/3, 9216/4, 7168/5 mit `parallelism` 1, sonst Startfehler. `maxParallelHashes` 1 bis 64: eine Semaphore um jeden Hash, voll gibt 503 `http.overloaded`.
+- **Leak-Prüfung:** HIBP-Range (k-Anonymity, `Add-Padding: true`, Timeout 2 s). Treffer ergibt 400 `auth.password_pwned`. Fehler und Timeout: **fail-open** mit WARN (ohne Passwort).
+- **Routen:** `GET/POST /register` (Felder `handle`, `email`, `password`, `consent=on`, optional `setup`), `GET /verify?token=` (nur Formular), `POST /verify` (ändert den Zustand).
+- **Codes:** 400 `auth.consent_required`, `auth.handle_invalid`, `auth.email_invalid`, `auth.password_invalid`, `auth.password_pwned`, `auth.setup_invalid`, `auth.token_invalid`; 409 `auth.handle_taken`; 429 `auth.rate_limited` (5 pro IP und Stunde, zählt jeden Versuch). Prüfreihenfolge: Rate-Limit, Consent, Handle, E-Mail, Passwort, Setup, Leak, Handle vergeben, E-Mail vergeben.
+- **E-Mail schon vergeben:** gleiche 200-Antwort, gleiche Argon2-Kosten (Hash wird immer berechnet, wenige ms DB-Unterschied bleiben), der Inhaber bekommt "Du hast schon ein Konto" (höchstens eine Mail pro Adresse und Stunde, weitere Versuche überspringen sie still).
+- **Handles:** reservierte Namen stehen in `mod-auth/src/main/java/yb/mod/auth/Handles.java` (ohne Groß/Klein, dazu alles mit Präfix `deleted_`).
+- **Aufräumen und Limits:** Job `auth.purge_unverified` (stündlich) löscht Konten ohne `verified_at` nach 48 h (kein Mail-Squatting). IPv6-Clients zählen im Rate-Limit pro /64. Beim Start ist es ein Fehler, wenn `maxParallelHashes * memoryKiB` mehr als den halben Heap braucht oder `mail` fehlt. Ohne `http.trustedProxies` (außer Mandant `dev`) warnt der Start. Die Rolle `auth` darf auf `auth.users` nur `verified_at`, `handle`, `email_enc`, `email_hash`, `deleted_at` ändern, nie `role`.
+- **Tokens:** 32 Bytes SecureRandom, Base64url, in der DB nur SHA-256 der Rohbytes (nur die kanonische Schreibweise gilt). Verify 24 h, Setup 1 h, einmalig. Ohne Owner legt der Start ein Setup-Token an und loggt `…/register?setup=<token>` einmal auf WARN (Logger `yb.mod.auth.setup`). Mit gültigem Token wird der neue User `owner`, höchstens einer (partieller Unique-Index).
+- **Daten:** E-Mail AES-GCM (AAD `auth.users.email_enc:<id>`) plus Such-Hash (Kontext `auth.users.email`, `strip().toLowerCase(Locale.ROOT)`). Mails über Job `auth.mail`, dessen Daten Adresse und Link verschlüsselt tragen.
+- **DSGVO:** Export (Handle, E-Mail, Rolle, `created_at`, `verified_at`), Löschen als Grabstein (Handle `deleted_<letzte 8 Hex der UUID>`, E-Mail NULL, Credentials, Geräte, Sessions, Tokens weg, `deleted_at` gesetzt).
 
 ## Rechtliches (Modul legal)
 

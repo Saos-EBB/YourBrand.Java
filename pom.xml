@@ -14,6 +14,7 @@
         <module>kernel</module>
         <module>mod-demo</module>
         <module>mod-legal</module>
+        <module>mod-auth</module>
         <module>app</module>
     </modules>
 
@@ -29,6 +30,7 @@
         <postgresql.version>42.7.15</postgresql.version>
         <db-scheduler.version>17.3.0</db-scheduler.version>
         <caffeine.version>3.3.1</caffeine.version>
+        <password4j.version>1.8.4</password4j.version>
         <logback.version>1.6.8</logback.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <junit.version>6.1.3</junit.version>
@@ -61,6 +63,16 @@
                 <groupId>yb</groupId>
                 <artifactId>mod-legal</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>yb</groupId>
+                <artifactId>mod-auth</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.password4j</groupId>
+                <artifactId>password4j</artifactId>
+                <version>${password4j.version}</version>
             </dependency>
             <dependency>
                 <groupId>yb</groupId>

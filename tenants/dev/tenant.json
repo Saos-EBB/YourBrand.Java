@@ -9,8 +9,9 @@
   "mail": { "type": "log", "from": "noreply@localhost" },
   "storage": { "type": "local", "path": "data/storage" },
   "theme": { "primary": "#0b5cad", "bg": "#ffffff", "text": "#1a1a1a" },
-  "modules": ["demo", "legal"],
+  "modules": ["demo", "legal", "auth"],
   "config": {
-    "demo": { "greeting": "servus" }
+    "demo": { "greeting": "servus" },
+    "auth": { "leakCheck": true }
   }
 }
