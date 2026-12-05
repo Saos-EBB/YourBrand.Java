@@ -10,6 +10,7 @@ import yb.kernel.http.ApiError;
 import yb.kernel.http.Http;
 import yb.kernel.http.RouteClass;
 import yb.kernel.jobs.OneTimeJob;
+import yb.kernel.jobs.RecurringJob;
 import yb.kernel.mail.MailMessage;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
@@ -56,13 +57,22 @@ public final class AuthModule implements Module {
         String origin = ctx.tenant().origin()
                 .orElseThrow(() -> new ModuleException("Modul auth braucht mindestens einen Eintrag in http.allowedOrigins"));
         String lang = ctx.tenant().defaultLanguage();
+        cfg.checkHeap(Runtime.getRuntime().maxMemory());
+        // Fehlt der mail-Block, soll der Start scheitern und nicht ein Job endlos wiederholt werden.
+        ctx.mail();
+        if (proxyWarningNeeded(ctx.tenant().slug(), ctx.tenant().trustedProxies())) {
+            LoggerFactory.getLogger(AuthModule.class).warn("http.trustedProxies ist leer: Hinter einem Reverse-Proxy sähen "
+                    + "alle User dieselbe IP und teilten sich das Rate-Limit der Registrierung");
+        }
         Passwords passwords = new Passwords(cfg);
         LeakCheck leak = new LeakCheck(cfg.leakCheck(), cfg.leakCheckUrl());
         Limiter registerLimit = new Limiter(REGISTER_PER_HOUR, Duration.ofHours(1));
-        Accounts accounts = new Accounts(ctx, lang);
+        Accounts accounts = new Accounts(ctx, lang, new Limiter(1, Duration.ofHours(1)));
 
         // Mails nur aus Jobs: hängt an der tx der Registrierung, ein Versandfehler blockiert nichts.
         ctx.job(new OneTimeJob<>("auth.mail", MailJob.class, (d, c) -> sendMail(ctx, d)));
+        // Unbestätigte Konten verfallen nach 48 h: sonst ließe sich mit fremden Adressen Mail-Squatting betreiben.
+        ctx.job(RecurringJob.every("auth.purge_unverified", Duration.ofHours(1), Accounts::purgeUnverified));
         ctx.gdpr(new AuthGdpr(ctx.crypto()));
 
         ctx.route(HandlerType.GET, "/register", RouteClass.NORMAL, Access.PUBLIC, c -> {
@@ -92,7 +102,7 @@ public final class AuthModule implements Module {
 
     private void register(Context c, Accounts accounts, Passwords passwords, LeakCheck leak, Limiter limiter,
                           String origin, Crypto crypto) {
-        if (!limiter.tryAcquire(Http.clientIp(c))) {
+        if (!limiter.tryAcquire(Limiter.ipKey(Http.clientIp(c)))) {
             throw new ApiError(429, "auth.rate_limited");
         }
         if (!"on".equals(c.formParam("consent"))) {
@@ -146,5 +156,10 @@ public final class AuthModule implements Module {
             default -> throw new IllegalStateException("unbekannte Mail-Art " + d.kind());
         };
         ctx.mail().send(m);
+    }
+
+    /** Ohne trustedProxies sieht der Kernel nur die Proxy-IP: alle User teilten sich ein Limit (außer im Mandanten dev). */
+    static boolean proxyWarningNeeded(String slug, java.util.List<String> trustedProxies) {
+        return trustedProxies.isEmpty() && !"dev".equals(slug);
     }
 }

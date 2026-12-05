@@ -15,6 +15,7 @@ public final class TenantInfo {
     private final List<String> languages;
     private final Path moduleDir;
     private final String origin;
+    private final List<String> trustedProxies;
 
     /** {@code moduleDir} darf null sein (Tests ohne Ordner). Wird nur vom Kernel erzeugt. */
     public TenantInfo(String slug, String defaultLanguage, List<String> languages, Path moduleDir) {
@@ -23,6 +24,13 @@ public final class TenantInfo {
 
     /** Mit dem öffentlichen Origin (erster Eintrag aus {@code http.allowedOrigins}), {@code origin} darf null sein. */
     public TenantInfo(String slug, String defaultLanguage, List<String> languages, Path moduleDir, String origin) {
+        this(slug, defaultLanguage, languages, moduleDir, origin, List.of());
+    }
+
+    /** Zusätzlich mit {@code http.trustedProxies} (nur zur Information, z. B. für Warnungen beim Start). */
+    public TenantInfo(String slug, String defaultLanguage, List<String> languages, Path moduleDir, String origin,
+                      List<String> trustedProxies) {
+        this.trustedProxies = List.copyOf(trustedProxies);
         this.origin = origin;
         this.slug = slug;
         this.defaultLanguage = defaultLanguage;
@@ -53,5 +61,10 @@ public final class TenantInfo {
             return Optional.empty();
         }
         return Optional.of(origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin);
+    }
+
+    /** Die Einträge aus {@code http.trustedProxies}, leer wenn keine konfiguriert sind. */
+    public List<String> trustedProxies() {
+        return trustedProxies;
     }
 }

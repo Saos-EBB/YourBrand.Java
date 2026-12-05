@@ -92,6 +92,10 @@ class AuthRegisterTest extends PostgresTest {
     }
 
     private void start(JsonNode auth) {
+        start(auth, new TenantConfig.Mail("log", "noreply@localhost"), List.of("127.0.0.1"));
+    }
+
+    private void start(JsonNode auth, TenantConfig.Mail mail, List<String> proxies) {
         // Slug dev: nur dort ist LogMail erlaubt.
         TenantConfig base = tenant("dev", List.of("legal", "auth"));
         Map<String, JsonNode> cfg = new LinkedHashMap<>();
@@ -99,9 +103,8 @@ class AuthRegisterTest extends PostgresTest {
             cfg.put("auth", auth);
         }
         TenantConfig t = new TenantConfig(base.slug(), base.name(),
-                new TenantConfig.Http(0, 1024 * 1024, base.http().limits(), List.of(ORIGIN), List.of("127.0.0.1")),
-                base.db(), base.jobs(), base.ws(), base.texts(), base.modules(), cfg,
-                new TenantConfig.Mail("log", "noreply@localhost"), null);
+                new TenantConfig.Http(0, 1024 * 1024, base.http().limits(), List.of(ORIGIN), proxies),
+                base.db(), base.jobs(), base.ws(), base.texts(), base.modules(), cfg, mail, null);
         kernel = TestKernel.start(t, secrets(), crypto(), null, List.<Module>of(new StubLegal(), new AuthModule()));
     }
 
@@ -343,22 +346,14 @@ class AuthRegisterTest extends PostgresTest {
     }
 
     @Test
-    void duplicatePathCostsAboutAsMuchAsNewRegistration() throws Exception {
+    void newAndDuplicatePathsHashExactlyOnce() throws Exception {
         start("{\"leakCheck\":false}");
-        register("warm_", "warm@example.org");
-        long newTotal = 0;
-        long dupTotal = 0;
-        int n = 5;
-        for (int i = 0; i < n; i++) {
-            long t = System.nanoTime();
-            register("tim_" + i, "tim" + i + "@example.org");
-            newTotal += System.nanoTime() - t;
-            t = System.nanoTime();
-            register("tom_" + i, "tim" + i + "@example.org");
-            dupTotal += System.nanoTime() - t;
-        }
-        double ratio = (double) dupTotal / newTotal;
-        assertTrue(ratio > 0.5 && ratio < 1.5, "Dauer Duplikat/neu = " + ratio);
+        long before = Passwords.HASH_CALLS.get();
+        assertEquals(200, register("once_a", "once@example.org").statusCode());
+        assertEquals(1, Passwords.HASH_CALLS.get() - before, "neue Registrierung");
+        before = Passwords.HASH_CALLS.get();
+        assertEquals(200, register("once_b", "ONCE@example.org").statusCode());
+        assertEquals(1, Passwords.HASH_CALLS.get() - before, "doppelte E-Mail");
     }
 
     @Test
@@ -377,25 +372,203 @@ class AuthRegisterTest extends PostgresTest {
     @Test
     void parallelHashLimitGives503() throws Exception {
         start("{\"leakCheck\":false,\"maxParallelHashes\":1}");
-        List<Thread> ts = new ArrayList<>();
-        AtomicInteger busy = new AtomicInteger();
-        AtomicInteger ok = new AtomicInteger();
-        for (int i = 0; i < 8; i++) {
-            int k = i;
-            ts.add(Thread.startVirtualThread(() -> {
+        java.util.concurrent.CountDownLatch inHash = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Passwords.hashHook = () -> {
+            inHash.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            AtomicInteger first = new AtomicInteger();
+            Thread t = Thread.startVirtualThread(() -> {
                 try {
-                    int s = post("/register", form("par_" + k, "par" + k + "@example.org", PW), freshIp()).statusCode();
-                    (s == 503 ? busy : ok).incrementAndGet();
+                    first.set(post("/register", form("par_a", "para@example.org", PW), freshIp()).statusCode());
                 } catch (Exception e) {
                     throw new RuntimeException(e);
                 }
-            }));
-        }
-        for (Thread t : ts) {
+            });
+            assertTrue(inHash.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            // Die einzige Erlaubnis ist belegt: der zweite Request bekommt 503.
+            HttpResponse<String> busy = post("/register", form("par_b", "parb@example.org", PW), freshIp());
+            assertEquals(503, busy.statusCode());
+            assertEquals("http.overloaded", code(busy));
+            release.countDown();
             t.join();
+            assertEquals(200, first.get());
+        } finally {
+            Passwords.hashHook = null;
+            release.countDown();
         }
-        assertTrue(ok.get() >= 1);
-        assertEquals(8, ok.get() + busy.get());
+    }
+
+    @Test
+    void parallelSameEmailBehavesLikeSequential() throws Exception {
+        start("{\"leakCheck\":false}");
+        int[] st = raceBoth(form("race_a", "race@example.org", PW), form("race_b", "race@example.org", PW));
+        assertEquals(200, st[0]);
+        assertEquals(200, st[1]);
+        assertEquals("1", one("SELECT count(*) FROM auth.users"));
+        List<String> all = mailBodies("race@example.org", 2);
+        assertTrue(all.stream().anyMatch(m -> m.contains("token=")), all.toString());
+        assertTrue(all.stream().anyMatch(m -> m.contains("Betreff: Du hast schon ein Konto")), all.toString());
+    }
+
+    @Test
+    void parallelSameHandleGives200And409() throws Exception {
+        start("{\"leakCheck\":false}");
+        int[] st = raceBoth(form("same_h", "h1@example.org", PW), form("SAME_H", "h2@example.org", PW));
+        assertEquals(List.of(200, 409), java.util.stream.IntStream.of(st).sorted().boxed().toList());
+        assertEquals("1", one("SELECT count(*) FROM auth.users"));
+    }
+
+    /** Beide Requests rechnen den Hash erst fertig (Barriere) und starten dann ihre tx fast gleichzeitig. */
+    private int[] raceBoth(Map<String, String> a, Map<String, String> b) throws Exception {
+        java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
+        Passwords.hashHook = () -> {
+            try {
+                barrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        };
+        try {
+            int[] st = new int[2];
+            Thread t1 = Thread.startVirtualThread(() -> st[0] = status(a));
+            Thread t2 = Thread.startVirtualThread(() -> st[1] = status(b));
+            t1.join();
+            t2.join();
+            return st;
+        } finally {
+            Passwords.hashHook = null;
+        }
+    }
+
+    private int status(Map<String, String> f) {
+        try {
+            return post("/register", f, freshIp()).statusCode();
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Test
+    void existsMailIsLimitedPerAddress() throws Exception {
+        start("{\"leakCheck\":false}");
+        register("lim_a", "limit@example.org");
+        mailBodies("limit@example.org", 1);
+        HttpResponse<String> r1 = register("lim_b", "limit@example.org");
+        HttpResponse<String> r2 = register("lim_c", "limit@example.org");
+        HttpResponse<String> r3 = register("lim_d", "limit@example.org");
+        assertEquals(200, r1.statusCode());
+        assertEquals(r1.body().replaceAll("(?s)<head.*?</head>", ""), r3.body().replaceAll("(?s)<head.*?</head>", ""));
+        assertEquals(200, r2.statusCode());
+        // Eine Kontroll-Mail an eine andere Adresse zeigt, dass die Jobs der drei Versuche durch sind.
+        register("lim_e", "control@example.org");
+        mailBodies("control@example.org", 1);
+        assertEquals(2, mailBodies("limit@example.org", 2).size());
+    }
+
+    @Test
+    void ipv6LimiterKeysUseThe64Prefix() throws Exception {
+        assertEquals(Limiter.ipKey("2001:db8:1:2:0:0:0:1"), Limiter.ipKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd"));
+        assertNotEquals(Limiter.ipKey("2001:db8:1:2:0:0:0:1"), Limiter.ipKey("2001:db8:1:3:0:0:0:1"));
+        assertEquals("10.1.2.3", Limiter.ipKey("10.1.2.3"));
+        start("{\"leakCheck\":false}");
+        for (int i = 0; i < 5; i++) {
+            assertEquals(400, post("/register", form("x", "y", "z"), "2001:db8:7:7:0:0:0:" + (i + 1)).statusCode());
+        }
+        assertEquals(429, post("/register", form("x", "y", "z"), "2001:db8:7:7:9:9:9:9").statusCode());
+        assertEquals(400, post("/register", form("x", "y", "z"), "2001:db8:7:8:0:0:0:1").statusCode());
+    }
+
+    @Test
+    void missingMailBlockIsStartError() throws Exception {
+        ModuleException e = assertThrows(ModuleException.class,
+                () -> start(JSON.readTree("{\"leakCheck\":false}"), null, List.of("127.0.0.1")));
+        assertTrue(e.getMessage().contains("mail"), e.getMessage());
+    }
+
+    @Test
+    void proxyWarningRules() throws Exception {
+        assertTrue(AuthModule.proxyWarningNeeded("prod", List.of()));
+        assertFalse(AuthModule.proxyWarningNeeded("prod", List.of("10.0.0.0/8")));
+        assertFalse(AuthModule.proxyWarningNeeded("dev", List.of()));
+        // Mandant dev ohne Proxys startet ohne diese WARN.
+        ListAppender<ILoggingEvent> logs = attach("yb.mod.auth.AuthModule");
+        try {
+            start(JSON.readTree("{\"leakCheck\":false}"), new TenantConfig.Mail("log", "noreply@localhost"), List.of());
+            assertTrue(logs.list.isEmpty());
+        } finally {
+            detach("yb.mod.auth.AuthModule", logs);
+        }
+    }
+
+    @Test
+    void heapGuardIsStartError() throws Exception {
+        AuthConfig c = AuthConfig.parse(JSON.readTree("{\"maxParallelHashes\":4}"));
+        c.checkHeap(Runtime.getRuntime().maxMemory());
+        long need = 4L * 19456 * 1024;
+        c.checkHeap(need * 2);
+        assertThrows(ModuleException.class, () -> c.checkHeap(need * 2 - 1));
+    }
+
+    @Test
+    void unverifiedAccountsExpireAfter48Hours() throws Exception {
+        start("{\"leakCheck\":false}");
+        register("old_u", "old@example.org");
+        register("new_u", "new@example.org");
+        register("ver_u", "ver@example.org");
+        post("/verify", Map.of("token", verifyToken(mailBodies("ver@example.org", 1).getFirst())), freshIp());
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("UPDATE auth.users SET created_at = now() - interval '49 hours' WHERE handle IN ('old_u', 'ver_u')");
+            s.execute("UPDATE auth.users SET created_at = now() - interval '47 hours' WHERE handle = 'new_u'");
+        }
+        try (Connection c = module("auth")) {
+            c.setAutoCommit(false);
+            Accounts.purgeUnverified(c);
+            c.commit();
+        }
+        assertEquals("2", one("SELECT count(*) FROM auth.users"));
+        assertNull(one("SELECT 1 FROM auth.users WHERE handle = 'old_u'"));
+        assertEquals("2", one("SELECT count(*) FROM auth.credentials"));
+    }
+
+    @Test
+    void roleCannotBeUpdatedByModuleRole() throws Exception {
+        start("{\"leakCheck\":false}");
+        register("priv_u", "priv@example.org");
+        try (Connection c = module("auth"); Statement s = c.createStatement()) {
+            assertThrows(java.sql.SQLException.class, () -> s.execute("UPDATE auth.users SET role = 'owner'"));
+        }
+        try (Connection c = module("auth"); Statement s = c.createStatement()) {
+            assertThrows(java.sql.SQLException.class, () -> s.execute("UPDATE auth.users SET banned_until = 'infinity'"));
+        }
+    }
+
+    @Test
+    void nonCanonicalTokensAreInvalid() throws Exception {
+        String t = Tokens.generate();
+        byte[] canonical = MessageDigest.getInstance("SHA-256").digest(java.util.Base64.getUrlDecoder().decode(t));
+        assertTrue(java.util.Arrays.equals(Tokens.hash(t), canonical));
+        // Padding und gekippte Endbits dekodieren evtl. zum selben Rohwert, sind aber nicht kanonisch.
+        assertFalse(java.util.Arrays.equals(Tokens.hash(t + "="), canonical));
+        char last = t.charAt(t.length() - 1);
+        // Das letzte Zeichen trägt nur 4 nutzbare Bits: Varianten mit gleichen oberen Bits dekodieren gleich.
+        String variant = null;
+        for (char c : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".toCharArray()) {
+            String cand = t.substring(0, t.length() - 1) + c;
+            if (c != last && java.util.Arrays.equals(java.util.Base64.getUrlDecoder().decode(cand), java.util.Base64.getUrlDecoder().decode(t))) {
+                variant = cand;
+                break;
+            }
+        }
+        if (variant != null) {
+            assertFalse(java.util.Arrays.equals(Tokens.hash(variant), canonical));
+        }
     }
 
     // ---- Leak-Prüfung ----
@@ -554,7 +727,7 @@ class AuthRegisterTest extends PostgresTest {
         kernel.stop();
         setupLog.list.clear();
         start("{\"leakCheck\":false}");
-        Thread.sleep(300);
+        // start() ist synchron: Ein Setup-Log wäre schon da.
         assertTrue(setupLog.list.isEmpty());
     }
 

@@ -17,6 +17,25 @@ final class Limiter {
         this.counts = Caffeine.newBuilder().expireAfterWrite(window).maximumSize(100_000).build();
     }
 
+    /**
+     * Schlüssel für eine Client-IP: IPv4 unverändert, IPv6 auf das /64-Präfix (ein Anschluss hat meist ein ganzes /64,
+     * sonst umgeht man das Limit mit einer anderen Adresse aus demselben Netz). Kein DNS, nur Literale.
+     */
+    static String ipKey(String ip) {
+        if (ip == null || ip.indexOf(':') < 0) {
+            return ip;
+        }
+        try {
+            byte[] b = java.net.InetAddress.getByName(ip).getAddress();
+            if (b.length != 16) {
+                return ip;
+            }
+            return java.util.HexFormat.of().formatHex(b, 0, 8) + "::/64";
+        } catch (java.net.UnknownHostException | RuntimeException e) {
+            return ip;
+        }
+    }
+
     /** Zählt den Versuch und sagt, ob er noch erlaubt ist. */
     boolean tryAcquire(String key) {
         return counts.get(key, k -> new AtomicInteger()).incrementAndGet() <= max;

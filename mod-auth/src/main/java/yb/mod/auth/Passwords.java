@@ -14,6 +14,11 @@ final class Passwords {
 
     private static final long WAIT_MS = 250;
 
+    /** Zählt jeden Argon2-Hash (für Tests: Neu und Duplikat rechnen je genau einmal). */
+    static final java.util.concurrent.atomic.AtomicLong HASH_CALLS = new java.util.concurrent.atomic.AtomicLong();
+    /** Nur Tests: läuft nach dem Zähler im Hash, mit gehaltener Semaphore. */
+    static volatile Runnable hashHook;
+
     private final Argon2Function fn;
     private final Semaphore permits;
 
@@ -26,6 +31,11 @@ final class Passwords {
     byte[] hash(String password) {
         acquire();
         try {
+            HASH_CALLS.incrementAndGet();
+            Runnable hook = hashHook;
+            if (hook != null) {
+                hook.run();
+            }
             return Password.hash(password).addRandomSalt(16).with(fn).getResult().getBytes(StandardCharsets.UTF_8);
         } finally {
             permits.release();

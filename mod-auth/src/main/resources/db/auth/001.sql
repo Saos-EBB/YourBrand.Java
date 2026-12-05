@@ -59,5 +59,8 @@ CREATE TABLE tokens (
 );
 CREATE INDEX tokens_user_id_idx ON tokens (user_id);
 
-GRANT SELECT, INSERT, UPDATE ON users TO auth;
+-- Least Privilege: kein UPDATE auf role und banned_until (Pfade dafür kommen später als schmale Funktionen).
+-- DELETE nur für den Job auth.purge_unverified.
+GRANT SELECT, INSERT, DELETE ON users TO auth;
+GRANT UPDATE (verified_at, handle, email_enc, email_hash, deleted_at) ON users TO auth;
 GRANT SELECT, INSERT, UPDATE, DELETE ON credentials, devices, sessions, tokens TO auth;

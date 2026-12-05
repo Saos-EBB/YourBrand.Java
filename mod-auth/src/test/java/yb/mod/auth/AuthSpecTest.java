@@ -274,7 +274,7 @@ class AuthSpecTest extends PostgresTest {
     }
 
     private String awaitMail(Predicate<String> p) throws Exception {
-        long end = System.nanoTime() + 30_000_000_000L;
+        long end = System.nanoTime() + 15_000_000_000L;
         while (System.nanoTime() < end) {
             for (String m : mails()) {
                 if (p.test(m)) {

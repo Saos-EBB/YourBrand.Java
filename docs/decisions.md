@@ -7,7 +7,19 @@
 
 **Leak-Prüfung ist fail-open.** Fällt die HIBP-Range-API aus (Timeout 2 s, Fehler, Nicht-200), geht die Registrierung durch, mit WARN ohne Passwort und ohne Hash. Ein Ausfall eines Fremddienstes soll keine Registrierung blockieren, die Prüfung ist eine Zusatzhürde. Nur der 5-stellige SHA-1-Prefix verlässt den Server, die Anfrage trägt `Add-Padding: true`.
 
-**Doppelte E-Mail: gleiche Antwort, gleiche Kosten.** Der Argon2-Hash wird immer vor der Entscheidung berechnet. Der Inhaber bekommt "Du hast schon ein Konto". Handles dürfen als vergeben gemeldet werden (öffentlich).
+**Doppelte E-Mail: gleiche Antwort, gleiche Argon2-Kosten.** Wenige ms DB-Unterschied bleiben. Der Argon2-Hash wird immer vor der Entscheidung berechnet. Der Inhaber bekommt "Du hast schon ein Konto". Handles dürfen als vergeben gemeldet werden (öffentlich).
+
+**Unbestätigte Konten verfallen.** Der Job `auth.purge_unverified` löscht stündlich Konten ohne `verified_at`, die älter als 48 h sind (Cascade auf Tokens und Credentials). Ohne das könnte jemand fremde Adressen mit Konten belegen (Squatting). Grabsteine bleiben.
+
+**Mail "Du hast schon ein Konto": höchstens eine pro Adresse und Stunde.** Sonst ließe sich ein Postfach über viele IPs fluten. Weitere Versuche geben dieselbe Antwort und verschicken still nichts. Auch der Verlierer eines parallelen Rennens um dieselbe Adresse plant diese Mail in einer neuen tx.
+
+**Limiter sind pro JVM und können verdrängt werden.** Caffeine hat `maximumSize` 100000. Bei einer Flut verschiedener Schlüssel fliegen alte Zähler raus, das Limit wird dann schwächer, nie strenger. Mehrere JVMs zählen getrennt. Ein globales Registrierungslimit gibt es bewusst nicht, es erlaubte jedem, alle auszusperren.
+
+**IPv6 zählt pro /64.** Ein Anschluss hat meist ein ganzes /64. Pro Adresse zu zählen wäre trivial zu umgehen. IPv4 und IPv4-mapped zählen pro Adresse.
+
+**Tokens stehen in Access-Logs von Proxys.** Verify- und Setup-Links tragen das Token in der URL (`?token=`, `?setup=`). Reverse-Proxy- und Server-Logs sehen es also. Gemildert durch Einmaligkeit, kurze Laufzeit (Setup 1 h, Verify 24 h) und die Regel, dass GET nichts ändert. Proxy-Logs sollten Query-Strings dieser Pfade nicht aufbewahren.
+
+**Least Privilege auf `auth.users`.** Die Rolle `auth` darf nur bestimmte Spalten ändern (`verified_at`, `handle`, `email_enc`, `email_hash`, `deleted_at`), nie `role` oder `banned_until`. Rollen- und Sperr-Änderungen bekommen später schmale Pfade. Beim Start prüft `auth` außerdem, dass alle gleichzeitigen Hashes höchstens den halben Heap belegen.
 
 **Mail-Job verschlüsselt Adresse und Link.** Job-Daten stehen als JSON in `kernel.scheduled_tasks`. Deshalb liegt dort nur ein AES-GCM-Blob (AAD `auth.mail.payload:<id>`), kein Klartext von Adresse oder Token-Link. Der Kernel reicht dafür den ersten Eintrag aus `http.allowedOrigins` über `TenantInfo.origin()` an die Module (Link-Basis).
 

@@ -156,7 +156,8 @@ public final class Kernel {
             try {
                 TenantInfo tenant = new TenantInfo(cfg.slug(), cfg.texts().defaultLanguage(), cfg.texts().languages(),
                         tenantDir == null ? null : tenantDir.resolve(m.name()),
-                        cfg.http().allowedOrigins().isEmpty() ? null : cfg.http().allowedOrigins().get(0));
+                        cfg.http().allowedOrigins().isEmpty() ? null : cfg.http().allowedOrigins().get(0),
+                        cfg.http().trustedProxies());
                 m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto,
                         gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name()), tenant));
             } catch (RuntimeException e) {

@@ -19,10 +19,26 @@ final class Accounts {
 
     private final ModuleContext ctx;
     private final String lang;
+    /** Höchstens eine "Du hast schon ein Konto"-Mail pro Adresse und Stunde (pro JVM, Caffeine kann bei Last verdrängen). */
+    private final Limiter existsMails;
 
-    Accounts(ModuleContext ctx, String lang) {
+    Accounts(ModuleContext ctx, String lang, Limiter existsMails) {
         this.ctx = ctx;
         this.lang = lang;
+        this.existsMails = existsMails;
+    }
+
+    /** Löscht Konten, die nach 48 h nicht bestätigt sind (Tokens und Credentials per Cascade). Grabsteine bleiben. */
+    static void purgeUnverified(Connection c) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(
+                "DELETE FROM auth.users WHERE verified_at IS NULL AND deleted_at IS NULL "
+                        + "AND created_at < now() - interval '48 hours'")) {
+            p.executeUpdate();
+        }
+    }
+
+    private boolean mayMailExists(byte[] emailHash) {
+        return existsMails.tryAcquire(java.util.HexFormat.of().formatHex(emailHash));
     }
 
     /** Gibt es keinen Owner, legt es ein Setup-Token an (1 h) und liefert den Rohtoken (zum einmaligen Loggen). */
@@ -64,7 +80,9 @@ final class Accounts {
         try {
             ctx.db().tx(null, c -> {
                 if (exists(c, "SELECT 1 FROM auth.users WHERE email_hash = ?", emailHash)) {
-                    scheduleMail(MailJob.EXISTS, email, "");
+                    if (mayMailExists(emailHash)) {
+                        scheduleMail(MailJob.EXISTS, email, "");
+                    }
                     return null;
                 }
                 if (exists(c, "SELECT 1 FROM auth.users WHERE lower(handle) = lower(?)", handle)) {
@@ -134,6 +152,14 @@ final class Accounts {
             }
             if (!violated.contains("email_hash")) {
                 throw e;
+            }
+            // Paralleler Request mit derselben Adresse war schneller: Wie im sequentiellen Fall bekommt der Inhaber
+            // die "Du hast schon ein Konto"-Mail, in einer neuen tx.
+            if (mayMailExists(emailHash)) {
+                ctx.db().tx(null, c -> {
+                    scheduleMail(MailJob.EXISTS, email, "");
+                    return null;
+                });
             }
         }
     }

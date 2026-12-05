@@ -55,6 +55,16 @@ record AuthConfig(int memoryKiB, int iterations, int parallelism, boolean leakCh
         return new AuthConfig(mem, it, par, leak, url, max);
     }
 
+    /** Alle gleichzeitigen Hashes zusammen dürfen höchstens die Hälfte des Heaps belegen, sonst Startfehler. */
+    void checkHeap(long maxMemoryBytes) {
+        long need = (long) maxParallelHashes * memoryKiB * 1024L;
+        if (need > maxMemoryBytes / 2) {
+            throw new ModuleException("auth: maxParallelHashes (" + maxParallelHashes + ") x memoryKiB (" + memoryKiB
+                    + ") braucht " + (need >> 20) + " MiB, mehr als die Hälfte des Heaps (" + (maxMemoryBytes >> 20)
+                    + " MiB). Weniger parallele Hashes oder mehr Heap (-Xmx)");
+        }
+    }
+
     private static int intOf(JsonNode parent, String name, int def, String label) {
         JsonNode n = parent.get(name);
         if (n == null || n.isNull()) {

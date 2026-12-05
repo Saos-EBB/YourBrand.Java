@@ -32,7 +32,9 @@ final class Tokens {
         } catch (IllegalArgumentException e) {
             raw = null;
         }
-        if (raw == null || raw.length != 32 || token.indexOf('=') >= 0) {
+        // Kanonisch: nur die Form, die generate() liefert (Base64url ohne Padding, keine abweichenden Endbits).
+        if (raw == null || raw.length != 32
+                || !Base64.getUrlEncoder().withoutPadding().encodeToString(raw).equals(token)) {
             raw = ("invalid:" + token).getBytes(StandardCharsets.UTF_8);
         }
         try {
