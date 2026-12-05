@@ -168,8 +168,9 @@ class ClientIpUploadTest {
     /** Schickt nur die Header mit {@code Content-Length: length} und 16 Bytes Body, liest dann die ganze Antwort. */
     private static String rawPostWithLength(Javalin app, String path, long length) throws Exception {
         try (java.net.Socket s = new java.net.Socket("127.0.0.1", app.port())) {
+            s.setSoTimeout(10_000);
             s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN
-                    + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n0123456789abcdef")
+                    + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n")
                     .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             s.getOutputStream().flush();
             return new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
@@ -178,8 +179,9 @@ class ClientIpUploadTest {
 
     private static String rawChunkedPost(Javalin app, String path) throws Exception {
         try (java.net.Socket s = new java.net.Socket("127.0.0.1", app.port())) {
+            s.setSoTimeout(10_000);
             s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN + "\r\nTransfer-Encoding: chunked\r\n"
-                    + "Connection: close\r\n\r\n10\r\n0123456789abcdef\r\n")
+                    + "Connection: close\r\n\r\n")
                     .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             s.getOutputStream().flush();
             return new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
@@ -190,9 +192,9 @@ class ClientIpUploadTest {
     void chunkedMultipartOnNormalRouteIs413() throws Exception {
         // Jetty-Multipart läuft am BodyLimitFilter vorbei, deshalb wird chunked vorher abgelehnt (roher Socket, s. o.)
         try (java.net.Socket s = new java.net.Socket("127.0.0.1", trusted.port())) {
+            s.setSoTimeout(10_000);
             s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN + "\r\nTransfer-Encoding: chunked\r\n"
-                    + "Content-Type: multipart/form-data; boundary=xyzboundary\r\nConnection: close\r\n\r\n"
-                    + "10\r\n--xyzboundary\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    + "Content-Type: multipart/form-data; boundary=xyzboundary\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             s.getOutputStream().flush();
             String r = new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             assertTrue(r.startsWith("HTTP/1.1 413"), r);
@@ -204,6 +206,7 @@ class ClientIpUploadTest {
         // wie HTTP/2: weder Content-Length noch Transfer-Encoding, aber ein Form-Content-Type
         for (String ct : List.of("multipart/form-data; boundary=x", "Application/X-WWW-Form-Urlencoded")) {
             try (java.net.Socket s = new java.net.Socket("127.0.0.1", trusted.port())) {
+                s.setSoTimeout(10_000);
                 s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: " + ORIGIN + "\r\nContent-Type: " + ct
                         + "\r\nConnection: close\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                 String status = new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII)
