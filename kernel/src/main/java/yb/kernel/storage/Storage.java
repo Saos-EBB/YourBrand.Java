@@ -5,7 +5,11 @@ import java.io.InputStream;
 /**
  * Ablage für Dateien (Blobs), gebunden an ein Modul: Der Key beginnt immer mit dem Modulnamen.
  * Key-Regel: {@code ^[a-z][a-z0-9_]*}{@code /[A-Za-z0-9._/-]{1,200}$}, ohne {@code ..}, ohne {@code //}, nicht mit
- * {@code /} am Ende. Ein ungültiger Key ist eine {@link IllegalArgumentException}.
+ * {@code /} am Ende. Ein ungültiger Key ist eine {@link IllegalArgumentException}: Module bauen ihre Keys selbst
+ * (z. B. aus einer UUID) und reichen nie Eingaben von Clients ungeprüft durch.
+ *
+ * <p>Es gibt keine Obergrenze für {@code size}. Das aufrufende Modul begrenzt sie selbst, etwa gegen
+ * {@code http.maxRequestBytes} oder ein eigenes Setting.
  */
 public interface Storage {
 

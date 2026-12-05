@@ -9,7 +9,6 @@ import java.io.UncheckedIOException;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -17,6 +16,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.file.FileSystems;
 import java.util.regex.Pattern;
 
 /**
@@ -33,6 +35,14 @@ import java.util.regex.Pattern;
  * als Key erreichbar. Leere Elternverzeichnisse bleiben nach {@code delete} stehen. {@code contentType} wird geprüft,
  * aber nicht gespeichert.
  *
+ * <p>Verzeichnisse, die diese Klasse anlegt (Root, {@code <slug>} und Unterverzeichnisse), bekommen auf POSIX-Systemen
+ * {@code rwx------}. Ist der Root selbst ein Symlink, wird er im Konstruktor einmal aufgelöst ({@code toRealPath()}),
+ * danach gilt der echte Pfad. Links innerhalb des Roots werden nie verfolgt.
+ *
+ * <p>{@code delete} auf einen Key, dessen letzte Komponente (oder ein Elternteil) ein Symlink ist, wirft
+ * {@link IllegalArgumentException}: Links werden nie angefasst, auch nicht zum Löschen. Nach einem Absturz können
+ * {@code .tmp-*.part}-Dateien liegen bleiben, sie werden nicht automatisch aufgeräumt.
+ *
  * <p>Grenze: Zwischen Prüfung und Öffnen ist in reinem Java ein Wettlauf (TOCTOU) nicht ausschließbar. Das
  * Root-Verzeichnis darf deshalb nur für den Prozess der App schreibbar sein.
  */
@@ -41,6 +51,11 @@ public final class LocalDiskStorage implements Storage {
     private static final Pattern KEY = Pattern.compile("^[a-z][a-z0-9_]*/[A-Za-z0-9._/-]{1,200}$");
     private static final Pattern MODULE = Pattern.compile("^[a-z][a-z0-9_]*$");
     private static final String TMP_PREFIX = ".tmp-";
+    /** {@code rwx------} auf POSIX, sonst keine besonderen Rechte. */
+    private static final FileAttribute<?>[] DIR_ATTRS = FileSystems.getDefault().supportedFileAttributeViews()
+            .contains("posix")
+            ? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))}
+            : new FileAttribute<?>[0];
 
     private final Path root;
     private final String module;
@@ -51,7 +66,7 @@ public final class LocalDiskStorage implements Storage {
             throw new IllegalArgumentException("Storage: ungültiger Modulname");
         }
         try {
-            Files.createDirectories(root);
+            Files.createDirectories(root, DIR_ATTRS);
             this.root = root.toRealPath();
         } catch (IOException e) {
             throw new UncheckedIOException("Storage: Root nicht nutzbar: " + root, e);
@@ -108,15 +123,20 @@ public final class LocalDiskStorage implements Storage {
             byte[] buf = new byte[8192];
             long written = 0;
             while (true) {
-                int want = (int) Math.min(buf.length, size + 1 - written);
+                long remaining = size - written; // >= 0, kein Überlauf
+                // bis zu remaining + 1 Bytes lesen (das eine Byte zu viel erkennt "zu groß"), ohne size + 1 zu bilden
+                int want = remaining >= buf.length ? buf.length : (int) remaining + 1;
                 int n = in.read(buf, 0, want);
                 if (n < 0) {
                     break;
                 }
-                written += n;
-                if (written > size) {
+                if (n == 0) {
+                    throw new IOException("Stream lieferte 0 Bytes bei len > 0");
+                }
+                if (n > remaining) {
                     throw new ApiError(413, "storage.too_large");
                 }
+                written += n;
                 out.write(buf, 0, n);
             }
             if (written < size) {
@@ -138,10 +158,17 @@ public final class LocalDiskStorage implements Storage {
             return Files.newInputStream(p, LinkOption.NOFOLLOW_LINKS);
         } catch (LinkException | NoSuchFileException e) {
             throw new ApiError(404, "storage.not_found");
-        } catch (FileSystemException e) {
-            // O_NOFOLLOW auf einen Link, der nach der Prüfung entstand (ELOOP)
-            throw new ApiError(404, "storage.not_found");
         } catch (IOException e) {
+            // O_NOFOLLOW auf einen Link, der nach der Prüfung entstand (ELOOP): daran erkennbar, dass das Ziel
+            // jetzt ein Link ist. Jeder andere Fehler (Rechte, EMFILE, EIO) ist ein echter Fehler, kein 404.
+            try {
+                BasicFileAttributes now = attrs(p);
+                if (now == null || now.isSymbolicLink()) {
+                    throw new ApiError(404, "storage.not_found");
+                }
+            } catch (IOException ignored) {
+                // die Ursprungsausnahme zählt
+            }
             throw new UncheckedIOException(e);
         }
     }
@@ -242,7 +269,7 @@ public final class LocalDiskStorage implements Storage {
         for (int i = 0; i < rel.getNameCount(); i++) {
             cur = cur.resolve(rel.getName(i));
             try {
-                Files.createDirectory(cur);
+                Files.createDirectory(cur, DIR_ATTRS);
             } catch (FileAlreadyExistsException e) {
                 BasicFileAttributes a = attrs(cur);
                 if (a == null || a.isSymbolicLink() || !a.isDirectory()) {

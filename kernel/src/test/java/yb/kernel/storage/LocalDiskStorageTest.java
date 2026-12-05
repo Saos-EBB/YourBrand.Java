@@ -245,7 +245,6 @@ class LocalDiskStorageTest {
         }
         assertFalse(storage.exists("demo/link/secret.txt"));
 
-        assertThrows(RuntimeException.class, () -> put("demo/link/new.txt", b("x")));
         assertThrows(IllegalArgumentException.class, () -> put("demo/link/new.txt", b("x")));
         assertTrue(files(outside).stream().allMatch(p -> p.getFileName().toString().equals("secret.txt")),
                 "Außen geschrieben: " + files(outside));
