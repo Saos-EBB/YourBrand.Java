@@ -1,5 +1,28 @@
 # Entscheidungen
 
+## 2026-12-05 — auth: Verify per Formular, Grabstein mit nullbarer E-Mail, Leak-Prüfung fail-open
+**`GET /verify?token=…` zeigt nur ein Formular, erst `POST /verify` ändert den Zustand.** Mail-Scanner und Link-Vorschauen rufen Links per GET auf und würden sonst Tokens verbrauchen. AGENTS.md verbietet Zustandsänderung per GET. Kosten: ein Klick mehr.
+
+**E-Mail ist in `auth.users` nullable, mit CHECK.** `email_enc`/`email_hash` dürfen nur NULL sein, wenn `deleted_at` gesetzt ist (Grabstein). So bleibt die UUID für andere Module gültig, die Adresse ist weg und wieder frei. Der Grabstein-Handle nimmt die **letzten** 8 Hex-Zeichen der UUID: uuidv7 beginnt mit einem Zeitstempel, die ersten 8 Zeichen wären für ~65 s gleich und kollidierten am Unique-Index. Bei Kollision (praktisch nie) die ganze UUID.
+
+**Leak-Prüfung ist fail-open.** Fällt die HIBP-Range-API aus (Timeout 2 s, Fehler, Nicht-200), geht die Registrierung durch, mit WARN ohne Passwort und ohne Hash. Ein Ausfall eines Fremddienstes soll keine Registrierung blockieren, die Prüfung ist eine Zusatzhürde. Nur der 5-stellige SHA-1-Prefix verlässt den Server, die Anfrage trägt `Add-Padding: true`.
+
+**Doppelte E-Mail: gleiche Antwort, gleiche Argon2-Kosten.** Wenige ms DB-Unterschied bleiben. Der Argon2-Hash wird immer vor der Entscheidung berechnet. Der Inhaber bekommt "Du hast schon ein Konto". Handles dürfen als vergeben gemeldet werden (öffentlich).
+
+**Unbestätigte Konten verfallen.** Der Job `auth.purge_unverified` löscht stündlich Konten ohne `verified_at`, die älter als 48 h sind (Cascade auf Tokens und Credentials). Ohne das könnte jemand fremde Adressen mit Konten belegen (Squatting). Grabsteine bleiben, ebenso ein unbestätigter Owner (sonst wäre er bis zum nächsten Start ausgesperrt, weil das Setup-Token verbraucht ist).
+
+**Mail "Du hast schon ein Konto": höchstens eine pro Adresse und Stunde.** Sonst ließe sich ein Postfach über viele IPs fluten. Weitere Versuche geben dieselbe Antwort und verschicken still nichts. Auch der Verlierer eines parallelen Rennens um dieselbe Adresse plant diese Mail in einer neuen tx.
+
+**Limiter sind pro JVM und können verdrängt werden.** Caffeine hat `maximumSize` 100000. Bei einer Flut verschiedener Schlüssel fliegen alte Zähler raus, das Limit wird dann schwächer, nie strenger. Mehrere JVMs zählen getrennt. Ein globales Registrierungslimit gibt es bewusst nicht, es erlaubte jedem, alle auszusperren.
+
+**IPv6 zählt pro /64.** Ein Anschluss hat meist ein ganzes /64. Pro Adresse zu zählen wäre trivial zu umgehen. IPv4 und IPv4-mapped zählen pro Adresse.
+
+**Tokens stehen in Access-Logs von Proxys.** Verify- und Setup-Links tragen das Token in der URL (`?token=`, `?setup=`). Reverse-Proxy- und Server-Logs sehen es also. Gemildert durch Einmaligkeit, kurze Laufzeit (Setup 1 h, Verify 24 h) und die Regel, dass GET nichts ändert. Proxy-Logs sollten Query-Strings dieser Pfade nicht aufbewahren.
+
+**Least Privilege auf `auth.users`.** Die Rolle `auth` darf nur bestimmte Spalten ändern (`verified_at`, `handle`, `email_enc`, `email_hash`, `deleted_at`), nie `role` oder `banned_until`. Rollen- und Sperr-Änderungen bekommen später schmale Pfade. Beim Start prüft `auth` außerdem, dass alle gleichzeitigen Hashes höchstens den halben Heap belegen.
+
+**Mail-Job verschlüsselt Adresse und Link.** Job-Daten stehen als JSON in `kernel.scheduled_tasks`. Deshalb liegt dort nur ein AES-GCM-Blob (AAD `auth.mail.payload:<id>`), kein Klartext von Adresse oder Token-Link. Der Kernel reicht dafür den ersten Eintrag aus `http.allowedOrigins` über `TenantInfo.origin()` an die Module (Link-Basis).
+
 ## 2026-12-05 — legal: Einwilligungen bleiben bei der Löschung, nur anhängen, Version der Standardsprache
 **Einwilligungen bleiben beim Löschen eines Users.** `legal.consents` ist der Nachweis nach Art. 7 Abs. 1 DSGVO (wer hat wann welcher Version zugestimmt). Der `GdprHook.delete` von `legal` tut deshalb nichts (idempotent: kein Fehler, keine Wirkung). Die Zeilen tragen nur die User-UUID, kein weiteres Personendatum. Mit dem Tombstone der User-Zeile in auth sind sie nicht mehr einer Person zuzuordnen. Der Export (`export`) liefert alle Einwilligungen des Users (`kind`, `version`, `given_at`). Aufbewahrungsfristen gibt es noch nicht.
 
