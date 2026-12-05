@@ -35,7 +35,7 @@ class MigratorTest extends PostgresTest {
     void freshDbRecordsAllMigrations() throws SQLException {
         migrate(MODULES);
 
-        assertEquals(List.of("kernel/1", "kernel/2", "testa/1", "testa/2", "testb/1"), applied());
+        assertEquals(List.of("kernel/1", "kernel/2", "kernel/3", "testa/1", "testa/2", "testb/1"), applied());
     }
 
     @Test
@@ -97,7 +97,7 @@ class MigratorTest extends PostgresTest {
         go.countDown();
         CompletableFuture.allOf(runs.toArray(CompletableFuture[]::new)).join();
 
-        assertEquals(List.of("kernel/1", "kernel/2", "testa/1", "testa/2", "testb/1"), applied());
+        assertEquals(List.of("kernel/1", "kernel/2", "kernel/3", "testa/1", "testa/2", "testb/1"), applied());
     }
 
     private static void migrate(List<String> modules) {

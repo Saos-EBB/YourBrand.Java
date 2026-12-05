@@ -37,6 +37,10 @@
             <groupId>com.github.kagkarlsson</groupId>
             <artifactId>db-scheduler</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.github.ben-manes.caffeine</groupId>
+            <artifactId>caffeine</artifactId>
+        </dependency>
         <!-- Für den JacksonSerializer von db-scheduler (dort optional). -->
         <dependency>
             <groupId>com.fasterxml.jackson.datatype</groupId>

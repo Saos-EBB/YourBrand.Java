@@ -15,6 +15,8 @@ import yb.kernel.jobs.Jobs;
 import yb.kernel.jobs.ModuleJobs;
 import yb.kernel.jobs.OneTimeJob;
 import yb.kernel.jobs.RecurringJob;
+import yb.kernel.settings.ModuleSettings;
+import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
 import yb.kernel.ws.WebSockets;
 import yb.kernel.ws.WsHandler;
@@ -42,10 +44,12 @@ public final class ModuleContext {
     private final WebSockets webSockets;
     private final WsHub wsHub;
     private final Texts texts;
+    private final Settings settings;
+    private final ModuleSettings moduleSettings;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
-                         Events events, WebSockets webSockets, Texts texts) {
+                         Events events, WebSockets webSockets, Texts texts, Settings settings) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -57,6 +61,8 @@ public final class ModuleContext {
         this.webSockets = webSockets;
         this.wsHub = webSockets.forModule(moduleName);
         this.texts = texts;
+        this.settings = settings;
+        this.moduleSettings = settings.forModule(moduleName);
     }
 
     public String moduleName() {
@@ -130,6 +136,19 @@ public final class ModuleContext {
     /** Die Texte aller Module ({@code texts().get(lang, key, args…)}), dieselbe Instanz für alle. */
     public Texts texts() {
         return texts;
+    }
+
+    /**
+     * Deklariert ein Setting mit Typ und Default (nicht null). Nur in {@code start(ctx)}. Erlaubt sind Typen, die
+     * Jackson (de)serialisieren kann. Name: {@code ^[a-z][a-z0-9_.]{1,60}$}.
+     */
+    public <T> void setting(String name, Class<T> type, T defaultValue) {
+        settings.declare(moduleName, name, type, defaultValue);
+    }
+
+    /** {@code get(name)} und {@code set(name, value, by)} der eigenen Settings. */
+    public ModuleSettings settings() {
+        return moduleSettings;
     }
 
     public <P> void provide(Class<P> port, P impl) {
