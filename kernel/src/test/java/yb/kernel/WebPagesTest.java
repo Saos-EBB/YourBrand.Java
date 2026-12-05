@@ -68,6 +68,7 @@ class WebPagesTest extends PostgresTest {
             ctx.nav("webnav.user", "/w/user", Access.USER, 20);
             ctx.nav("webnav.public", "/w/public", Access.PUBLIC, 10);
             ctx.nav("webnav.admin", "/w/admin", Access.role("admin"), 30);
+            ctx.nav("webnav.guest", "/w/guest", Access.GUEST, 5);
             ctx.route(HandlerType.GET, "/w/public", RouteClass.LIGHT, Access.PUBLIC, c -> c.result("public"));
             ctx.route(HandlerType.GET, "/w/user", RouteClass.LIGHT, Access.USER, c -> c.result("user"));
             ctx.route(HandlerType.GET, "/w/gone", RouteClass.LIGHT, Access.PUBLIC, c -> {
@@ -121,6 +122,30 @@ class WebPagesTest extends PostgresTest {
         // Reihenfolge nach order: öffentlich (10), Mein Bereich (20), Verwaltung (30)
         assertTrue(admin.indexOf("Öffentlich") < admin.indexOf("Mein Bereich"));
         assertTrue(admin.indexOf("Mein Bereich") < admin.indexOf("Verwaltung"));
+    }
+
+    @Test
+    void guestNavEntryIsVisibleOnlyWithoutPrincipal() throws Exception {
+        String anonymous = send(req("/")).body();
+        assertTrue(anonymous.contains("href=\"/w/guest\""), anonymous);
+        // Fehlerseiten rufen den Resolver nie auf, zeigen also immer die Gast-Navigation.
+        assertTrue(send(req("/nope").header("Accept", BROWSER)).body().contains("href=\"/w/guest\""));
+
+        String user = send(req("/").header("X-Test-User", USER.toString())).body();
+        assertFalse(user.contains("href=\"/w/guest\""), user);
+        String admin = send(req("/").header("X-Test-User", USER.toString()).header("X-Test-Roles", "admin")).body();
+        assertFalse(admin.contains("href=\"/w/guest\""), admin);
+    }
+
+    @Test
+    void guestAccessOnRouteFailsStart() {
+        for (HandlerType t : List.of(HandlerType.GET, HandlerType.POST)) {
+            Module m = new M("guestroute", ctx -> ctx.route(t, "/g", RouteClass.LIGHT, Access.GUEST, c -> c.result("x")));
+            ModuleException e = assertThrows(ModuleException.class,
+                    () -> Kernel.start(tenant("guestroute", List.of("guestroute")), secrets(), crypto(), List.of(m)));
+            assertTrue(e.getMessage().contains("Access.GUEST gilt nur für ctx.nav"), e.getMessage());
+            assertTrue(e.getMessage().contains("guestroute"), e.getMessage());
+        }
     }
 
     @Test
