@@ -9,6 +9,8 @@ Weil jedes Modul für sich committet, kann die Löschung zwischen zwei Modulen a
 
 `Db.kernelTx` bindet die Verbindung an die tx, deshalb ist das Einplanen des Jobs atomar mit dem `INSERT` der Anfrage. Entweder sind beide da oder keines. Ein Job ohne Anfrage oder eine Anfrage ohne Job kann nicht entstehen.
 
+Der Port für andere Module ist nur `GdprService` (`export`, `requestDelete`). Die Hooks hält eine kernel-interne `GdprRegistry`, in die `ModuleContext` mit dem eigenen Modulnamen einträgt. Würde `ctx.port` die Registry herausgeben, könnte ein Modul einen Hook unter fremdem Namen eintragen und seinen Code unter der Rolle des anderen Moduls laufen lassen. Die Modulliste einer Löschanfrage steht in der Anfrage (`modules`), damit ein später fehlender Hook nicht still zu einer erledigten Löschung führt: Die Anfrage bleibt dann offen. Pro User gibt es höchstens eine offene Löschanfrage (Partial Unique Index). Hook-Fehler werden ohne Text und Cause weitergereicht, weil beides Userdaten enthalten kann.
+
 Der Export läuft erst, wenn alle Hooks fehlerfrei durch sind. Wirft einer, gibt es keine Bytes und auch keine Zeile in `gdpr_requests`. Der Nachweis über einen Export soll nur existieren, wenn der Export auch rausgegangen ist, und ein halber Export darf nicht als vollständig gelten. Die Hooks laufen dafür jeweils in einer eigenen tx des Moduls, und das ZIP wird erst am Ende aus den Ergebnissen gebaut.
 
 ## 2026-12-05 — Feldverschlüsselung: AES-256-GCM mit AAD und Key-ID-Byte

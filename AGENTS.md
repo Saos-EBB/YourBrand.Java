@@ -205,7 +205,9 @@ ctx.gdpr(new GdprHook() {
 - `delete`: **muss idempotent sein** (zweiter Aufruf: kein Fehler, keine Wirkung). Läuft als Job `kernel.gdpr_delete` in umgekehrter Startreihenfolge, jedes Modul in einer eigenen tx unter seiner Rolle. Nach jedem Modul trägt der Kernel es in `modules_done` ein. Ein Retry überspringt erledigte Module. Danach schließt der Kernel die WebSocket-Verbindungen des Users.
 - `DeleteOptions.deleteOwnContent` (Default `true`) sagt, ob eigene Inhalte, die der User für andere geschrieben hat (z. B. Nachrichten), mitgelöscht oder nur entkoppelt werden.
 - `kernel.gdpr_requests` ist der Nachweis (wann, was, welche Module), ohne personenbezogene Inhalte. Nur `yb_kernel` hat Rechte darauf.
-- Den Port `Gdpr` (`ctx.port(Gdpr.class)`) ruft nur das Modul auth auf, und zwar nach eigener Autorisierung.
+- Den Port `GdprService` (`ctx.port(GdprService.class)`, nur `export(user)` und `requestDelete(user, opts)`) ruft nur das Modul auth auf, und zwar nach eigener Autorisierung. Beide gehen nicht innerhalb einer tx. Der Export entsteht komplett im Speicher. `manifest.json` nennt auch `modulesWithoutHook`, beim Start warnt der Kernel einmal pro Modul ohne Hook.
+- `requestDelete` merkt sich in `gdpr_requests.modules` die Module mit Hook (in Löschreihenfolge). Der Job arbeitet genau diese Liste ab. Fehlt später ein Hook, bleibt die Anfrage `pending` (WARN, Retry). Pro User gibt es höchstens eine offene Löschanfrage, eine zweite liefert deren Id.
+- Fehler eines Hooks landen nur als Modul, Anfrage, Exception-Klasse und SQLState im Log. Text und Cause der Originalexception werden verworfen, sie könnten Userdaten enthalten.
 
 ## Crypto
 

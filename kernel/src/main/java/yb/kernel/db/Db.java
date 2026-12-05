@@ -142,6 +142,10 @@ public final class Db implements AutoCloseable {
         }
         try (Connection c = kernelPool.getConnection()) {
             try {
+                try (PreparedStatement p = c.prepareStatement("SELECT set_config('statement_timeout', ?, true)")) {
+                    p.setString(1, statementTimeoutMs);
+                    p.execute();
+                }
                 T result = ScopedValue.where(CURRENT, c).call(() -> fn.apply(c));
                 c.commit();
                 return result;

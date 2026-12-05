@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.javalin.http.Handler;
 import io.javalin.http.HandlerType;
 import yb.kernel.crypto.Crypto;
-import yb.kernel.gdpr.Gdpr;
+import yb.kernel.gdpr.GdprRegistry;
 import yb.kernel.gdpr.GdprHook;
 import yb.kernel.db.ModuleDb;
 import yb.kernel.http.Access;
@@ -50,7 +50,7 @@ public final class ModuleContext {
     private final Settings settings;
     private final ModuleSettings moduleSettings;
     private final Crypto crypto;
-    private final Gdpr gdpr;
+    private final GdprRegistry gdpr;
 
     /** Ohne GDPR (Tests): {@link #gdpr} wirft dann eine {@link ModuleException}. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
@@ -61,7 +61,7 @@ public final class ModuleContext {
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
                          Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto,
-                         Gdpr gdpr) {
+                         GdprRegistry gdpr) {
         this.gdpr = gdpr;
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
