@@ -209,6 +209,18 @@ class AuthAccountTest extends PostgresTest {
         return b;
     }
 
+    @Test
+    void startSessionRefusesUserWithPendingDelete() throws Exception {
+        start();
+        String h = user();
+        loggedIn(h);
+        exec("UPDATE auth.users SET delete_requested_at = now() WHERE handle = '" + h + "'");
+        java.sql.SQLException e = assertThrows(java.sql.SQLException.class, () -> exec(
+                "SELECT auth.start_session(u.id, d.id, '\\x01'::bytea, interval '1 day') "
+                        + "FROM auth.users u JOIN auth.devices d ON d.user_id = u.id WHERE u.handle = '" + h + "'"));
+        assertEquals("YB003", e.getSQLState());
+    }
+
     private String owner() throws Exception {
         String h = user();
         exec("UPDATE auth.users SET role = 'owner' WHERE handle = '" + h + "'");
