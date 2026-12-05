@@ -41,7 +41,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.ServiceLoader;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -173,8 +172,8 @@ class AuthSpecTest extends PostgresTest {
                         List.of("127.0.0.1", "::1")),
                 dbConfig(), new TenantConfig.Jobs(2), WS, TEXTS, List.of("legal", "auth"), config,
                 new TenantConfig.Mail("log", "noreply@localhost"), null);
-        Iterable<Module> found = ServiceLoader.load(Module.class);
-        return TestKernel.start(cfg, secrets(), crypto(), tenantDir, found);
+        // mod-auth darf mod-legal nicht kennen (Architektur-Test), deshalb die Test-Attrappe StubLegal mit denselben Ports
+        return TestKernel.start(cfg, secrets(), crypto(), tenantDir, List.<Module>of(new StubLegal(), new AuthModule()));
     }
 
     /** Standard: Leak-Check aus (kein Netz). */
@@ -254,8 +253,9 @@ class AuthSpecTest extends PostgresTest {
         return m;
     }
 
+    /** Jede Registrierung über diesen Helfer kommt von einer neuen IP, damit das Limit (5/h) andere Tests nicht stört. */
     private Resp register(String handle, String email, String password) throws Exception {
-        return post("/register", reg(handle, email, password, true), ip, true);
+        return post("/register", reg(handle, email, password, true), nextIp(), true);
     }
 
     private static void assertError(Resp r, int status, String code) {
@@ -636,7 +636,8 @@ class AuthSpecTest extends PostgresTest {
         assertError(post("/register", reg("rl6", "rl6@example.com", PASSWORD, false), ip, true),
                 429, "auth.rate_limited");
         // Auch ein gültiger Versuch ist dann gesperrt.
-        assertError(register("rlvalid", "rlvalid@example.com", PASSWORD), 429, "auth.rate_limited");
+        assertError(post("/register", reg("rlvalid", "rlvalid@example.com", PASSWORD, true), ip, true), 429,
+                "auth.rate_limited");
         assertEquals(0, users());
 
         // Andere IP unberührt.
@@ -649,9 +650,9 @@ class AuthSpecTest extends PostgresTest {
     void rateLimitCountsSuccessfulRegistrationsToo() throws Exception {
         start();
         for (int i = 0; i < 5; i++) {
-            assertEquals(200, register("ok" + i, "ok" + i + "@example.com", PASSWORD).status());
+            assertEquals(200, post("/register", reg("ok" + i, "ok" + i + "@example.com", PASSWORD, true), ip, true).status());
         }
-        assertError(register("ok5", "ok5@example.com", PASSWORD), 429, "auth.rate_limited");
+        assertError(post("/register", reg("ok5", "ok5@example.com", PASSWORD, true), ip, true), 429, "auth.rate_limited");
         assertEquals(5, users());
     }
 

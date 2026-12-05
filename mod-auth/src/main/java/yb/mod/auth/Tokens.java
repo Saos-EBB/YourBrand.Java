@@ -6,7 +6,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 
-/** Zufallstokens: 32 Bytes, Base64url ohne Padding. In der DB steht nur SHA-256 des Textes. */
+/** Zufallstokens: 32 Bytes, Base64url ohne Padding. In der DB steht nur SHA-256 der 32 Rohbytes. */
 final class Tokens {
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -20,9 +20,23 @@ final class Tokens {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
     }
 
+    /**
+     * SHA-256 der dekodierten 32 Bytes. Ist der Text kein gültiges Token (kein Base64url, falsche Länge), kommt ein
+     * Hash mit Präfix zurück, der zu keinem gespeicherten Token passen kann. Der Aufrufer behandelt das wie ein
+     * unbekanntes Token, ohne eigenen Fehlerpfad.
+     */
     static byte[] hash(String token) {
+        byte[] raw;
         try {
-            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+            raw = Base64.getUrlDecoder().decode(token);
+        } catch (IllegalArgumentException e) {
+            raw = null;
+        }
+        if (raw == null || raw.length != 32 || token.indexOf('=') >= 0) {
+            raw = ("invalid:" + token).getBytes(StandardCharsets.UTF_8);
+        }
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(raw);
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

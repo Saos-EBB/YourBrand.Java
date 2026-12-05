@@ -218,8 +218,8 @@ class AuthRegisterTest extends PostgresTest {
 
         assertEquals("user", one("SELECT role FROM auth.users WHERE handle = 'Alice_1'"));
         assertNull(one("SELECT verified_at FROM auth.users WHERE handle = 'Alice_1'"));
-        // Rohtoken steht nirgends, nur SHA-256.
-        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8))),
+        // Rohtoken steht nirgends, nur SHA-256 der 32 Rohbytes.
+        assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(java.util.Base64.getUrlDecoder().decode(token))),
                 one("SELECT encode(token_hash, 'hex') FROM auth.tokens WHERE purpose = 'verify'"));
         assertTrue(one("SELECT secret FROM auth.credentials").startsWith("\\x24617267"), "argon2 Hash ($arg…)");
 
