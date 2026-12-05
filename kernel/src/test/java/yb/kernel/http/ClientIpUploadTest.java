@@ -153,28 +153,35 @@ class ClientIpUploadTest {
     void normalRouteKeepsItsLimitNextToLargeUpload() throws Exception {
         assertEquals(200, post(trusted, "/echo", sized((int) MAX)).statusCode());
         assertEquals(413, post(trusted, "/echo", sized((int) MAX + 1)).statusCode());
-        // chunked ohne Content-Length: auf normalen Routen immer 413, vor jedem Parsen
-        HttpResponse<String> r = post(trusted, "/echo", chunked((int) MAX));
-        assertEquals(413, r.statusCode());
-        assertTrue(r.body().contains("\"code\":\"http.too_large\""), r.body());
-        assertEquals(413, post(trusted, "/echo", chunked((int) MAX + 1)).statusCode());
+        // chunked ohne Content-Length: auf normalen Routen immer 413, vor jedem Parsen, egal wie groß.
+        // Roher Socket mit nur einem kleinen Chunk: Der Server antwortet, bevor der Body fertig ist, und schließt.
+        // Ein Client, der dann noch 1 MB schreibt, bekommt je nach Timing ein RST statt der Antwort.
+        String r = rawChunkedPost(trusted, "/echo");
+        assertTrue(r.startsWith("HTTP/1.1 413"), r);
+        assertTrue(r.contains("\"code\":\"http.too_large\""), r);
+    }
+
+    private static String rawChunkedPost(Javalin app, String path) throws Exception {
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", app.port())) {
+            s.getOutputStream().write(("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n"
+                    + "Connection: close\r\n\r\n10\r\n0123456789abcdef\r\n")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            s.getOutputStream().flush();
+            return new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
     }
 
     @Test
     void chunkedMultipartOnNormalRouteIs413() throws Exception {
-        String boundary = "xyzboundary";
-        String head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n"
-                + "Content-Type: application/octet-stream\r\n\r\n";
-        String tail = "\r\n--" + boundary + "--\r\n";
-        byte[] body = new byte[(int) (2 * MAX)];
-        byte[] all = (head + new String(body, java.nio.charset.StandardCharsets.ISO_8859_1) + tail)
-                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
-        HttpResponse<String> r = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + trusted.port() + "/multi"))
-                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                .POST(HttpRequest.BodyPublishers.fromPublisher(
-                        HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(all)))).build(),
-                HttpResponse.BodyHandlers.ofString());
-        assertEquals(413, r.statusCode());
+        // Jetty-Multipart läuft am BodyLimitFilter vorbei, deshalb wird chunked vorher abgelehnt (roher Socket, s. o.)
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", trusted.port())) {
+            s.getOutputStream().write(("POST /multi HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n"
+                    + "Content-Type: multipart/form-data; boundary=xyzboundary\r\nConnection: close\r\n\r\n"
+                    + "10\r\n--xyzboundary\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            s.getOutputStream().flush();
+            String r = new String(s.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(r.startsWith("HTTP/1.1 413"), r);
+        }
     }
 
     @Test
