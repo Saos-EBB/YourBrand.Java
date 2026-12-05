@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-06 — feat(security): Blocks und Wortfilter
+**Was:** `ports`: `ContentFilter`, `Verdict`, Events `UserBlocked` und `MediaReviewed`. Neues Modul `mod-security` (requires `auth`, `dbUses` `auth.role_of`): `db/security/001.sql` (`blocks`, Port `security.is_blocked`), `POST /security/block|unblock/{userId}`, `GET /security/blocks`, Nav-Eintrag, `later(UserBlocked)` nur bei neuem Block, `WordFilter` als `ContentFilter` (NFKC, Leetspeak, Token-Grenzen, Mehrwort-Phrasen, block vor flag), GDPR-Hook, Texte de und en. Aktiv im Mandanten `dev` mit einer Beispiel-Liste. Tests: `SecurityBlocksTest` (15, mit `StubAuth`), `ContentFilterTest` (11).
+**Nicht gebaut:** Fälle, Strikes, Sperren, Melden, Admin-Warteschlange (PR B und C), `MediaReviewed` wird noch nicht ausgelöst, kein Button zum Blockieren (kommt mit dem Profil), keine Verbindung lösen (connections abonniert `UserBlocked` später).
+
 ## 2026-12-05 — docs: README nach dem Muster von YourBrand.0.1, Kurzüberblick docs/overview.md
 **Was:** Die README hat jetzt CI-Badge, Stack, eine Modultabelle mit Links auf Code und Doku und eine Doku-Liste. Neu ist `docs/overview.md`, ein Überblick, den man in 5 Minuten liest: Befehle, Aufbau, Fallen und Links. Er wird bei jeder sichtbaren Änderung nachgezogen (docmode).
 **Nicht gebaut:** kein Umschreiben von AGENTS.md oder decisions.md, keine englische Fassung.

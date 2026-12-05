@@ -28,6 +28,7 @@ kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + en
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
 mod-legal/             yb.mod.legal – Dokumente (terms/privacy/imprint, versioniert), Einwilligungen (nur anhängen), Seiten /legal/*
+mod-security/          yb.mod.security – Blockieren (Port is_blocked, Event UserBlocked), Wortfilter (Port ContentFilter), Seite /security/blocks
 mod-auth/              yb.mod.auth – Konten: Registrierung, E-Mail-Bestätigung, Setup-Token, Login, Geräte, Sessions, PrincipalResolver, Argon2id, Leak-Prüfung
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
@@ -260,6 +261,24 @@ Konten: Registrierung, Login, Geräte, Sessions, Principal (Reset und Konto-Seit
 - **Tokens:** 32 Bytes SecureRandom, Base64url, in der DB nur SHA-256 der Rohbytes (nur die kanonische Schreibweise gilt). Verify 24 h, Setup 1 h, einmalig. Ohne Owner legt der Start ein Setup-Token an und loggt `…/register?setup=<token>` einmal auf WARN (Logger `yb.mod.auth.setup`). Mit gültigem Token wird der neue User `owner`, höchstens einer (partieller Unique-Index).
 - **Daten:** E-Mail AES-GCM (AAD `auth.users.email_enc:<id>`) plus Such-Hash (Kontext `auth.users.email`, `strip().toLowerCase(Locale.ROOT)`). Mails über Job `auth.mail`, dessen Daten Adresse und Link verschlüsselt tragen.
 - **DSGVO:** Export (Handle, E-Mail, Rolle, `created_at`, `verified_at`), Löschen als Grabstein (Handle `deleted_<letzte 8 Hex der UUID>`, E-Mail NULL, Credentials, Geräte, Sessions, Tokens weg, `deleted_at` gesetzt).
+
+## Modul security
+
+Blockieren und Wortfilter (Fälle, Strikes und Sperren folgen). `requires()` ist `auth`, `dbUses` ist `auth.role_of(uuid)`, `dbPorts` ist `security.is_blocked(uuid, uuid)`. Ports in `ports`: `ContentFilter`, `Verdict`, Events `UserBlocked` und `MediaReviewed` (letzteres wird erst später ausgelöst).
+
+```json
+"security": { "filters": [ { "name": "drohung", "mode": "block", "words": ["umbringen", "abstechen"] },
+                           { "name": "spam", "mode": "flag", "words": ["gratis coins"] } ] }
+```
+
+- **Config:** `filters` optional (Default leer). `name` `^[a-z][a-z0-9_]{1,30}$` und eindeutig, `mode` `block` oder `flag`, `words` nicht leer, jedes Wort ein Text mit mindestens einem Buchstaben. Sonst Startfehler.
+- **Routen** (alle `Access.USER`): `POST /security/block/{userId}`, `POST /security/unblock/{userId}`, beide antworten 303 auf `/security/blocks`. `GET /security/blocks` zeigt nur die eigenen Blocks (neueste zuerst, `Cache-Control: no-store`). Nav-Eintrag `security.nav.blocks`.
+- **Codes:** `security.not_found` (404: keine UUID, Ziel unbekannt oder gelöscht), `security.block_self` (400).
+- **Port `security.is_blocked(a, b)`:** wahr, wenn einer den anderen blockiert hat (beide Richtungen). Nutzer: `dbUses` mit `security.is_blocked(uuid, uuid)` und `security` in `requires()` oder `uses()`.
+- **Events:** `ctx.events().later(new UserBlocked(blocker, blocked))`, nur bei einem neuen Block. Ein zweites Blockieren, Entblocken und Entblocken ohne Block ändern nichts und lösen nichts aus. Abonnenten sind idempotent (siehe Events).
+- **`ContentFilter`:** `ctx.port(ContentFilter.class).check(text)` ergibt `Verdict` `OK`, `FLAG(liste)` oder `BLOCK(liste)`. Text und Wörter werden gleich normalisiert (NFKC, `toLowerCase(Locale.ROOT)`, Leetspeak 0→o 1→i 3→e 4→a 5→s 7→t @→a) und in Tokens aus Buchstaben zerlegt, alles andere trennt. Ein Wort kann mehrere Tokens haben ("gratis coins") und trifft eine gleiche Token-Folge. Nur ganze Tokens: "ass" trifft nicht "class", "um-bringen" trifft nicht "umbringen". Eine `block`-Liste gewinnt vor jeder `flag`-Liste, bei mehreren gilt die erste in Config-Reihenfolge. `null` und leer sind `OK`.
+- **DSGVO:** Export der eigenen Blocks, Löschen entfernt Blocks mit `blocker_id = user`. Blocks, in denen der User blockiert wurde, bleiben.
+- **Tests:** mod-security kennt mod-auth nicht, die Tests nutzen `StubAuth` (Principal aus dem Header `X-Test-User`, Migration unter `src/test/resources/db/auth`).
 
 ## Rechtliches (Modul legal)
 

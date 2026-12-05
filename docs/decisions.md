@@ -1,5 +1,14 @@
 # Entscheidungen
 
+## 2026-12-06 — security Blocks und Wortfilter
+**Der Wortfilter vergleicht Tokens, keine Teilstrings.** Text und Filterwörter werden normalisiert und an allem, was kein Buchstabe ist, in Tokens zerlegt. Ein Filterwort ist eine Token-Folge. So trifft "ass" nicht "class" und "Scunthorpe" bleibt unbehelligt. Preis: "um-bringen" und "um bringen" umgehen "umbringen". Ein Filter ist Hilfe und keine Garantie, Meldungen und Admins fangen den Rest. Leetspeak steht vor der Zerlegung, deshalb zählen Ziffern in Wörtern als Buchstaben (4bstech3n), aber "ß" und "ss" sind verschieden.
+
+**Die Blockliste zeigt vorerst User-Ids.** Es gibt noch kein Profil, aus dem ein Name käme, und auth bietet keinen Port für Handles. Sobald es das Profil gibt, ersetzt ein Port die Id durch den Anzeigenamen. Ebenso fehlt noch ein Blockieren-Button: Die Route steht, die Oberflächen kommen mit profile und chat.
+
+**Bei der DSGVO-Löschung verschwinden nur die eigenen Blocks.** Wer den gelöschten User blockiert hatte, behält den Block: Er schützt den Blockierenden (die Zeile verweist auf die UUID des Grabsteins und enthält keine Daten des Gelöschten). Die Blocks des Gelöschten selbst sind seine Daten und werden gelöscht.
+
+**`is_blocked` ist ein DB-Port, kein Java-Port.** Andere Module prüfen in ihrer eigenen tx (z. B. connections.request), also in derselben SQL-Anweisung und ohne Umweg über Java. Der Wortfilter ist dagegen reiner Java-Code ohne DB und deshalb ein `ctx.provide`-Port.
+
 ## 2026-12-05 — auth Login: Review-Fixes (Aussperren, Cookie-Namen, absolute Laufzeit)
 **Das Account-Limit zählt nur falsche Passwörter und gilt nicht für bestätigte Geräte des Users.** Vorher zählte jeder Versuch: Ein Fremder konnte mit 5 Anfragen jeden Account für 15 min aussperren. Jetzt sperren 5 Fehlversuche nur Anmeldungen ohne bestätigtes Gerät dieses Users. Preis: Wer das Gerät wechselt, während jemand den Account angreift, muss warten. Das IP-Limit zählt weiterhin jeden Versuch. Der Versuch wird vor dem langsamen Hash reserviert und bei Erfolg zurückgegeben, damit parallele Requests das Limit nicht überholen. Bleibt ein kleiner Laufzeitunterschied: Ist ein Account gesperrt und wird ein Geräte-Cookie mitgeschickt, prüft auth das Gerät nur für existierende Accounts (Antwort in beiden Fällen 429).
 
