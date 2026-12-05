@@ -8,12 +8,13 @@ kernel/                yb.kernel – Bibliothek
   Kernel               start(cfg): Module laden + starten, dann HTTP (Javalin 7, Virtual Threads), GET /health
   config/              TenantConfig (record), ConfigLoader, ConfigException
   module/              SPI: Module, ModuleContext, Ports, ModuleLoader (Startreihenfolge), ModuleException
-  db/                  Migrator, Db (Pool + tx), ModuleDb, SqlFn, DbException
+  db/                  Migrator, Db (Pool + tx, kernelTx), ModuleDb, SqlFn, DbException
   http/                HttpServer (Security-Header, Request-Größe, Fehler-Mapping), ApiError,
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
   jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
   events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
   crypto/              Crypto (aus Env), FieldCrypto (AES-256-GCM, AAD Pflicht), SearchHash (HMAC-SHA256)
+  gdpr/                Gdpr (Export als ZIP, Löschen als Job kernel.gdpr_delete), GdprHook, DeleteOptions
   settings/            Settings (kernel.settings, Cache 5 s, Audit per Trigger), ModuleSettings
   texts/               Texts (Texte pro Modul und Sprache, Overrides pro Mandant, Platzhalter {0})
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
@@ -180,6 +181,34 @@ ctx.settings().set("max_upload_mb", 20, adminUserId);  // eigene tx, Audit per T
 - `set` öffnet eine **eigene** tx des Moduls, also nicht innerhalb von `db().tx(...)` aufrufen (tx in tx). Danach sieht dieselbe JVM den neuen Wert sofort, eine andere nach höchstens 5 s.
 - Jede Änderung, auch ein direktes `UPDATE` des Moduls, landet per Trigger in `kernel.settings_audit` (`old`, `new`, `by` = User der ändernden tx). Module haben darauf keine Rechte und können `module` und `key` nicht ändern.
 
+## DSGVO
+
+Jedes Modul registriert in `start(ctx)` einen `GdprHook`. Er sagt dem Kernel, wie die Daten eines Users exportiert und gelöscht werden:
+
+```java
+ctx.gdpr(new GdprHook() {
+    @Override
+    public JsonNode export(UUID user, Connection c) throws SQLException {
+        // alle Zeilen des Users als JSON, z. B. SELECT … WHERE user_id = ? über c
+    }
+
+    @Override
+    public void delete(UUID user, DeleteOptions opts, Connection c) throws SQLException {
+        // eigene Zeilen löschen oder anonymisieren, idempotent
+    }
+});
+```
+
+- **Pflicht für jedes Modul, das Userdaten speichert.**
+- `gdpr(...)` nur in `start(ctx)`, höchstens einmal pro Modul.
+- `export`: läuft in `tx(<modul>, user)` unter der Rolle des Moduls, in Startreihenfolge. Ergebnis ist ein ZIP mit `<modul>.json` pro Modul und `manifest.json`. Wirft ein Hook, gibt es keinen Export.
+- `delete`: **muss idempotent sein** (zweiter Aufruf: kein Fehler, keine Wirkung). Läuft als Job `kernel.gdpr_delete` in umgekehrter Startreihenfolge, jedes Modul in einer eigenen tx unter seiner Rolle. Nach jedem Modul trägt der Kernel es in `modules_done` ein. Ein Retry überspringt erledigte Module. Danach schließt der Kernel die WebSocket-Verbindungen des Users.
+- `DeleteOptions.deleteOwnContent` (Default `true`) sagt, ob eigene Inhalte, die der User für andere geschrieben hat (z. B. Nachrichten), mitgelöscht oder nur entkoppelt werden.
+- `kernel.gdpr_requests` ist der Nachweis (wann, was, welche Module), ohne personenbezogene Inhalte. Nur `yb_kernel` hat Rechte darauf.
+- Den Port `GdprService` (`ctx.port(GdprService.class)`, nur `export(user)` und `requestDelete(user, opts)`) ruft nur das Modul auth auf, und zwar nach eigener Autorisierung. Beide gehen nicht innerhalb einer tx. Der Export entsteht komplett im Speicher. `manifest.json` nennt auch `modulesWithoutHook`, beim Start warnt der Kernel einmal pro Modul ohne Hook.
+- `requestDelete` merkt sich in `gdpr_requests.modules` die Module mit Hook (in Löschreihenfolge). Der Job arbeitet genau diese Liste ab. Fehlt später ein Hook, bleibt die Anfrage `pending` (WARN, Retry). Pro User gibt es höchstens eine offene Löschanfrage, eine zweite liefert deren Id.
+- Fehler eines Hooks landen nur als Modul, Anfrage, Exception-Klasse und SQLState im Log. Text und Cause der Originalexception werden verworfen, sie könnten Userdaten enthalten.
+
 ## Crypto
 
 Feldverschlüsselung und Such-Hash über `ctx.crypto()`. Keys kommen aus `YB_CRYPTO_KEYS`, `YB_CRYPTO_ACTIVE` und `YB_SEARCH_KEY` (siehe README).
@@ -198,7 +227,7 @@ byte[] h = ctx.crypto().search().hash("auth.user.email", email.strip().toLowerCa
 
 ## Migrationen und DB-Zugriff
 
-**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` dient dem Health-Check und betreibt den Job-Scheduler: Er hat `CONNECT`, `USAGE` auf Schema `kernel`, volle Rechte auf `kernel.scheduled_tasks` und `SELECT` auf `kernel.settings`, sonst nichts. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
+**Rollenmodell:** `yb_migrator` legt Schemas und Rollen an, `yb_kernel` dient dem Health-Check und betreibt den Job-Scheduler: Er hat `CONNECT`, `USAGE` auf Schema `kernel`, volle Rechte auf `kernel.scheduled_tasks`, `SELECT` auf `kernel.settings` und `SELECT, INSERT, UPDATE` auf `kernel.gdpr_requests`, sonst nichts. Auf `kernel.gdpr_requests` hat kein Modul Rechte. Jedes Modul hat eine eigene Login-Rolle gleichen Namens (Passwort per HMAC aus `YB_DB_MODULE_SECRET`) und einen eigenen Pool. Keine dieser Rollen ist Mitglied einer anderen, ein `SET ROLE` ist also nirgends möglich.
 
 - Dateien: `src/main/resources/db/<modul>/001.sql`, `002.sql`, … **ohne Lücken**. Der Migrator hört bei der ersten fehlenden Nummer auf.
 - Die erste Zeile ist ein Kommentar mit der Beschreibung: `-- legt Tabelle x an`.
