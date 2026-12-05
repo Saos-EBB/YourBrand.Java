@@ -4,6 +4,7 @@ import yb.kernel.config.ConfigException;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -48,7 +49,14 @@ public final class Crypto {
         if (!keys.containsKey(active)) {
             throw new ConfigException("Env-Variable " + ENV_ACTIVE + ": Key-ID " + active + " steht nicht in " + ENV_KEYS);
         }
-        SecretKey searchKey = new SecretKeySpec(bytes(require(env, ENV_SEARCH_KEY).strip(), ENV_SEARCH_KEY), "HmacSHA256");
+        byte[] search = bytes(require(env, ENV_SEARCH_KEY).strip(), ENV_SEARCH_KEY);
+        for (SecretKey k : keys.values()) {
+            if (MessageDigest.isEqual(k.getEncoded(), search)) {
+                throw new ConfigException("Env-Variable " + ENV_SEARCH_KEY + " muss ein eigener Key sein, nicht einer aus "
+                        + ENV_KEYS);
+            }
+        }
+        SecretKey searchKey = new SecretKeySpec(search, "HmacSHA256");
         return new Crypto(new FieldCrypto(keys, active), new SearchHash(searchKey));
     }
 

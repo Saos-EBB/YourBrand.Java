@@ -1,7 +1,7 @@
 # Build-Log
 
 ## 2026-12-05 — feat(crypto): Feldverschlüsselung und Such-Hash
-**Was:** `Crypto.fromEnv` liest `YB_CRYPTO_KEYS`, `YB_CRYPTO_ACTIVE`, `YB_SEARCH_KEY`. `FieldCrypto` (AES-256-GCM, AAD Pflicht, Key-ID-Byte für Rotation), `SearchHash` (HMAC-SHA256 mit context). `ctx.crypto()`, `Main` bricht ohne gültige Keys ab. `.env.example` und README mit `openssl rand -base64 32`. Tests vom Test-Autor-Sub, nur aus dem Handoff geschrieben.
+**Was:** `Crypto.fromEnv` liest `YB_CRYPTO_KEYS`, `YB_CRYPTO_ACTIVE`, `YB_SEARCH_KEY`. `FieldCrypto` (AES-256-GCM, AAD Pflicht, Key-ID-Byte für Rotation), `SearchHash` (HMAC-SHA256 mit context). `ctx.crypto()`, `Main` bricht ohne gültige Keys ab. `.env.example` und README mit `openssl rand -base64 32`. Tests vom Test-Autor-Sub, nur aus dem Handoff geschrieben. Nach dem Review: Such-Key gleich einem Crypto-Key ist Startfehler, Tests für Längenpräfix, Canary-Eingaben ohne Leak und ohne Cause, Key-ID 255, gleiche ID mit anderem Key, gekippte Key-ID. README schreibt Keys direkt in `.env`.
 **Nicht gebaut:** kein KMS/Vault, keine Verschlüsselung bestehender Daten, kein Re-Encrypt-Job für Rotation, keine String-Helfer (`encryptString`), kein Normalisieren im `SearchHash`.
 
 ## 2026-12-05 — feat(settings): Live-Settings mit Audit

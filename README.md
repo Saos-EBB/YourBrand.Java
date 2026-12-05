@@ -20,10 +20,10 @@ mvn verify
    ```sh
    cp .env.example .env    # dann die Passwörter und YB_DB_MODULE_SECRET in .env setzen
    ```
-   Die drei Crypto-Keys erzeugt `openssl rand -base64 32`, je Key ein eigener Aufruf:
+   Die beiden Keys erzeugt `openssl rand -base64 32`, je Key ein eigener Aufruf. Direkt in `.env` schreiben, nicht im Terminal ausgeben (die Platzhalter-Zeilen vorher löschen):
    ```sh
-   echo "YB_CRYPTO_KEYS=1:$(openssl rand -base64 32)"
-   echo "YB_SEARCH_KEY=$(openssl rand -base64 32)"
+   echo "YB_CRYPTO_KEYS=1:$(openssl rand -base64 32)" >> .env
+   echo "YB_SEARCH_KEY=$(openssl rand -base64 32)" >> .env
    ```
 2. DB starten (legt beim ersten Start die Rollen `yb_migrator` und `yb_kernel` an):
    ```sh

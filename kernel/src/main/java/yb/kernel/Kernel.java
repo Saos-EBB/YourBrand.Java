@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceLoader;
 
 /** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, Scheduler starten, HTTP starten. */
@@ -68,6 +69,7 @@ public final class Kernel {
 
     static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir, Iterable<Module> found,
                         JobSettings jobSettings) {
+        Objects.requireNonNull(crypto, "crypto");
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
         List<String> names = modules.stream().map(Module::name).toList();
         // Vor der DB: ein Fehler in den Texten bricht den Start ab, ohne dass migriert wurde.

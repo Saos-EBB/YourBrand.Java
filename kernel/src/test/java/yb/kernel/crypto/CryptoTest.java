@@ -256,6 +256,67 @@ class CryptoTest {
         }
     }
 
+    // --- Nachträge nach dem Review ---
+
+    /** Der context ist längenpräfixiert: ("a", "bc") und ("ab", "c") ergeben verschiedene Hashes. */
+    @Test
+    void searchHashContextIstEindeutigAbgegrenzt() {
+        SearchHash s = Crypto.fromEnv(env("1:" + b64(randomKey(32)), "1", b64(randomKey(32)))).search();
+        assertFalse(Arrays.equals(s.hash("a", "bc"), s.hash("ab", "c")));
+        assertFalse(Arrays.equals(s.hash("user.email", ""), s.hash("user.emai", "l")));
+    }
+
+    @Test
+    void suchKeyGleichCryptoKeyIstStartfehler() {
+        String k = b64(randomKey(32));
+        ConfigException e = assertThrows(ConfigException.class, () -> Crypto.fromEnv(env("1:" + k, "1", k)));
+        assertTrue(e.getMessage().contains(Crypto.ENV_SEARCH_KEY), e.getMessage());
+        assertNoKeyMaterial(e.getMessage(), k);
+    }
+
+    /** Kaputte Eingaben auf den Pfaden über NumberFormatException und Base64: kein Wert, keine Cause. */
+    @Test
+    void kaputteEingabenLeakenNichts() {
+        String canary = "SECRETCANARY";
+        String k = b64(randomKey(32));
+        String s = b64(randomKey(32));
+        for (Map<String, String> e : java.util.List.of(
+                env(canary + ":" + k, "1", s),
+                env("1:" + canary + "%%", "1", s),
+                env("1:" + k, canary, s),
+                env("1:" + k, "1", canary + "%%"),
+                env(k, "1", s))) {
+            ConfigException ex = assertThrows(ConfigException.class, () -> Crypto.fromEnv(e));
+            assertFalse(ex.getMessage().contains(canary), ex.getMessage());
+            assertNoKeyMaterial(ex.getMessage(), k);
+            assertNull(ex.getCause(), ex.getMessage());
+        }
+        ConfigException ohneId = assertThrows(ConfigException.class, () -> Crypto.fromEnv(env(k, "1", s)));
+        assertTrue(ohneId.getMessage().contains("<id>:<base64>"), ohneId.getMessage());
+    }
+
+    @Test
+    void keyId255UndGleicheIdMitAnderemKey() {
+        String s = b64(randomKey(32));
+        Crypto c255 = Crypto.fromEnv(env("255:" + b64(randomKey(32)), "255", s));
+        byte[] enc = c255.fields().encrypt(bytes("x"), "a.b:1");
+        assertEquals(255, enc[0] & 0xff);
+        assertArrayEquals(bytes("x"), c255.fields().decrypt(enc, "a.b:1"));
+
+        Crypto andererKey = Crypto.fromEnv(env("255:" + b64(randomKey(32)), "255", s));
+        assertThrows(CryptoException.class, () -> andererKey.fields().decrypt(enc, "a.b:1"));
+    }
+
+    /** Key-ID 1 → 2 gekippt, beide Keys vorhanden: der Tag passt nicht mehr. */
+    @Test
+    void gekippteKeyIdFuehrtZuFehler() {
+        Crypto c = Crypto.fromEnv(env("1:" + b64(randomKey(32)) + ",2:" + b64(randomKey(32)), "1",
+                b64(randomKey(32))));
+        byte[] enc = c.fields().encrypt(bytes("x"), "a.b:1");
+        enc[0] = 2;
+        assertThrows(CryptoException.class, () -> c.fields().decrypt(enc, "a.b:1"));
+    }
+
     /** Weder der volle Base64-Wert noch ein erkennbarer Teil davon darf vorkommen. */
     private static void assertNoKeyMaterial(String text, String base64Key) {
         assertFalse(text.contains(base64Key), "voller Key in: " + text);
