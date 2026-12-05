@@ -117,6 +117,11 @@ public final class ConfigLoader {
             }
             checkOriginPort(path, origin);
         }
+        try {
+            yb.kernel.http.TrustedProxies.parse(cfg.http().trustedProxies());
+        } catch (IllegalArgumentException e) {
+            fail(path, "http.trustedProxies", e.getMessage());
+        }
         if (cfg.db() == null) {
             fail(path, "db", "fehlt");
         }

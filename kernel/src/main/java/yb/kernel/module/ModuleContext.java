@@ -12,6 +12,7 @@ import yb.kernel.http.Access;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.http.PrincipalResolver;
 import yb.kernel.http.RouteClass;
+import yb.kernel.http.UploadHandler;
 import yb.kernel.events.Events;
 import yb.kernel.events.ModuleEvents;
 import yb.kernel.jobs.Jobs;
@@ -105,6 +106,15 @@ public final class ModuleContext {
      */
     public void route(HandlerType method, String path, RouteClass routeClass, Access access, Handler handler) {
         routes.add(moduleName, method, path, routeClass, access, handler);
+    }
+
+    /**
+     * Registriert eine POST-Route mit eigenem Body-Limit {@code maxBytes}. Fehlt {@code Content-Length} oder ist sie
+     * größer, antwortet der Kernel mit 413 {@code http.too_large}, der {@code body} bricht nach {@code maxBytes} Bytes
+     * ebenfalls mit 413 ab. Sonst wie {@link #route}. Nur in {@code start(ctx)}.
+     */
+    public void upload(String path, RouteClass routeClass, Access access, long maxBytes, UploadHandler handler) {
+        routes.addUpload(moduleName, path, routeClass, access, maxBytes, handler);
     }
 
     /** Setzt den einen PrincipalResolver. Setzt ihn ein zweites Modul, ist das ein Startfehler. */

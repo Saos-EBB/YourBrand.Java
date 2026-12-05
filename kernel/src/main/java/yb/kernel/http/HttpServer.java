@@ -12,6 +12,10 @@ import org.slf4j.LoggerFactory;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.texts.Texts;
 
+import jakarta.servlet.DispatcherType;
+import org.eclipse.jetty.ee10.servlet.FilterHolder;
+
+import java.util.EnumSet;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -37,12 +41,25 @@ public final class HttpServer {
     /** Wie oben, {@code jetty} stellt zusätzlich Jetty ein (z. B. die WebSocket-Factory). */
     public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<JettyConfig> jetty,
                                 Consumer<RoutesConfig> routes) {
+        return start(cfg, texts, jetty, cfg.maxRequestBytes(), routes);
+    }
+
+    /**
+     * Wie oben. {@code maxBodyBytes} ist Javalins globales {@code maxRequestSize}: das größte Upload-Limit, mindestens
+     * {@code http.maxRequestBytes}. Normale Routen begrenzt trotzdem {@link BodyLimitFilter} auf {@code maxRequestBytes}.
+     */
+    public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<JettyConfig> jetty, long maxBodyBytes,
+                                Consumer<RoutesConfig> routes) {
+        TrustedProxies proxies = TrustedProxies.parse(cfg.trustedProxies());
         return Javalin.create(config -> {
             jetty.accept(config.jetty);
+            config.jetty.modifyServletContextHandler(h -> h.addFilter(
+                    new FilterHolder(new BodyLimitFilter(cfg.maxRequestBytes(), proxies)), "/*",
+                    EnumSet.of(DispatcherType.REQUEST)));
             config.concurrency.useVirtualThreads = true;
             config.startup.showJavalinBanner = false;
             config.jetty.port = cfg.port();
-            config.http.maxRequestSize = cfg.maxRequestBytes();
+            config.http.maxRequestSize = Math.max(cfg.maxRequestBytes(), maxBodyBytes);
             config.http.prefer405over404 = true;
 
             config.routes.before(HttpServer::securityHeaders);

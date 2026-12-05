@@ -28,7 +28,7 @@ public final class ModuleRoutes {
     public static final String WS = "/ws";
 
     private record Route(String module, HandlerType method, String path, RouteClass routeClass, Access access,
-                         Handler handler) {
+                         Handler handler, long uploadMax) {
     }
 
     private final List<Route> routes = new ArrayList<>();
@@ -36,10 +36,32 @@ public final class ModuleRoutes {
     private String resolverModule;
     private volatile PrincipalResolver resolver;
     private boolean installed;
+    private volatile long maxRequestBytes = Long.MAX_VALUE;
 
-    public synchronized void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
+    public void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                     Handler handler) {
-        requireNotInstalled(module, "route()");
+        add(module, method, path, routeClass, access, handler, 0);
+    }
+
+    /** POST-Route mit eigenem Body-Limit, siehe {@code ModuleContext.upload}. */
+    public void addUpload(String module, String path, RouteClass routeClass, Access access, long maxBytes,
+                          UploadHandler handler) {
+        Objects.requireNonNull(handler, "handler");
+        if (maxBytes < 1) {
+            throw new ModuleException("Modul '" + module + "': maxBytes muss mindestens 1 sein, ist " + maxBytes);
+        }
+        add(module, HandlerType.POST, path, routeClass, access, ctx -> handler.handle(ctx, ctx.bodyInputStream()),
+                maxBytes);
+    }
+
+    /** Das größte Upload-Limit aller Routen, 0 ohne Upload-Route. Javalins globales Limit richtet sich danach. */
+    public synchronized long maxUploadBytes() {
+        return routes.stream().mapToLong(Route::uploadMax).max().orElse(0);
+    }
+
+    private synchronized void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
+                                  Handler handler, long uploadMax) {
+        requireNotInstalled(module, uploadMax > 0 ? "upload()" : "route()");
         Objects.requireNonNull(method, "method");
         Objects.requireNonNull(routeClass, "routeClass");
         Objects.requireNonNull(access, "access");
@@ -64,7 +86,7 @@ public final class ModuleRoutes {
         if (owner != null) {
             throw new ModuleException("Route " + key + " ist doppelt: Module '" + owner + "' und '" + module + "'");
         }
-        routes.add(new Route(module, method, path, routeClass, access, handler));
+        routes.add(new Route(module, method, path, routeClass, access, handler, uploadMax));
     }
 
     public synchronized void principalResolver(String module, PrincipalResolver r) {
@@ -79,6 +101,12 @@ public final class ModuleRoutes {
 
     /** Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}. */
     public void install(RoutesConfig config, TenantConfig.Limits limits) {
+        install(config, limits, Long.MAX_VALUE);
+    }
+
+    /** Wie oben. {@code maxRequestBytes}: Limit für Content-Length bei Routen ohne eigenes Upload-Limit. */
+    public void install(RoutesConfig config, TenantConfig.Limits limits, long maxRequestBytes) {
+        this.maxRequestBytes = maxRequestBytes;
         List<Route> snapshot;
         synchronized (this) {
             installed = true;
@@ -123,7 +151,27 @@ public final class ModuleRoutes {
     private void handle(Route r, Context ctx) throws Exception {
         principal(ctx).ifPresent(p -> ctx.attribute(Http.PRINCIPAL, p));
         checkAccess(r.access(), Http.principal(ctx));
+        checkBodySize(r, ctx);
         r.handler().handle(ctx);
+    }
+
+    /**
+     * Content-Length gegen das Limit der Route, vor dem Lesen. Upload: fehlt sie (chunked), 413. Das Lesen selbst
+     * begrenzt {@code BodyLimitFilter}, auch wenn Content-Length fehlt oder lügt.
+     */
+    private void checkBodySize(Route r, Context ctx) {
+        long len = ctx.req().getContentLengthLong();
+        if (r.uploadMax() > 0) {
+            if (len < 0 || len > r.uploadMax()) {
+                throw new ApiError(413, "http.too_large");
+            }
+            Object limit = ctx.req().getAttribute(BodyLimitFilter.LIMIT);
+            if (limit instanceof BodyLimitFilter.Limit l) {
+                l.max = r.uploadMax();
+            }
+        } else if (len > maxRequestBytes) {
+            throw new ApiError(413, "http.too_large");
+        }
     }
 
     private static void checkAccess(Access access, Optional<Principal> principal) {
