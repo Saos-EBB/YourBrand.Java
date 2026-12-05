@@ -32,10 +32,12 @@ public final class ModuleRoutes {
     private final List<Route> routes = new ArrayList<>();
     private final Map<String, String> owners = new HashMap<>();
     private String resolverModule;
-    private PrincipalResolver resolver;
+    private volatile PrincipalResolver resolver;
+    private boolean installed;
 
-    public void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
+    public synchronized void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                     Handler handler) {
+        requireNotInstalled(module, "route()");
         Objects.requireNonNull(method, "method");
         Objects.requireNonNull(routeClass, "routeClass");
         Objects.requireNonNull(access, "access");
@@ -63,7 +65,8 @@ public final class ModuleRoutes {
         routes.add(new Route(module, method, path, routeClass, access, handler));
     }
 
-    public void principalResolver(String module, PrincipalResolver r) {
+    public synchronized void principalResolver(String module, PrincipalResolver r) {
+        requireNotInstalled(module, "principalResolver()");
         Objects.requireNonNull(r, "resolver");
         if (resolver != null) {
             throw new ModuleException("PrincipalResolver ist doppelt: Module '" + resolverModule + "' und '" + module + "'");
@@ -74,13 +77,25 @@ public final class ModuleRoutes {
 
     /** Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}. */
     public void install(RoutesConfig config, TenantConfig.Limits limits) {
+        List<Route> snapshot;
+        synchronized (this) {
+            installed = true;
+            snapshot = List.copyOf(routes);
+        }
         Map<RouteClass, Semaphore> guards = new EnumMap<>(RouteClass.class);
         guards.put(RouteClass.LIGHT, new Semaphore(limits.light()));
         guards.put(RouteClass.NORMAL, new Semaphore(limits.normal()));
         guards.put(RouteClass.HEAVY, new Semaphore(limits.heavy()));
-        for (Route r : routes) {
+        for (Route r : snapshot) {
             Semaphore guard = guards.get(r.routeClass());
             config.addHttpHandler(r.method(), r.path(), ctx -> guarded(guard, r, ctx));
+        }
+    }
+
+    /** Nach dem Start (HTTP läuft schon) würde eine neue Route still ignoriert. Deshalb ein Fehler. */
+    private void requireNotInstalled(String module, String call) {
+        if (installed) {
+            throw new ModuleException("Modul '" + module + "': " + call + " nach dem Start ist nicht erlaubt, nur in start(ctx)");
         }
     }
 

@@ -59,6 +59,7 @@ ctx.route(HandlerType.GET, "/demo/me", RouteClass.NORMAL, Access.USER,
 - `RouteClass` (`LIGHT`, `NORMAL`, `HEAVY`) wählt das Limit gleichzeitiger Requests aus `http.limits` in `tenant.json`. Ist die Klasse voll, gibt es sofort 503 `http.overloaded` mit `Retry-After: 1`. `HEAVY` für teure Routen (Exporte, große Abfragen), `LIGHT` für billige.
 - `Access.PUBLIC` prüft nichts. `Access.USER` ohne Principal ergibt 401. `Access.role("x")` ohne Principal ergibt 401, ohne die Rolle 403.
 - Den Principal lesen: `Http.principal(c)` (Optional) oder `Http.requirePrincipal(c)` (sonst 401). Ohne `PrincipalResolver` (später Modul auth) gibt es nie einen.
+- Routen und Resolver nur in `start(ctx)`. Ein Aufruf danach ist eine `ModuleException`.
 - Startfehler: keine HTTP-Methode (z. B. `BEFORE`), Pfad ohne führendes `/`, mit `/` am Ende oder mit `//`, Methode plus Pfad doppelt, `/health` (reserviert), ein zweiter `PrincipalResolver`.
 
 ## Migrationen und DB-Zugriff

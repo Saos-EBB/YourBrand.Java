@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -167,6 +168,24 @@ class KernelRoutesTest extends PostgresTest {
             ModuleException e = assertThrows(ModuleException.class,
                     () -> Kernel.start(tenant("slashy", List.of("slashy")), secrets(), List.of(m)), path);
             assertTrue(e.getMessage().contains("darf nicht auf / enden und kein // enthalten"), e.getMessage());
+        }
+    }
+
+    @Test
+    void registrationAfterStartFails() {
+        AtomicReference<ModuleContext> saved = new AtomicReference<>();
+        Module m = new M("late", saved::set);
+        Kernel k = Kernel.start(tenant("late", List.of("late")), secrets(), List.of(m));
+        try {
+            ModuleException route = assertThrows(ModuleException.class, () -> saved.get()
+                    .route(HandlerType.GET, "/late", RouteClass.LIGHT, Access.PUBLIC, c -> { }));
+            assertTrue(route.getMessage().contains("route() nach dem Start ist nicht erlaubt"), route.getMessage());
+
+            ModuleException resolver = assertThrows(ModuleException.class,
+                    () -> saved.get().principalResolver(c -> Optional.empty()));
+            assertTrue(resolver.getMessage().contains("principalResolver() nach dem Start"), resolver.getMessage());
+        } finally {
+            k.stop();
         }
     }
 
