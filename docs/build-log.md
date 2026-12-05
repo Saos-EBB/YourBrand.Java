@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — feat(http): LoadGuard pro Lastklasse
+**Was:** `http.limits` (light/normal/heavy, je 1–10000, Pflicht) in `tenant.json`, Dev 200/50/5. `ModuleRoutes.install` legt pro `RouteClass` eine `Semaphore` an. Jeder Request auf eine Modul-Route ruft vor Resolver und Access `tryAcquire()` ohne Warten auf, sonst 503 `http.overloaded` mit `Retry-After: 1`. Freigabe im `finally`. `/health` ist ausgenommen. `LoadGuardTest` (Limit 1): zweiter paralleler Request sofort 503 und Resolver nicht aufgerufen, danach 200, Freigabe nach Exception, `/health` 200 bei allen drei Klassen voll.
+**Nicht gebaut:** kein Rate-Limit pro IP oder User, kein Warten beim Acquire, keine Metriken, keine Freigabe für asynchrone Handler.
+
 ## 2026-12-04 — feat(http): Modul-Routen mit Access-Kontrolle
 **Was:** `ctx.route(...)` und `ctx.principalResolver(...)` im `ModuleContext`. `ModuleRoutes` prüft beim Start und wickelt jeden Handler ein (Principal → Access → Handler). `Access` (PUBLIC/USER/role), `Principal`, `PrincipalResolver`, `Http.principal`/`requirePrincipal`, `RouteClass` (noch ohne Wirkung). Javalins `HttpResponseException` wird über eine feste Code-Tabelle zu problem+json, die Message nie in die Antwort. Die `error(…)`-Handler sind damit weg. `mod-demo` hat `GET /demo/hello` (PUBLIC) und `GET /demo/me` (USER, ohne auth 401), getestet ohne DB in `DemoModuleTest`.
 **Nicht gebaut:** kein Login- oder Session-Code, keine Wirkung von `RouteClass`, keine Normalisierung von Pfadparametern beim Duplikat-Check, kein eigener Handler-Typ.

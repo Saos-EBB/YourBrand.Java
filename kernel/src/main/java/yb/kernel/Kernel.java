@@ -63,7 +63,7 @@ public final class Kernel {
                 String state = dbOk ? "ok" : "down";
                 ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
             });
-            moduleRoutes.install(routes);
+            moduleRoutes.install(routes, cfg.http().limits());
         });
     }
 

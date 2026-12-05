@@ -53,7 +53,11 @@ public abstract class PostgresTest {
 
     /** Tenant auf zufälligem Port gegen den Test-Container. */
     protected static TenantConfig tenant(String slug, List<String> modules) {
-        return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024), dbConfig(), modules, Map.of());
+        return tenant(slug, modules, new TenantConfig.Limits(200, 50, 5));
+    }
+
+    protected static TenantConfig tenant(String slug, List<String> modules, TenantConfig.Limits limits) {
+        return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024, limits), dbConfig(), modules, Map.of());
     }
 
     protected static Connection connectAs(String user, String password) throws SQLException {

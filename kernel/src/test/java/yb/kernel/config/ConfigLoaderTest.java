@@ -21,7 +21,7 @@ class ConfigLoaderTest {
 
         assertEquals("acme-1", cfg.slug());
         assertEquals("Acme", cfg.name());
-        assertEquals(new TenantConfig.Http(8080, 1048576), cfg.http());
+        assertEquals(new TenantConfig.Http(8080, 1048576, new TenantConfig.Limits(200, 50, 5)), cfg.http());
         assertEquals(new TenantConfig.Db("jdbc:postgresql://localhost:5432/yb", 10, 5000), cfg.db());
         assertEquals(List.of("shop", "mail"), cfg.modules());
         assertEquals("EUR", cfg.config().get("shop").get("currency").asText());
@@ -70,6 +70,16 @@ class ConfigLoaderTest {
     @Test
     void rejectsMaxRequestBytesOutOfRange() {
         assertFails("http-bad-max-request.json", "Feld 'http.maxRequestBytes' muss zwischen 1024 und 52428800 liegen, ist 1023");
+    }
+
+    @Test
+    void rejectsMissingLimits() {
+        assertFails("http-missing-limits.json", "Feld 'http.limits' fehlt");
+    }
+
+    @Test
+    void rejectsLimitOutOfRange() {
+        assertFails("http-bad-limits.json", "Feld 'http.limits.heavy' muss zwischen 1 und 10000 liegen, ist 0");
     }
 
     @Test
