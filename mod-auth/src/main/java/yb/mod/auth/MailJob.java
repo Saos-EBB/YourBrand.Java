@@ -8,4 +8,5 @@ public record MailJob(String id, String lang, String kind, String payload) {
 
     static final String VERIFY = "verify";
     static final String EXISTS = "exists";
+    static final String DEVICE = "device";
 }

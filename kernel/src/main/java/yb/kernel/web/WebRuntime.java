@@ -129,12 +129,13 @@ public final class WebRuntime {
         return new Page(texts, tenantName, title == null ? tenantName : title, assets, links);
     }
 
-    /** Dieselbe Regel wie beim Zugriff auf die Route: PUBLIC immer, USER mit Principal, Rolle mit der Rolle. */
+    /** Dieselbe Regel wie beim Zugriff auf die Route: PUBLIC immer, USER mit Principal, Rolle mit der Rolle, GUEST nur ohne Principal (nur für nav). */
     static boolean visible(Access access, Optional<Principal> principal) {
         return switch (access) {
             case Access.Public p -> true;
             case Access.User u -> principal.isPresent();
             case Access.Role r -> principal.isPresent() && principal.get().roles().contains(r.name());
+            case Access.Guest g -> principal.isEmpty();
         };
     }
 }

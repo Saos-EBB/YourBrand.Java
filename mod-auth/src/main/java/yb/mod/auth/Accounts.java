@@ -37,6 +37,18 @@ final class Accounts {
         }
     }
 
+    /** Räumt Abgelaufenes auf: Sessions, Tokens (1 Tag Nachlauf) und Geräte, die nie bestätigt wurden (7 Tage). */
+    static void purgeExpired(Connection c) throws SQLException {
+        for (String sql : new String[]{
+                "DELETE FROM auth.sessions WHERE expires_at < now()",
+                "DELETE FROM auth.tokens WHERE expires_at < now() - interval '1 day'",
+                "DELETE FROM auth.devices WHERE confirmed_at IS NULL AND created_at < now() - interval '7 days'"}) {
+            try (PreparedStatement p = c.prepareStatement(sql)) {
+                p.executeUpdate();
+            }
+        }
+    }
+
     private boolean mayMailExists(byte[] emailHash) {
         return existsMails.tryAcquire(java.util.HexFormat.of().formatHex(emailHash));
     }
@@ -189,7 +201,7 @@ final class Accounts {
     }
 
     /** Plant den Mail-Job in der laufenden tx. Adresse und Link sind verschlüsselt (AAD mit der Job-Id). */
-    private void scheduleMail(String kind, String to, String url) {
+    void scheduleMail(String kind, String to, String url) {
         String id = UUID.randomUUID().toString();
         byte[] sealed = ctx.crypto().fields().encrypt((to + "\n" + url).getBytes(StandardCharsets.UTF_8),
                 "auth.mail.payload:" + id);

@@ -36,6 +36,19 @@ final class Limiter {
         }
     }
 
+    /** Zählt einen Versuch, ohne ihn zu prüfen (für Limits, die nur Fehlschläge zählen). */
+    void hit(String key) {
+        counts.get(key, k -> new AtomicInteger()).incrementAndGet();
+    }
+
+    /** Nimmt einen mit {@link #tryAcquire} gezählten Versuch zurück (z. B. weil er doch kein Fehlschlag war). */
+    void release(String key) {
+        AtomicInteger n = counts.getIfPresent(key);
+        if (n != null) {
+            n.updateAndGet(v -> Math.max(0, v - 1));
+        }
+    }
+
     /** Zählt den Versuch und sagt, ob er noch erlaubt ist. */
     boolean tryAcquire(String key) {
         return counts.get(key, k -> new AtomicInteger()).incrementAndGet() <= max;
