@@ -16,7 +16,18 @@ public record TenantConfig(
         Ws ws,
         Texts texts,
         List<String> modules,
-        Map<String, JsonNode> config) {
+        Map<String, JsonNode> config,
+        Mail mail) {
+
+    /** Ohne Mail-Block (Tests, Mandanten ohne Mail). */
+    public TenantConfig(String slug, String name, Http http, Db db, Jobs jobs, Ws ws, Texts texts,
+                        List<String> modules, Map<String, JsonNode> config) {
+        this(slug, name, http, db, jobs, ws, texts, modules, config, null);
+    }
+
+    /** Mail-Versand: {@code type} ist heute nur {@code log}, {@code from} der Absender. Der Block ist optional. */
+    public record Mail(String type, String from) {
+    }
 
     /**
      * {@code maxRequestBytes}: größter Request-Body in Bytes, den ein Handler lesen darf.

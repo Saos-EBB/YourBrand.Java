@@ -18,6 +18,7 @@ import yb.kernel.jobs.Jobs;
 import yb.kernel.jobs.ModuleJobs;
 import yb.kernel.jobs.OneTimeJob;
 import yb.kernel.jobs.RecurringJob;
+import yb.kernel.mail.Mail;
 import yb.kernel.settings.ModuleSettings;
 import yb.kernel.settings.Settings;
 import yb.kernel.texts.Texts;
@@ -51,18 +52,20 @@ public final class ModuleContext {
     private final ModuleSettings moduleSettings;
     private final Crypto crypto;
     private final GdprRegistry gdpr;
+    private final Mail mail;
 
-    /** Ohne GDPR (Tests): {@link #gdpr} wirft dann eine {@link ModuleException}. */
+    /** Ohne GDPR und Mail (Tests): {@link #gdpr} und {@link #mail} werfen dann eine {@link ModuleException}. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
                          Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto) {
-        this(moduleName, config, ports, db, routes, jobs, events, webSockets, texts, settings, crypto, null);
+        this(moduleName, config, ports, db, routes, jobs, events, webSockets, texts, settings, crypto, null, null);
     }
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
                          Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto,
-                         GdprRegistry gdpr) {
+                         GdprRegistry gdpr, Mail mail) {
         this.gdpr = gdpr;
+        this.mail = mail;
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -182,6 +185,14 @@ public final class ModuleContext {
             throw new ModuleException("Modul '" + moduleName + "': gdpr(...) ist in diesem Kontext nicht verfügbar");
         }
         gdpr.register(moduleName, hook);
+    }
+
+    /** Mail-Versand. Ohne {@code mail}-Block in tenant.json ist das eine {@link ModuleException}. */
+    public Mail mail() {
+        if (mail == null) {
+            throw new ModuleException("Modul '" + moduleName + "' nutzt ctx.mail(), aber es gibt kein mail in tenant.json");
+        }
+        return mail;
     }
 
     public <P> void provide(Class<P> port, P impl) {

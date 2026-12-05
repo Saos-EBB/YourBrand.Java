@@ -161,6 +161,14 @@ public final class ConfigLoader {
         if (!langs.contains(texts.defaultLanguage())) {
             fail(path, "texts.default", "'" + texts.defaultLanguage() + "' steht nicht in texts.languages");
         }
+        if (cfg.mail() != null) {
+            if (cfg.mail().type() == null || cfg.mail().type().isBlank()) {
+                fail(path, "mail.type", "darf nicht leer sein");
+            }
+            if (!MailAddress.isPlausible(cfg.mail().from())) {
+                fail(path, "mail.from", "muss eine Adresse mit genau einem @ ohne Zeilenumbruch sein");
+            }
+        }
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");
         }

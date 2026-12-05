@@ -16,6 +16,8 @@ import yb.kernel.http.HttpServer;
 import yb.kernel.http.ModuleRoutes;
 import yb.kernel.jobs.JobSettings;
 import yb.kernel.jobs.Jobs;
+import yb.kernel.mail.Mail;
+import yb.kernel.mail.Mails;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
@@ -74,6 +76,8 @@ public final class Kernel {
     static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir, Iterable<Module> found,
                         JobSettings jobSettings) {
         Objects.requireNonNull(crypto, "crypto");
+        // Ganz vorn: ein Mandant außerhalb von dev mit Log-Mail scheitert, bevor etwas migriert wird.
+        Mail mail = Mails.fromConfig(cfg.slug(), cfg.mail());
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
         List<String> names = modules.stream().map(Module::name).toList();
         // Vor der DB: ein Fehler in den Texten bricht den Start ab, ohne dass migriert wurde.
@@ -91,7 +95,7 @@ public final class Kernel {
             Settings settings = new Settings(db);
             GdprRegistry gdprHooks = new GdprRegistry(names);
             gdpr = gdprHooks.service(jobs, db, ws);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto, gdprHooks, gdpr);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto, gdprHooks, gdpr, mail);
             gdprHooks.close();
             settings.start();
             events.start();
@@ -124,13 +128,13 @@ public final class Kernel {
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
                                              Events events, WebSockets ws, Texts texts, Settings settings, Crypto crypto,
-                                             GdprRegistry gdprHooks, GdprService gdpr) {
+                                             GdprRegistry gdprHooks, GdprService gdpr, Mail mail) {
         Ports ports = new Ports();
         ports.provide("kernel", GdprService.class, gdpr);
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto, gdprHooks));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto, gdprHooks, mail));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);
