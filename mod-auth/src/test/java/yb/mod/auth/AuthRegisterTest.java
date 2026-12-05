@@ -554,15 +554,25 @@ class AuthRegisterTest extends PostgresTest {
     }
 
     @Test
-    void roleCannotBeUpdatedByModuleRole() throws Exception {
+    void roleCannotBeEscalatedToOwnerOrChangedOnOwnerByModuleRole() throws Exception {
         start("{\"leakCheck\":false}");
         register("priv_u", "priv@example.org");
+        register("boss_u", "boss@example.org");
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("UPDATE auth.users SET role = 'owner' WHERE handle = 'boss_u'");
+        }
         try (Connection c = module("auth"); Statement s = c.createStatement()) {
-            assertThrows(java.sql.SQLException.class, () -> s.execute("UPDATE auth.users SET role = 'owner'"));
+            // Admin vergeben darf das Modul (Owner-Funktion), Owner machen nie.
+            assertThrows(java.sql.SQLException.class, () -> s.execute("UPDATE auth.users SET role = 'owner' WHERE handle = 'priv_u'"));
+        }
+        try (Connection c = module("auth"); Statement s = c.createStatement()) {
+            assertThrows(java.sql.SQLException.class, () -> s.execute("UPDATE auth.users SET role = 'admin' WHERE handle = 'boss_u'"));
         }
         try (Connection c = module("auth"); Statement s = c.createStatement()) {
             assertThrows(java.sql.SQLException.class, () -> s.execute("UPDATE auth.users SET banned_until = 'infinity'"));
         }
+        assertEquals("user", one("SELECT role FROM auth.users WHERE handle = 'priv_u'"));
+        assertEquals("owner", one("SELECT role FROM auth.users WHERE handle = 'boss_u'"));
     }
 
     @Test

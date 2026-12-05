@@ -5,6 +5,7 @@ import io.javalin.http.HandlerType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yb.kernel.crypto.Crypto;
+import yb.kernel.gdpr.GdprService;
 import yb.kernel.http.Access;
 import yb.kernel.http.ApiError;
 import yb.kernel.http.Http;
@@ -24,7 +25,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Konten: Registrierung mit Einwilligung und E-Mail-Bestätigung. Login, Geräte und Sessions; Reset folgt in einem späteren PR.
+ * Konten: Registrierung mit Einwilligung und E-Mail-Bestätigung. Login, Geräte und Sessions, Passwort-Reset, Konto-Seite, DSGVO und die Admin-Rolle.
  */
 public final class AuthModule implements Module {
 
@@ -86,11 +87,26 @@ public final class AuthModule implements Module {
         // Unbestätigte Konten verfallen nach 48 h: sonst ließe sich mit fremden Adressen Mail-Squatting betreiben.
         ctx.job(RecurringJob.every("auth.purge_unverified", Duration.ofHours(1), Accounts::purgeUnverified));
         ctx.job(RecurringJob.every("auth.purge_expired", Duration.ofHours(1), Accounts::purgeExpired));
+        Reset reset = new Reset(ctx, passwords, leak, origin, lang);
+        ctx.job(new OneTimeJob<>("auth.reset_request", ResetJob.class, reset::job));
+        AccountRoutes account = new AccountRoutes(ctx, login, passwords, leak, cookies, ctx.port(GdprService.class));
         ctx.gdpr(new AuthGdpr(ctx.crypto()));
         ctx.principalResolver(new SessionResolver(ctx, cookies));
         ctx.nav("auth.nav.login", "/login", Access.GUEST, 900);
         ctx.nav("auth.nav.register", "/register", Access.GUEST, 910);
+        ctx.nav("auth.nav.account", "/account", Access.USER, 915);
         ctx.nav("auth.nav.logout", "/logout", Access.USER, 920);
+
+        ctx.route(HandlerType.GET, "/reset", RouteClass.NORMAL, Access.PUBLIC, c -> Web.render(c, "auth/reset.jte", null));
+        ctx.route(HandlerType.POST, "/reset", RouteClass.NORMAL, Access.PUBLIC, reset::request);
+        ctx.route(HandlerType.GET, "/reset/confirm", RouteClass.LIGHT, Access.PUBLIC, reset::form);
+        ctx.route(HandlerType.POST, "/reset/confirm", RouteClass.NORMAL, Access.PUBLIC, reset::confirm);
+        ctx.route(HandlerType.GET, "/account", RouteClass.NORMAL, Access.USER, account::page);
+        ctx.route(HandlerType.POST, "/account/devices/{id}/logout", RouteClass.NORMAL, Access.USER, account::deviceLogout);
+        ctx.route(HandlerType.POST, "/account/password", RouteClass.NORMAL, Access.USER, account::changePassword);
+        ctx.route(HandlerType.GET, "/account/export", RouteClass.HEAVY, Access.USER, account::export);
+        ctx.route(HandlerType.POST, "/account/delete", RouteClass.NORMAL, Access.USER, account::delete);
+        ctx.route(HandlerType.POST, "/account/admin", RouteClass.NORMAL, Access.role("owner"), account::admin);
 
         ctx.route(HandlerType.GET, "/login", RouteClass.NORMAL, Access.PUBLIC, c -> Web.render(c, "auth/login.jte", null));
         ctx.route(HandlerType.POST, "/login", RouteClass.NORMAL, Access.PUBLIC, login::login);
@@ -171,6 +187,21 @@ public final class AuthModule implements Module {
         // sonst ließe sich über die Antwortzeit erkennen, ob eine Adresse registriert ist.
         byte[] hash = passwords.hash(password);
         accounts.register(handle, email, hash, setup == null ? null : Tokens.hash(setup), origin);
+    }
+
+    /** Länge (Code Points) und Leak-Check des neuen Passworts, wie bei der Registrierung. Gibt das Passwort zurück. */
+    static String checkNewPassword(String password, LeakCheck leak) {
+        if (password == null) {
+            throw new ApiError(400, "auth.password_invalid");
+        }
+        int len = password.codePointCount(0, password.length());
+        if (len < MIN_PASSWORD || len > MAX_PASSWORD) {
+            throw new ApiError(400, "auth.password_invalid");
+        }
+        if (leak.isPwned(password)) {
+            throw new ApiError(400, "auth.password_pwned");
+        }
+        return password;
     }
 
     private static void sendMail(ModuleContext ctx, MailJob d) {

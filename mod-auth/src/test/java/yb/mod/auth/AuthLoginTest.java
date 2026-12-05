@@ -800,12 +800,14 @@ class AuthLoginTest extends PostgresTest {
                 + "AND (p.proacl IS NULL OR has_function_privilege('public', p.oid, 'EXECUTE'))"));
         assertEquals("yb_migrator", one("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE proname = 'set_ban'"));
         // Das Modul darf role und Sperre nicht selbst ändern, auch nicht das Geräte-Token oder die Session-Zuordnung.
-        for (String col : List.of("auth.users:role", "auth.users:banned_until", "auth.devices:token_hash", "auth.devices:user_id",
+        for (String col : List.of("auth.users:banned_until", "auth.devices:token_hash", "auth.devices:user_id",
                 "auth.sessions:token_hash", "auth.sessions:user_id", "auth.sessions:device_id", "auth.tokens:token_hash",
                 "auth.tokens:device_id", "auth.credentials:user_id")) {
             String[] p = col.split(":");
             assertEquals("f", one("SELECT has_column_privilege('auth', '" + p[0] + "', '" + p[1] + "', 'UPDATE')"), col);
         }
+        // role darf das Modul ändern (Admin vergeben), Owner-Wechsel sperrt ein Trigger (siehe AuthAccountTest).
+        assertEquals("t", one("SELECT has_column_privilege('auth', 'auth.users', 'role', 'UPDATE')"));
         assertEquals("t", one("SELECT has_column_privilege('auth', 'auth.devices', 'confirmed_at', 'UPDATE')"));
         assertEquals("t", one("SELECT has_column_privilege('auth', 'auth.sessions', 'expires_at', 'UPDATE')"));
         assertEquals("t", one("SELECT has_column_privilege('auth', 'auth.tokens', 'used_at', 'UPDATE')"));

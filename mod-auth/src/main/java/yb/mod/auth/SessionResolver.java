@@ -44,7 +44,7 @@ final class SessionResolver implements PrincipalResolver {
                     JOIN auth.users u ON u.id = s.user_id
                     JOIN auth.devices d ON d.id = s.device_id
                     WHERE s.token_hash = ? AND s.expires_at > now() AND s.created_at > now() - interval '90 days'
-                      AND u.deleted_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= now())
+                      AND u.deleted_at IS NULL AND u.delete_requested_at IS NULL AND (u.banned_until IS NULL OR u.banned_until <= now())
                       AND d.confirmed_at IS NOT NULL""")) {
                 p.setBytes(1, hash);
                 try (ResultSet rs = p.executeQuery()) {
