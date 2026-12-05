@@ -13,6 +13,7 @@ import yb.kernel.events.Events;
 import yb.kernel.jobs.Jobs;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.Ports;
+import yb.kernel.texts.Texts;
 import yb.kernel.ws.WebSockets;
 
 import java.net.URI;
@@ -21,6 +22,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -47,13 +49,15 @@ class DemoModuleTest {
     static void start() {
         ModuleRoutes routes = new ModuleRoutes();
         Jobs jobs = new Jobs();
-        ws = new WebSockets(WS, List.of(ORIGIN));
+        Texts texts = Texts.load(Map.of("demo", DemoModule.class.getClassLoader()),
+                new TenantConfig.Texts("de", List.of("de", "en")), null);
+        ws = new WebSockets(WS, List.of(ORIGIN), texts);
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");
         new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes, jobs,
-                new Events(jobs, null, List.of("demo")), ws));
+                new Events(jobs, null, List.of("demo")), ws, texts));
         TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5), List.of(ORIGIN));
         // Ohne auth-Modul: Der Test-Resolver liest den User aus X-Test-User, nur für das WebSocket-Upgrade.
-        app = HttpServer.start(http, ws::configure, r -> {
+        app = HttpServer.start(http, texts, ws::configure, r -> {
             routes.install(r, http.limits());
             ws.install(r, c -> Optional.ofNullable(c.header("X-Test-User"))
                     .map(u -> new Principal(UUID.fromString(u), Set.of())));
@@ -81,7 +85,7 @@ class DemoModuleTest {
 
         assertEquals(401, res.statusCode());
         assertTrue(res.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json"));
-        assertEquals("{\"type\":\"about:blank\",\"title\":\"http.unauthorized\",\"status\":401,\"code\":\"http.unauthorized\"}",
+        assertEquals("{\"type\":\"about:blank\",\"title\":\"Bitte melde dich an.\",\"status\":401,\"code\":\"http.unauthorized\"}",
                 res.body());
     }
 

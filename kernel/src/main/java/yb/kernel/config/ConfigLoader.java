@@ -30,6 +30,8 @@ public final class ConfigLoader {
     static final Pattern ORIGIN = Pattern.compile(
             "^(https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?|http://localhost:[0-9]{1,5})$");
 
+    static final Pattern LANGUAGE = Pattern.compile("^[a-z]{2}$");
+
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{2,32}$");
 
     private static final ObjectMapper MAPPER = new ObjectMapper()
@@ -146,6 +148,19 @@ public final class ConfigLoader {
         checkRange(path, "ws.maxMessageBytes", ws.maxMessageBytes(), 256, 1024 * 1024);
         checkRange(path, "ws.maxMessagesPerSecond", ws.maxMessagesPerSecond(), 5, 1000);
         checkRange(path, "ws.idleTimeoutSeconds", ws.idleTimeoutSeconds(), 10, 3600);
+        TenantConfig.Texts texts = cfg.texts();
+        if (texts == null || texts.languages() == null || texts.languages().isEmpty()) {
+            fail(path, "texts.languages", "fehlt oder ist leer");
+        }
+        Set<String> langs = new HashSet<>();
+        for (String lang : texts.languages()) {
+            if (lang == null || !LANGUAGE.matcher(lang).matches() || !langs.add(lang)) {
+                fail(path, "texts.languages", "Eintrag '" + lang + "' muss auf " + LANGUAGE.pattern() + " passen und eindeutig sein");
+            }
+        }
+        if (!langs.contains(texts.defaultLanguage())) {
+            fail(path, "texts.default", "'" + texts.defaultLanguage() + "' steht nicht in texts.languages");
+        }
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");
         }

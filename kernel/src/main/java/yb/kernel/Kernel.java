@@ -18,10 +18,14 @@ import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
 import yb.kernel.module.ModuleLoader;
 import yb.kernel.module.Ports;
+import yb.kernel.texts.Texts;
 import yb.kernel.ws.WebSockets;
 
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.ServiceLoader;
 
 /** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, Scheduler starten, HTTP starten. */
@@ -44,31 +48,41 @@ public final class Kernel {
         this.ws = ws;
     }
 
-    public static Kernel start(TenantConfig cfg, DbSecrets secrets) {
-        return start(cfg, secrets, ServiceLoader.load(Module.class));
+    /** {@code tenantDir}: Ordner der tenant.json. Text-Overrides des Mandanten liegen in {@code <tenantDir>/texts/}. */
+    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Path tenantDir) {
+        return start(cfg, secrets, tenantDir, ServiceLoader.load(Module.class), JobSettings.DEFAULT);
     }
 
-    /** Wie {@link #start(TenantConfig, DbSecrets)}, aber mit vorgegebenen Modulen (für Tests). */
+    /** Mit vorgegebenen Modulen und ohne Text-Overrides (für Tests). */
     public static Kernel start(TenantConfig cfg, DbSecrets secrets, Iterable<Module> found) {
-        return start(cfg, secrets, found, JobSettings.DEFAULT);
+        return start(cfg, secrets, null, found, JobSettings.DEFAULT);
     }
 
     /** Wie oben, mit eigenen Scheduler-Intervallen (Tests). */
     static Kernel start(TenantConfig cfg, DbSecrets secrets, Iterable<Module> found, JobSettings jobSettings) {
+        return start(cfg, secrets, null, found, jobSettings);
+    }
+
+    static Kernel start(TenantConfig cfg, DbSecrets secrets, Path tenantDir, Iterable<Module> found,
+                        JobSettings jobSettings) {
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
         List<String> names = modules.stream().map(Module::name).toList();
+        // Vor der DB: ein Fehler in den Texten bricht den Start ab, ohne dass migriert wurde.
+        Map<String, ClassLoader> loaders = new LinkedHashMap<>();
+        modules.forEach(m -> loaders.put(m.name(), m.getClass().getClassLoader()));
+        Texts texts = Texts.load(loaders, cfg.texts(), tenantDir == null ? null : tenantDir.resolve("texts"));
 
         Migrator.run(cfg.db().url(), secrets, names);
         Db db = Db.open(cfg.slug(), cfg.db(), secrets, names, cfg.jobs().threads());
         Jobs jobs = new Jobs();
-        WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins());
+        WebSockets ws = new WebSockets(cfg.ws(), cfg.http().allowedOrigins(), texts);
         try {
             Events events = new Events(jobs, db, names);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts);
             events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
             String version = version();
-            Javalin app = startHttp(cfg, db, version, names, routes, ws);
+            Javalin app = startHttp(cfg, db, version, names, routes, ws, texts);
             LOG.info("Tenant {} läuft auf Port {}, Version {}, Module {}", cfg.slug(), app.port(), version, names);
             return new Kernel(app, jobs, db, ws);
         } catch (RuntimeException e) {
@@ -80,8 +94,8 @@ public final class Kernel {
     }
 
     private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules,
-                                     ModuleRoutes moduleRoutes, WebSockets ws) {
-        return HttpServer.start(cfg.http(), ws::configure, routes -> {
+                                     ModuleRoutes moduleRoutes, WebSockets ws, Texts texts) {
+        return HttpServer.start(cfg.http(), texts, ws::configure, routes -> {
             routes.get(ModuleRoutes.HEALTH, ctx -> {
                 boolean dbOk = db.ping();
                 String state = dbOk ? "ok" : "down";
@@ -94,12 +108,12 @@ public final class Kernel {
 
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
-                                             Events events, WebSockets ws) {
+                                             Events events, WebSockets ws, Texts texts) {
         Ports ports = new Ports();
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);

@@ -7,6 +7,7 @@ import yb.kernel.config.DbSecrets;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.db.Db;
 import yb.kernel.db.ModulePasswords;
+import yb.kernel.texts.Texts;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -32,6 +33,7 @@ public abstract class PostgresTest {
     protected static final String ORIGIN = "https://app.yb.example";
     /** Die Dev-Werte aus tenants/dev/tenant.json. */
     protected static final TenantConfig.Ws WS = new TenantConfig.Ws(1000, 5, 16384, 20, 60);
+    protected static final TenantConfig.Texts TEXTS = new TenantConfig.Texts("de", List.of("de", "en"));
 
     protected static final PostgreSQLContainer PG = new PostgreSQLContainer("postgres:19")
             .withDatabaseName("yb")
@@ -63,8 +65,15 @@ public abstract class PostgresTest {
 
     protected static TenantConfig tenant(String slug, List<String> modules, TenantConfig.Limits limits) {
         return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024, limits, List.of(ORIGIN)),
-                dbConfig(), new TenantConfig.Jobs(2), WS, modules, Map.of());
+                dbConfig(), new TenantConfig.Jobs(2), WS, TEXTS, modules, Map.of());
     }
+
+    /** Der title eines Fehlers: Kernel-Text in der Standardsprache de, ohne Text der Code selbst. */
+    protected static String title(String code) {
+        return KERNEL_TEXTS.get("de", code);
+    }
+
+    private static final Texts KERNEL_TEXTS = Texts.load(Map.of(), TEXTS, null);
 
     protected static Connection connectAs(String user, String password) throws SQLException {
         return DriverManager.getConnection(PG.getJdbcUrl(), user, password);

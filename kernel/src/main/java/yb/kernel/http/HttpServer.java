@@ -10,6 +10,7 @@ import io.javalin.http.HttpResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yb.kernel.config.TenantConfig;
+import yb.kernel.texts.Texts;
 
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -25,13 +26,17 @@ public final class HttpServer {
     private HttpServer() {
     }
 
-    /** Startet den Server. {@code routes} registriert die Routen (Kernel und Module). */
-    public static Javalin start(TenantConfig.Http cfg, Consumer<RoutesConfig> routes) {
-        return start(cfg, jetty -> { }, routes);
+    /**
+     * Startet den Server. {@code routes} registriert die Routen (Kernel und Module). {@code texts} liefert den
+     * {@code title} der Fehler, in der Standardsprache.
+     */
+    public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<RoutesConfig> routes) {
+        return start(cfg, texts, jetty -> { }, routes);
     }
 
     /** Wie oben, {@code jetty} stellt zusätzlich Jetty ein (z. B. die WebSocket-Factory). */
-    public static Javalin start(TenantConfig.Http cfg, Consumer<JettyConfig> jetty, Consumer<RoutesConfig> routes) {
+    public static Javalin start(TenantConfig.Http cfg, Texts texts, Consumer<JettyConfig> jetty,
+                                Consumer<RoutesConfig> routes) {
         return Javalin.create(config -> {
             jetty.accept(config.jetty);
             config.concurrency.useVirtualThreads = true;
@@ -41,12 +46,12 @@ public final class HttpServer {
             config.http.prefer405over404 = true;
 
             config.routes.before(HttpServer::securityHeaders);
-            config.routes.exception(ApiError.class, (e, ctx) -> problem(ctx, e.status(), e.code(), null));
-            config.routes.exception(HttpResponseException.class, HttpServer::javalinResponse);
+            config.routes.exception(ApiError.class, (e, ctx) -> problem(ctx, texts, e.status(), e.code(), null));
+            config.routes.exception(HttpResponseException.class, (e, ctx) -> javalinResponse(e, ctx, texts));
             config.routes.exception(Exception.class, (e, ctx) -> {
                 String logId = UUID.randomUUID().toString();
                 LOG.error("Unerwarteter Fehler bei {} {}, logId={}", ctx.method(), ctx.path(), logId, e);
-                problem(ctx, 500, "http.internal", logId);
+                problem(ctx, texts, 500, "http.internal", logId);
             });
 
             routes.accept(config.routes);
@@ -58,13 +63,13 @@ public final class HttpServer {
      * und alles, was ein Handler wirft (BadRequestResponse usw.). Ihre Message kann Nutzereingaben enthalten
      * und geht deshalb nur auf DEBUG ins Log, nie in die Antwort. Unter 400 (Redirects usw.) nur der Status.
      */
-    private static void javalinResponse(HttpResponseException e, Context ctx) {
+    private static void javalinResponse(HttpResponseException e, Context ctx, Texts texts) {
         LOG.debug("{} {}: {} {}", ctx.method(), ctx.path(), e.getStatus(), e.getMessage());
         if (e.getStatus() < 400) {
             ctx.status(e.getStatus());
             return;
         }
-        problem(ctx, e.getStatus(), codeFor(e.getStatus()), null);
+        problem(ctx, texts, e.getStatus(), codeFor(e.getStatus()), null);
     }
 
     private static String codeFor(int status) {
@@ -86,13 +91,13 @@ public final class HttpServer {
         ctx.header("X-Frame-Options", "DENY");
     }
 
-    private static void problem(Context ctx, int status, String code, String logId) {
+    private static void problem(Context ctx, Texts texts, int status, String code, String logId) {
         ctx.status(status)
-                .json(new Problem("about:blank", code, status, code, logId))
+                .json(new Problem("about:blank", texts.get(texts.defaultLanguage(), code), status, code, logId))
                 .contentType(ContentType.APPLICATION_PROBLEM_JSON);
     }
 
-    /** RFC 9457. {@code title} ist bis zu den Texten (Schritt 8) der {@code code}. */
+    /** RFC 9457. {@code title} ist der Text zum {@code code} in der Standardsprache, ohne Text der Code selbst. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record Problem(String type, String title, int status, String code, String logId) {
     }
