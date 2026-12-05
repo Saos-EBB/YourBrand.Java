@@ -13,6 +13,10 @@ public final class AuthViews {
     public record Verify(String token) {
     }
 
+    /** Formular von {@code /device/confirm}: das Token aus dem Link. */
+    public record DeviceConfirm(String token) {
+    }
+
     /** Eine Meldung: Titel- und Text-Key. */
     public record Message(String titleKey, String textKey) {
     }

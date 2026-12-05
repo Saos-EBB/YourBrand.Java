@@ -24,7 +24,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Konten: Registrierung mit Einwilligung und E-Mail-Bestätigung. Login, Sessions und Reset folgen in späteren PRs.
+ * Konten: Registrierung mit Einwilligung und E-Mail-Bestätigung. Login, Geräte und Sessions; Reset folgt in einem späteren PR.
  */
 public final class AuthModule implements Module {
 
@@ -51,9 +51,16 @@ public final class AuthModule implements Module {
         return Set.of("legal.record_consent(uuid, text[])", "legal.current_versions()");
     }
 
+    /** Ports für das spätere Modul security. Die Pflichten (SECURITY DEFINER, search_path, PUBLIC) prüft der Kernel. */
+    @Override
+    public Set<String> dbPorts() {
+        return Set.of("auth.set_ban(uuid, timestamptz)", "auth.revoke_sessions(uuid)", "auth.role_of(uuid)");
+    }
+
     @Override
     public void start(ModuleContext ctx) {
         AuthConfig cfg = AuthConfig.parse(ctx.config());
+        cfg.checkTenant(ctx.tenant().slug());
         String origin = ctx.tenant().origin()
                 .orElseThrow(() -> new ModuleException("Modul auth braucht mindestens einen Eintrag in http.allowedOrigins"));
         String lang = ctx.tenant().defaultLanguage();
@@ -68,12 +75,33 @@ public final class AuthModule implements Module {
         LeakCheck leak = new LeakCheck(cfg.leakCheck(), cfg.leakCheckUrl());
         Limiter registerLimit = new Limiter(REGISTER_PER_HOUR, Duration.ofHours(1));
         Accounts accounts = new Accounts(ctx, lang, new Limiter(1, Duration.ofHours(1)));
+        Cookies cookies = new Cookies(!"dev".equals(ctx.tenant().slug()));
+        Login login = new Login(ctx, accounts, passwords, cookies, origin, lang, cfg.devTrustNewDevices());
+        if (cfg.devTrustNewDevices()) {
+            LoggerFactory.getLogger(AuthModule.class).warn("auth.devTrustNewDevices ist an: neue Geräte gelten ohne Mail als bestätigt");
+        }
 
         // Mails nur aus Jobs: hängt an der tx der Registrierung, ein Versandfehler blockiert nichts.
         ctx.job(new OneTimeJob<>("auth.mail", MailJob.class, (d, c) -> sendMail(ctx, d)));
         // Unbestätigte Konten verfallen nach 48 h: sonst ließe sich mit fremden Adressen Mail-Squatting betreiben.
         ctx.job(RecurringJob.every("auth.purge_unverified", Duration.ofHours(1), Accounts::purgeUnverified));
+        ctx.job(RecurringJob.every("auth.purge_expired", Duration.ofHours(1), Accounts::purgeExpired));
         ctx.gdpr(new AuthGdpr(ctx.crypto()));
+        ctx.principalResolver(new SessionResolver(ctx));
+        ctx.nav("auth.nav.login", "/login", Access.GUEST, 900);
+        ctx.nav("auth.nav.register", "/register", Access.GUEST, 910);
+        ctx.nav("auth.nav.logout", "/logout", Access.USER, 920);
+
+        ctx.route(HandlerType.GET, "/login", RouteClass.NORMAL, Access.PUBLIC, c -> Web.render(c, "auth/login.jte", null));
+        ctx.route(HandlerType.POST, "/login", RouteClass.NORMAL, Access.PUBLIC, login::login);
+        ctx.route(HandlerType.GET, "/device/confirm", RouteClass.LIGHT, Access.PUBLIC, c -> {
+            // Keine Zustandsänderung per GET: Mail-Scanner rufen Links auf. Erst das POST bestätigt.
+            String token = c.queryParam("token");
+            Web.render(c, "auth/deviceconfirm.jte", new AuthViews.DeviceConfirm(token == null ? "" : token));
+        });
+        ctx.route(HandlerType.POST, "/device/confirm", RouteClass.NORMAL, Access.PUBLIC, login::confirm);
+        ctx.route(HandlerType.GET, "/logout", RouteClass.LIGHT, Access.PUBLIC, c -> Web.render(c, "auth/logout.jte", null));
+        ctx.route(HandlerType.POST, "/logout", RouteClass.NORMAL, Access.PUBLIC, login::logout);
 
         ctx.route(HandlerType.GET, "/register", RouteClass.NORMAL, Access.PUBLIC, c -> {
             String setup = c.queryParam("setup");
@@ -151,6 +179,8 @@ public final class AuthModule implements Module {
         MailMessage m = switch (d.kind()) {
             case MailJob.VERIFY -> new MailMessage(to, ctx.texts().get(d.lang(), "auth.mail.verify.subject"),
                     ctx.texts().get(d.lang(), "auth.mail.verify.body", url));
+            case MailJob.DEVICE -> new MailMessage(to, ctx.texts().get(d.lang(), "auth.mail.device.subject"),
+                    ctx.texts().get(d.lang(), "auth.mail.device.body", url));
             case MailJob.EXISTS -> new MailMessage(to, ctx.texts().get(d.lang(), "auth.mail.exists.subject"),
                     ctx.texts().get(d.lang(), "auth.mail.exists.body"));
             default -> throw new IllegalStateException("unbekannte Mail-Art " + d.kind());

@@ -1,5 +1,16 @@
 # Entscheidungen
 
+## 2026-12-05 — auth Login: Hinweis-Seite statt Flash, Gerät pro User, Reihenfolge der Fehler
+**Abgemeldetes Gerät: eigene Seite (`#auth-device-removed`) statt Flash auf der Startseite.** Der Kernel hat keine Flash-Nachrichten, und ein Cookie dafür wäre neuer Zustand. Der Login antwortet in diesem Fall mit 200 und einem Link auf `/` statt 303. Kosten: ein Klick mehr, nur in diesem seltenen Fall.
+
+**Ein Geräte-Cookie gehört zu genau einem User.** Passt das Cookie nicht zu einem Gerät des anmeldenden Users, entsteht ein neues Gerät und das Cookie wird überschrieben (das alte Gerät des anderen Users bleibt unberührt, er bekommt es beim nächsten Login nicht zurück und muss erneut bestätigen, wenn sein Browser das Cookie verloren hat). So kann ein Cookie nie ein Gerät eines fremden Kontos "bestätigen". Die Zahl der Geräte pro User ist durch das Account-Rate-Limit und den Job `auth.purge_expired` (unbestätigte nach 7 Tagen) begrenzt.
+
+**Fehlerreihenfolge im Login: erst Passwort, dann Sperre, Verifizierung, Gerät.** Wer das Passwort nicht kennt, erfährt nichts über den Zustand des Kontos (gesperrt, unbestätigt). Preis: ein Gesperrter mit richtigem Passwort sieht die Sperre. Das ist gewollt.
+
+**`auth.start_session` ist SECURITY INVOKER.** Der Kernel verlangt, dass eine nicht deklarierte SECURITY-DEFINER-Funktion an niemanden außer dem Owner vergeben ist, `auth` muss sie aber aufrufen. Als INVOKER läuft sie mit den (schmalen) Rechten der Rolle `auth`, die Sperre pro User kommt über `SELECT … FOR UPDATE` auf `users` (dafür reicht das Spalten-UPDATE-Recht). `002.sql` verengt außerdem die breiten UPDATE-Rechte aus `001.sql` auf Spalten (001 bleibt unverändert).
+
+**Fehlerseiten zeigen auch Angemeldeten die Gast-Navigation.** `Access.GUEST` gilt nur ohne Principal, Fehlerseiten rufen den Resolver aber nie auf (Schutz der DB vor Fluten auf 404). Auf 404, 429 und 503 steht deshalb "Anmelden" statt "Abmelden". Kosmetisch, bewusst.
+
 ## 2026-12-05 — auth: Verify per Formular, Grabstein mit nullbarer E-Mail, Leak-Prüfung fail-open
 **`GET /verify?token=…` zeigt nur ein Formular, erst `POST /verify` ändert den Zustand.** Mail-Scanner und Link-Vorschauen rufen Links per GET auf und würden sonst Tokens verbrauchen. AGENTS.md verbietet Zustandsänderung per GET. Kosten: ein Klick mehr.
 

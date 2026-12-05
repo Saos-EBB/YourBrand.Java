@@ -42,7 +42,16 @@ final class Passwords {
         }
     }
 
-    /** Prüft gegen einen Hash aus {@link #hash} (PR B: Login). Gleiche Semaphore. */
+    /**
+     * Hash eines festen Textes mit denselben Parametern, ohne Semaphore und Zähler. Gegen ihn prüft der Login, wenn der
+     * User unbekannt ist: gleiche Rechenzeit wie bei einem echten Hash.
+     */
+    byte[] dummyHash() {
+        return Password.hash("dummy-password-for-unknown-users").addRandomSalt(16).with(fn).getResult()
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Prüft gegen einen Hash aus {@link #hash} (Login). Gleiche Semaphore. */
     boolean verify(String password, byte[] stored) {
         acquire();
         try {
