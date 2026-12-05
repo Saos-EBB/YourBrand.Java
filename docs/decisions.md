@@ -1,7 +1,7 @@
 # Entscheidungen
 
 ## 2026-12-05 — auth Login: Review-Fixes (Aussperren, Cookie-Namen, absolute Laufzeit)
-**Das Account-Limit zählt nur falsche Passwörter und gilt nicht für bestätigte Geräte des Users.** Vorher zählte jeder Versuch: Ein Fremder konnte mit 5 Anfragen jeden Account für 15 min aussperren. Jetzt sperren 5 Fehlversuche nur Anmeldungen ohne bestätigtes Gerät dieses Users. Preis: Wer das Gerät wechselt, während jemand den Account angreift, muss warten. Das IP-Limit zählt weiterhin jeden Versuch.
+**Das Account-Limit zählt nur falsche Passwörter und gilt nicht für bestätigte Geräte des Users.** Vorher zählte jeder Versuch: Ein Fremder konnte mit 5 Anfragen jeden Account für 15 min aussperren. Jetzt sperren 5 Fehlversuche nur Anmeldungen ohne bestätigtes Gerät dieses Users. Preis: Wer das Gerät wechselt, während jemand den Account angreift, muss warten. Das IP-Limit zählt weiterhin jeden Versuch. Der Versuch wird vor dem langsamen Hash reserviert und bei Erfolg zurückgegeben, damit parallele Requests das Limit nicht überholen. Bleibt ein kleiner Laufzeitunterschied: Ist ein Account gesperrt und wird ein Geräte-Cookie mitgeschickt, prüft auth das Gerät nur für existierende Accounts (Antwort in beiden Fällen 429).
 
 **Cookies heißen außerhalb von `dev` `__Host-yb_session` und `__Host-yb_device`.** Das Präfix zwingt den Browser zu Secure, Path=/ und ohne Domain: Eine Subdomain kann kein gleichnamiges Cookie setzen (Cookie Tossing, Session-Fixation über Geschwisterdomains). In `dev` (HTTP, kein Secure) bleiben die einfachen Namen.
 

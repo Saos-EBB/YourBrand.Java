@@ -936,6 +936,45 @@ class AuthLoginTest extends PostgresTest {
     }
 
     @Test
+    void parallelWrongPasswordsCannotOutrunTheAccountLimit() throws Exception {
+        start(true);
+        String handle = user();
+        // 10 parallele Fehlversuche aus verschiedenen Browsern (eigene IPs): Der Versuch wird vor dem Hash reserviert,
+        // also kommen höchstens 5 bis zur Passwortprüfung, der Rest bekommt 429.
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(10);
+        try {
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<Integer>> fs = new java.util.ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                int n = i;
+                Browser b = new Browser();
+                fs.add(pool.submit(() -> {
+                    go.await();
+                    return b.login(handle, "wrong password " + n).statusCode();
+                }));
+            }
+            go.countDown();
+            int unauthorized = 0;
+            int limited = 0;
+            for (java.util.concurrent.Future<Integer> f : fs) {
+                int st = f.get(120, java.util.concurrent.TimeUnit.SECONDS);
+                if (st == 401) {
+                    unauthorized++;
+                } else if (st == 429) {
+                    limited++;
+                } else {
+                    // 503 nur, wenn die Hash-Semaphore auf einem langsamen Runner voll ist; der Versuch bleibt gezählt.
+                    assertEquals(503, st);
+                }
+            }
+            assertTrue(unauthorized <= 5, "höchstens 5 Versuche erreichen die Passwortprüfung: " + unauthorized);
+            assertEquals(5, limited, "die übrigen 5 werden vor dem Hash abgewiesen");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
     void cookieNamesAreHostPrefixedOutsideDev() {
         Cookies prod = new Cookies(true);
         assertEquals("__Host-yb_session", prod.sessionName());

@@ -87,13 +87,24 @@ final class Login {
         String deviceRaw = Cookies.token(c, cookies.deviceName());
         // Das Account-Limit zählt nur falsche Passwörter. Wer von einem bestätigten Gerät dieses Users kommt, ist davon
         // nicht betroffen: Sonst könnte ein Fremder mit 5 Fehlversuchen den Inhaber aussperren. Das IP-Limit gilt immer.
-        if (accountLimit.isBlocked(accountKey) && !(user != null && trustedDevice(user.id(), deviceRaw))) {
-            throw new ApiError(429, "auth.rate_limited");
+        // Der Versuch wird vor dem (langsamen) Hash reserviert und bei Erfolg zurückgegeben. Sonst kämen parallele
+        // Requests alle an der Prüfung vorbei, bevor einer zählt.
+        boolean reserved = accountLimit.tryAcquire(accountKey);
+        if (!reserved) {
+            accountLimit.release(accountKey);
+            if (!(user != null && trustedDevice(user.id(), deviceRaw))) {
+                throw new ApiError(429, "auth.rate_limited");
+            }
         }
         boolean ok = passwords.verify(password, user != null ? user.secret() : dummyHash);
         if (user == null || !ok || unusable) {
-            accountLimit.hit(accountKey);
+            if (!reserved) {
+                accountLimit.hit(accountKey);
+            }
             throw new ApiError(401, "auth.bad_credentials");
+        }
+        if (reserved) {
+            accountLimit.release(accountKey);
         }
         if (user.banned()) {
             throw new ApiError(403, "auth.banned");
