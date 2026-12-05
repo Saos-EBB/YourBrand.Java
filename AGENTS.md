@@ -188,18 +188,20 @@ HTML-Seiten mit jte (`ContentType.Html`: jedes `${…}` wird maskiert, `$unsafe{
 
 ```
 @param yb.kernel.web.Page page
-@param demo.HelloModel model
-<h1>${page.t("demo.hello")} ${model.name()}</h1>
+@param yb.mod.demo.DemoView model
+<h1>${page.t("demo.title")}</h1>
 ```
 
 ```java
-ctx.route(HandlerType.GET, "/demo/page", RouteClass.NORMAL, Access.PUBLIC, c -> Web.render(c, "demo/page.jte", new HelloModel("Welt")));
-ctx.nav("demo.nav.page", "/demo/page", Access.PUBLIC, 10);   // nur in start(ctx), Text-Key des Moduls
+ctx.route(HandlerType.GET, "/demo", RouteClass.NORMAL, Access.PUBLIC, c -> Web.render(c, "demo/page.jte", new DemoView(null)));
+ctx.nav("demo.nav", "/demo", Access.PUBLIC, 100);   // nur in start(ctx), Text-Key des Moduls
 ```
 
 - **Neues Modul mit Seiten:** Templates unter `src/main/jte/<modul>/`, im Modul-POM das `jte-maven-plugin` als `<plugin>` ohne Version und ohne Konfiguration (kommt aus dem Parent). `mod-demo` ist die lebende Vorlage (`/demo`, `demo/page.jte`, `demo/greet.jte`).
 - **Regeln für Templates:** Formulare immer `method="post"`, nie Zustandsänderung per GET. Kein Inline-JS, kein Inline-CSS, kein `style=`, kein `onclick` (die CSP lässt nur eigene Dateien zu). Jeder Text über `page.t(…)`, jeder Key mit Modulpräfix in `texts/<modul>/de|en.properties`. Eine Eingabe, die in der Seite zurückkommt, steht nur in `${…}`.
 - **Formular mit Teilaktualisierung (aus `mod-demo`):** `action` und `data-post` zeigen auf dieselbe URL, `data-target` ist der Selektor des Bereichs, den die Antwort ersetzt. Mit JS (`X-Requested-With: fetch`) antwortet der Handler mit dem Fragment, ohne JS mit der ganzen Seite samt Ergebnis:
+
+**Bekannte Grenzen der Vorlage:** Nach einem POST ohne JS gibt es keinen Redirect, ein Reload sendet das Formular erneut. Ein 400 ohne JS zeigt die allgemeine Fehlerseite statt des Formulars mit Meldung. Die Längenprüfung zählt Code Points, `maxlength` im Browser zählt UTF-16-Einheiten, entscheidend ist der Server.
 
 ```html
 <form method="post" action="/demo/greet" data-post="/demo/greet" data-target="#demo-target">

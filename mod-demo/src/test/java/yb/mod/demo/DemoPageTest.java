@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -97,6 +98,11 @@ class DemoPageTest {
         assertTrue(body.contains("action=\"/demo/greet\""), body);
         assertTrue(lower.contains("method=\"post\""), body);
         assertTrue(body.contains("href=\"/demo\""), body);
+        assertTrue(body.contains("<a href=\"/demo\">Demo</a>"), body);
+        assertTrue(body.contains("data-target=\"#demo-target\""), body);
+        assertTrue(body.contains("aria-live=\"polite\""), body);
+        assertTrue(body.contains("autocomplete=\"name\""), body);
+        assertTrue(body.contains("<html"), "ganze Seite im Layout");
     }
 
     @Test
@@ -105,6 +111,7 @@ class DemoPageTest {
 
         assertFalse(body.matches("(?is).*<script(?![^>]*\\ssrc\\s*=)[^>]*>.*"), body);
         assertFalse(body.toLowerCase().contains("style="), body);
+        assertFalse(Pattern.compile("(?is)<[^>]+\\son[a-z]+\\s*=").matcher(body).find(), body);
     }
 
     @Test
@@ -115,6 +122,50 @@ class DemoPageTest {
         assertTrue(res.body().contains("id=\"demo-result\""), res.body());
         assertTrue(res.body().contains("&lt;b&gt;Kevin&lt;/b&gt;"), res.body());
         assertFalse(res.body().contains("<b>Kevin</b>"), res.body());
+        assertFalse(res.body().contains("<html"), "Fetch bekommt nur das Fragment");
+    }
+
+    @Test
+    void greetWithoutFetchReturnsFullPageWithResult() throws Exception {
+        HttpResponse<String> res = postWith("name=Anna", ORIGIN, Map.of());
+
+        assertEquals(200, res.statusCode());
+        assertTrue(res.body().contains("<html"), res.body());
+        assertTrue(res.body().contains("<p id=\"demo-result\">Hallo Anna!</p>"), res.body());
+    }
+
+    @Test
+    void greetWithSameOriginFetchSiteAndNoOriginIs200() throws Exception {
+        HttpResponse<String> res = postWith("name=Anna", null, Map.of("Sec-Fetch-Site", "same-origin"));
+
+        assertEquals(200, res.statusCode());
+    }
+
+    @Test
+    void invalidNameWithoutFetchAndHtmlAcceptIsHtmlErrorPage() throws Exception {
+        HttpResponse<String> res = postWith("name=", ORIGIN, Map.of("Accept", "text/html"));
+
+        assertEquals(400, res.statusCode());
+        assertTrue(res.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
+        assertTrue(res.body().contains("<html"), res.body());
+        assertTrue(res.body().contains("1 bis 50 Zeichen"), res.body());
+    }
+
+    @Test
+    void cacheAndVaryHeadersOnPageAndFragment() throws Exception {
+        HttpResponse<String> page = get("/demo");
+        HttpResponse<String> fragment = post("/demo/greet", "name=Anna", ORIGIN);
+
+        for (HttpResponse<String> res : List.of(page, fragment)) {
+            assertEquals("private, no-cache", res.headers().firstValue("Cache-Control").orElse(null));
+            assertTrue(res.headers().firstValue("Vary").orElse("").contains("X-Requested-With"));
+        }
+    }
+
+    @Test
+    void fiftyEmojiAreAccepted51Rejected() throws Exception {
+        assertEquals(200, post("/demo/greet", "name=" + enc("😀".repeat(50)), ORIGIN).statusCode());
+        assertNameInvalid(post("/demo/greet", "name=" + enc("😀".repeat(51)), ORIGIN));
     }
 
     @Test
@@ -152,6 +203,7 @@ class DemoPageTest {
         assertEquals(400, res.statusCode());
         JsonNode problem = JSON.readTree(res.body());
         assertEquals("demo.name_invalid", problem.path("code").asText());
+        assertEquals("Bitte gib einen Namen mit 1 bis 50 Zeichen ein.", problem.path("title").asText());
     }
 
     private static String enc(String s) {
@@ -164,10 +216,14 @@ class DemoPageTest {
     }
 
     private static HttpResponse<String> post(String path, String form, String origin) throws Exception {
-        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path))
+        return postWith(form, origin, Map.of("X-Requested-With", "fetch"));
+    }
+
+    private static HttpResponse<String> postWith(String form, String origin, Map<String, String> headers) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + "/demo/greet"))
                 .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("X-Requested-With", "fetch")
                 .POST(HttpRequest.BodyPublishers.ofString(form));
+        headers.forEach(b::header);
         if (origin != null) {
             b.header("Origin", origin);
         }

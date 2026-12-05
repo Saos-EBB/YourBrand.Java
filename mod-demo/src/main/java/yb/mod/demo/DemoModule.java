@@ -48,7 +48,9 @@ public final class DemoModule implements Module {
         ctx.route(HandlerType.POST, "/demo/greet", RouteClass.NORMAL, Access.PUBLIC, c -> {
             String raw = c.formParam("name");
             String name = raw == null ? "" : raw.strip();
-            if (name.isEmpty() || name.length() > MAX_NAME) {
+            // Der Server zählt Code Points und entscheidet. maxlength im Browser zählt UTF-16-Einheiten (ein Emoji = 2),
+            // ist also nur eine Hilfe und strenger als diese Prüfung.
+            if (name.isEmpty() || name.codePointCount(0, name.length()) > MAX_NAME) {
                 throw new ApiError(400, "demo.name_invalid");
             }
             Web.render(c, Negotiation.isFetch(c) ? "demo/greet.jte" : "demo/page.jte", new DemoView(name));

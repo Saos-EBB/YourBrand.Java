@@ -35,7 +35,6 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Das echte DemoModule hinter dem HTTP- und WebSocket-Teil des Kernels, ohne auth-Modul und ohne DB (demo nutzt keine). */
@@ -100,60 +99,6 @@ class DemoModuleTest {
     }
 
     @Test
-    void pageHasFormNavAndCsp() throws Exception {
-        HttpResponse<String> res = get("/demo");
-
-        assertEquals(200, res.statusCode());
-        assertTrue(res.headers().firstValue("Content-Type").orElse("").startsWith("text/html"));
-        assertTrue(res.headers().firstValue("Content-Security-Policy").orElse("").contains("script-src 'self'"));
-        assertTrue(res.body().contains("data-post=\"/demo/greet\""), res.body());
-        assertTrue(res.body().contains("data-target=\"#demo-target\""));
-        assertTrue(res.body().contains("<a href=\"/demo\">Demo</a>"), res.body());
-        assertTrue(res.body().contains("<html"), "ganze Seite im Layout");
-    }
-
-    @Test
-    void greetFetchReturnsEscapedFragmentOnly() throws Exception {
-        HttpResponse<String> res = post("name=%3Cb%3EAnna%3C%2Fb%3E", "X-Requested-With", "fetch");
-
-        assertEquals(200, res.statusCode());
-        assertTrue(res.body().contains("id=\"demo-result\""), res.body());
-        assertTrue(res.body().contains("Hallo &lt;b&gt;Anna&lt;/b&gt;!"), res.body());
-        assertFalse(res.body().contains("<b>"));
-        assertFalse(res.body().contains("<html"), "nur das Fragment");
-    }
-
-    @Test
-    void greetWithoutJsReturnsFullPageWithResult() throws Exception {
-        HttpResponse<String> res = post("name=Anna");
-
-        assertEquals(200, res.statusCode());
-        assertTrue(res.body().contains("<html"));
-        assertTrue(res.body().contains("<p id=\"demo-result\">Hallo Anna!</p>"), res.body());
-    }
-
-    @Test
-    void greetWithoutOriginIs403() throws Exception {
-        HttpResponse<String> res = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + "/demo/greet"))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString("name=Anna")).build(), HttpResponse.BodyHandlers.ofString());
-
-        assertEquals(403, res.statusCode());
-    }
-
-    @Test
-    void invalidNameIs400() throws Exception {
-        for (String body : List.of("name=", "name=%20%20", "", "name=" + "a".repeat(51))) {
-            HttpResponse<String> res = post(body);
-
-            assertEquals(400, res.statusCode(), body);
-            assertTrue(res.body().contains("demo.name_invalid"), res.body());
-            assertTrue(res.body().contains("höchstens 50 Zeichen"), res.body());
-        }
-        assertEquals(200, post("name=" + "a".repeat(50)).statusCode());
-    }
-
-    @Test
     void echoAndDemoAllRoom() throws Exception {
         BlockingQueue<String> a = new LinkedBlockingQueue<>();
         BlockingQueue<String> b = new LinkedBlockingQueue<>();
@@ -193,16 +138,6 @@ class DemoModuleTest {
                         return null;
                     }
                 }).join();
-    }
-
-    private static HttpResponse<String> post(String form, String... headers) throws Exception {
-        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + "/demo/greet"))
-                .header("Content-Type", "application/x-www-form-urlencoded").header("Origin", ORIGIN)
-                .POST(HttpRequest.BodyPublishers.ofString(form));
-        if (headers.length > 0) {
-            b.headers(headers);
-        }
-        return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private static HttpResponse<String> get(String path) throws Exception {
