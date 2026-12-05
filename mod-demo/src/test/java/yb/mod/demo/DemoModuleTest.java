@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.http.HttpServer;
 import yb.kernel.http.ModuleRoutes;
+import yb.kernel.http.Principal;
 import yb.kernel.events.Events;
 import yb.kernel.jobs.Jobs;
 import yb.kernel.module.ModuleContext;
@@ -18,28 +19,45 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Das echte DemoModule hinter dem HTTP-Teil des Kernels, ohne auth-Modul und ohne DB (demo nutzt keine). */
+/** Das echte DemoModule hinter dem HTTP- und WebSocket-Teil des Kernels, ohne auth-Modul und ohne DB (demo nutzt keine). */
 class DemoModuleTest {
 
     private static final TenantConfig.Ws WS = new TenantConfig.Ws(1000, 5, 16384, 20, 60);
 
+    private static final String ORIGIN = "https://app.yb.example";
+
     private static Javalin app;
     private static HttpClient client;
+    private static WebSockets ws;
 
     @BeforeAll
     static void start() {
         ModuleRoutes routes = new ModuleRoutes();
         Jobs jobs = new Jobs();
+        ws = new WebSockets(WS, List.of(ORIGIN));
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");
         new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes, jobs,
-                new Events(jobs, null, List.of("demo")), new WebSockets(WS, List.of())));
-        TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5), List.of());
-        app = HttpServer.start(http, r -> routes.install(r, http.limits()));
+                new Events(jobs, null, List.of("demo")), ws));
+        TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5), List.of(ORIGIN));
+        // Ohne auth-Modul: Der Test-Resolver liest den User aus X-Test-User, nur für das WebSocket-Upgrade.
+        app = HttpServer.start(http, ws::configure, r -> {
+            routes.install(r, http.limits());
+            ws.install(r, c -> Optional.ofNullable(c.header("X-Test-User"))
+                    .map(u -> new Principal(UUID.fromString(u), Set.of())));
+        });
         client = HttpClient.newHttpClient();
     }
 
@@ -65,6 +83,48 @@ class DemoModuleTest {
         assertTrue(res.headers().firstValue("Content-Type").orElse("").startsWith("application/problem+json"));
         assertEquals("{\"type\":\"about:blank\",\"title\":\"http.unauthorized\",\"status\":401,\"code\":\"http.unauthorized\"}",
                 res.body());
+    }
+
+    @Test
+    void echoAndDemoAllRoom() throws Exception {
+        BlockingQueue<String> a = new LinkedBlockingQueue<>();
+        BlockingQueue<String> b = new LinkedBlockingQueue<>();
+        WebSocket wa = connect(a);
+        WebSocket wb = connect(b);
+        try {
+            wa.sendText("{\"type\":\"demo.echo\",\"data\":{\"x\":1}}", true).join();
+            assertEquals("{\"type\":\"demo.echo\",\"data\":{\"x\":1}}", a.poll(5, TimeUnit.SECONDS));
+            wb.sendText("{\"type\":\"demo.echo\"}", true).join();
+            assertEquals("{\"type\":\"demo.echo\",\"data\":null}", b.poll(5, TimeUnit.SECONDS));
+
+            ws.forModule("demo").publish("demo:all", "demo.news", "für alle");
+
+            assertEquals("{\"type\":\"demo.news\",\"data\":\"für alle\"}", a.poll(5, TimeUnit.SECONDS));
+            assertEquals("{\"type\":\"demo.news\",\"data\":\"für alle\"}", b.poll(5, TimeUnit.SECONDS));
+        } finally {
+            wa.abort();
+            wb.abort();
+        }
+    }
+
+    private static WebSocket connect(BlockingQueue<String> frames) {
+        return client.newWebSocketBuilder()
+                .header("Origin", ORIGIN)
+                .header("X-Test-User", UUID.randomUUID().toString())
+                .buildAsync(URI.create("ws://localhost:" + app.port() + "/ws"), new WebSocket.Listener() {
+                    private final StringBuilder partial = new StringBuilder();
+
+                    @Override
+                    public CompletionStage<?> onText(WebSocket w, CharSequence data, boolean last) {
+                        partial.append(data);
+                        if (last) {
+                            frames.add(partial.toString());
+                            partial.setLength(0);
+                        }
+                        w.request(1);
+                        return null;
+                    }
+                }).join();
     }
 
     private static HttpResponse<String> get(String path) throws Exception {

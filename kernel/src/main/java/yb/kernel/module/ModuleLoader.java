@@ -14,7 +14,8 @@ public final class ModuleLoader {
 
     /** Gültiger unquotierter Postgres-Bezeichner: der Name wird Schema, Rolle und Migrations-Ordner. */
     public static final Pattern NAME = Pattern.compile("^[a-z][a-z0-9_]{1,30}$");
-    private static final String RESERVED = "kernel";
+    /** {@code kernel} ist das Kernel-Schema, {@code user} das Präfix der WS-Räume {@code user:<uuid>}. */
+    private static final Set<String> RESERVED = Set.of("kernel", "user");
 
     private ModuleLoader() {
     }
@@ -28,8 +29,8 @@ public final class ModuleLoader {
                 throw new ModuleException("Modulname '" + name + "' (" + m.getClass().getName()
                         + ") muss auf " + NAME.pattern() + " passen");
             }
-            if (name.equals(RESERVED)) {
-                throw new ModuleException("Modulname '" + RESERVED + "' ist reserviert (" + m.getClass().getName() + ")");
+            if (RESERVED.contains(name)) {
+                throw new ModuleException("Modulname '" + name + "' ist reserviert (" + m.getClass().getName() + ")");
             }
             Module other = byName.putIfAbsent(name, m);
             if (other != null) {

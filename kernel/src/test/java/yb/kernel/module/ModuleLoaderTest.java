@@ -100,6 +100,7 @@ class ModuleLoaderTest {
     @Test
     void kernelNameIsReserved() {
         assertFails("Modulname 'kernel' ist reserviert", List.of(), new M("kernel"));
+        assertFails("Modulname 'user' ist reserviert", List.of(), new M("user"));
     }
 
     @Test

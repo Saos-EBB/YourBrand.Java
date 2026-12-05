@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — feat(ws): Räume aus den Modulen, publish, join/leave, disconnect
+**Was:** `ctx.rooms(user -> Set<String>)` wird bei jeder Verbindung für jedes Modul aufgerufen, dazu `user:<uuid>`. Fremdes Präfix → verworfen mit Warnung, Exception → Verbindung ohne diese Räume, Log mit `logId`. `ctx.wsHub()` mit `publish`, `join`, `leave`, `disconnect`. Raum-Map ohne leere Räume. Modulname `user` reserviert. `mod-demo`: `demo.echo` und `demo:all`. `WsRoomsTest` und `DemoModuleTest`. Nach dem Review: `user:<uuid>` sofort bei der Anmeldung, `leave` während `rooms` bleibt wirksam, ein Sendefehler bricht `publish` nicht ab.
+**Nicht gebaut:** kein Broker, keine Persistenz von Nachrichten oder Räumen, keine Liste der Räume für Module, kein Limit für ausgehende Frames.
+
 ## 2026-12-05 — feat(ws): /ws mit Login und Origin-Prüfung
 **Was:** `WebSockets` hängt `/ws` ein. `wsBeforeUpgrade` prüft Origin (403), Principal über den HTTP-Resolver (401), Verbindungs-Limits (503). `ctx.ws(type, handler)` mit Präfix-Regel, `WsCall` mit `principal()`, `data()`, `reply()`. Fehler als Frame `{"type":"error","code":…}`. Größe (1009) und Flut (1008, auch Pings) schließen die Verbindung. `tenant.json`: `http.allowedOrigins` und `ws` als Pflichtfelder. `WsTest` gegen den echten Server mit `java.net.http.WebSocket`.
 **Nicht gebaut:** keine Räume (PR B), kein Graceful Close (PR C), keine Binary-Nachrichten, kein Limit für ausgehende Frames, kein LoadGuard auf `/ws`.

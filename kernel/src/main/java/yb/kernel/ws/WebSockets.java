@@ -26,22 +26,32 @@ import yb.kernel.module.ModuleException;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
  * Der WebSocket-Endpunkt {@value #PATH} des Kernels. Vor dem Upgrade: Origin (403) → Principal (401) → Limits (503).
  * Danach Nachrichten {@code {"type":"<modul>.<name>","data":…}} an den Handler des Moduls. Fehler gehen als Frame
  * {@code {"type":"error","code":…}} zurück, die Verbindung bleibt offen.
+ * <p>
+ * Räume: Beim Verbinden fragt der Kernel jedes Modul nach seinen Räumen ({@code <modul>:<id>}) und fügt
+ * {@code user:<uuid>} hinzu. Gespeichert wird nichts, nach einem Neustart entstehen die Räume beim Verbinden neu.
  */
 public final class WebSockets {
 
     public static final String PATH = ModuleRoutes.WS;
+
+    static final Pattern ROOM = Pattern.compile("^[a-z][a-z0-9_]*:[A-Za-z0-9_.-]{1,100}$");
+    static final String USER_ROOM = "user:";
 
     static final Pattern TYPE = Pattern.compile("^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_.]{1,60}$");
 
@@ -54,10 +64,20 @@ public final class WebSockets {
     private record Registered(String module, WsHandler handler) {
     }
 
+    private record RoomSource(String module, Function<UUID, Set<String>> rooms) {
+    }
+
     /** Eine offene Verbindung. Der Zähler ist fest pro Sekunde. */
     private static final class Conn {
         final Principal principal;
         final WsContext ctx;
+        /** Geändert nur unter dem Lock von {@link WebSockets}. */
+        final Set<String> rooms = new HashSet<>();
+        /**
+         * Räume, die ein {@code leave} verlassen hat, während {@code rooms()} der Module noch lief. Sonst würde der
+         * spätere Eintrag der Anfangsräume das {@code leave} rückgängig machen. {@code null} nach dem Eintrag.
+         */
+        Set<String> leftDuringInit = new HashSet<>();
         private long second;
         private int count;
 
@@ -82,10 +102,13 @@ public final class WebSockets {
     private boolean installed;
     /** Nach {@link #install} unveränderlich, damit Nachrichten ohne Lock nachschlagen. */
     private volatile Map<String, Registered> live = Map.of();
+    private final List<RoomSource> roomSources = new ArrayList<>();
+    private volatile List<RoomSource> liveRoomSources = List.of();
 
-    /** Alle offenen Verbindungen, nach Session und nach User. Geändert nur unter {@code this}. */
+    /** Alle offenen Verbindungen, nach Session, User und Raum. Geändert nur unter {@code this}. Kein Raum ist leer. */
     private final Map<Session, Conn> conns = new ConcurrentHashMap<>();
     private final Map<UUID, Set<Conn>> byUser = new HashMap<>();
+    private final Map<String, Set<Conn>> rooms = new HashMap<>();
 
     public WebSockets(TenantConfig.Ws cfg, List<String> allowedOrigins) {
         this.cfg = cfg;
@@ -102,6 +125,26 @@ public final class WebSockets {
         if (old != null) {
             throw new ModuleException("WS-Typ " + type + " ist doppelt");
         }
+    }
+
+    /** Registriert die Räume eines Moduls, je Modul einmal. Nur in {@code start(ctx)}. */
+    public synchronized void rooms(String module, Function<UUID, Set<String>> source) {
+        if (installed) {
+            throw new ModuleException("Modul '" + module + "': rooms() nach dem Start ist nicht erlaubt, nur in start(ctx)");
+        }
+        if (roomSources.stream().anyMatch(s -> s.module().equals(module))) {
+            throw new ModuleException("Modul '" + module + "': rooms() ist doppelt");
+        }
+        roomSources.add(new RoomSource(module, Objects.requireNonNull(source, "rooms")));
+    }
+
+    /** Der Hub im Namen eines Moduls: publish, join, leave, disconnect. */
+    public WsHub forModule(String module) {
+        // user:<uuid> gehört dem Kernel. Ein Modul "user" verhindert schon der ModuleLoader, hier zur Sicherheit.
+        if (USER_ROOM.equals(module + ":")) {
+            throw new ModuleException("Modulname 'user' ist reserviert");
+        }
+        return new WsHub(this, module);
     }
 
     static void checkType(String module, String type) {
@@ -128,6 +171,7 @@ public final class WebSockets {
         synchronized (this) {
             installed = true;
             live = Map.copyOf(handlers);
+            liveRoomSources = List.copyOf(roomSources);
         }
         routes.wsBeforeUpgrade(PATH, ctx -> beforeUpgrade(ctx, principals));
         routes.ws(PATH, this::endpoint);
@@ -139,23 +183,33 @@ public final class WebSockets {
             throw new ApiError(403, "ws.origin_forbidden");
         }
         Principal p = principals.resolve(ctx).orElseThrow(() -> new ApiError(401, "http.unauthorized"));
-        if (!hasRoom(p.userId())) {
+        if (!hasCapacity(p.userId())) {
             ctx.header("Retry-After", "1");
             throw new ApiError(503, "ws.too_many_connections");
         }
         ctx.attribute(PRINCIPAL, p);
     }
 
-    private synchronized boolean hasRoom(UUID user) {
+    private synchronized boolean hasCapacity(UUID user) {
         return conns.size() < cfg.maxConnections() && byUser.getOrDefault(user, Set.of()).size() < cfg.maxConnectionsPerUser();
     }
 
     private void endpoint(WsConfig ws) {
         ws.onConnect(ctx -> {
             Principal p = ctx.attribute(PRINCIPAL);
-            if (!register(new Conn(p, ctx))) {
-                // Zwei Upgrades gleichzeitig können beide durch hasRoom kommen. Hier entscheidet der Zähler.
+            Conn c = new Conn(p, ctx);
+            if (!register(c)) {
+                // Zwei Upgrades gleichzeitig können beide durch hasCapacity kommen. Hier entscheidet der Zähler.
                 ctx.closeSession(WsCloseStatus.TRY_AGAIN_LATER, "ws.too_many_connections");
+                return;
+            }
+            Set<String> initial = initialRooms(p.userId());
+            synchronized (this) {
+                if (conns.get(ctx.session) == c) { // inzwischen geschlossen: nichts mehr eintragen
+                    initial.removeAll(c.leftDuringInit);
+                    initial.forEach(room -> join(c, room));
+                }
+                c.leftDuringInit = null;
             }
         });
         ws.onMessage(this::message);
@@ -175,7 +229,130 @@ public final class WebSockets {
         }
         conns.put(c.ctx.session, c);
         byUser.computeIfAbsent(user, k -> new HashSet<>()).add(c);
+        // Der eigene User-Raum gilt sofort, auch wenn rooms() eines Moduls dauert.
+        join(c, USER_ROOM + user);
         return true;
+    }
+
+    /** Die Räume aller Module. Ein Raum mit fremdem Präfix wird verworfen. */
+    private Set<String> initialRooms(UUID user) {
+        Set<String> result = new LinkedHashSet<>();
+        for (RoomSource s : liveRoomSources) {
+            Set<String> found;
+            try {
+                found = s.rooms().apply(user);
+            } catch (RuntimeException e) {
+                String logId = UUID.randomUUID().toString();
+                LOG.error("rooms() von Modul '{}' fehlgeschlagen, Verbindung ohne seine Räume, logId={}", s.module(), logId, e);
+                continue;
+            }
+            for (String room : found == null ? Set.<String>of() : found) {
+                if (isOwnRoom(s.module(), room)) {
+                    result.add(room);
+                } else {
+                    LOG.warn("rooms() von Modul '{}': Raum '{}' verworfen, erlaubt ist {}:<id>", s.module(), room, s.module());
+                }
+            }
+        }
+        return result;
+    }
+
+    private static boolean isOwnRoom(String module, String room) {
+        return room != null && ROOM.matcher(room).matches() && room.startsWith(module + ":");
+    }
+
+    /** Eigener Raum oder, wenn {@code userRoom}, {@code user:<uuid>}. Sonst {@link ModuleException}. */
+    private static void checkRoom(String module, String room, boolean userRoom) {
+        if (isOwnRoom(module, room)) {
+            return;
+        }
+        if (userRoom && room != null && room.startsWith(USER_ROOM)) {
+            try {
+                if (UUID.fromString(room.substring(USER_ROOM.length())).toString().equals(room.substring(USER_ROOM.length()))) {
+                    return;
+                }
+            } catch (IllegalArgumentException e) {
+                // fällt unten in den Fehler
+            }
+        }
+        throw new ModuleException("Modul '" + module + "': Raum '" + room + "' gehört nicht dem Modul, erlaubt ist "
+                + module + ":<id>" + (userRoom ? " oder user:<uuid>" : ""));
+    }
+
+    private void join(Conn c, String room) {
+        if (c.rooms.add(room)) {
+            rooms.computeIfAbsent(room, k -> new HashSet<>()).add(c);
+        }
+    }
+
+    private void leave(Conn c, String room) {
+        if (c.rooms.remove(room)) {
+            Set<Conn> members = rooms.get(room);
+            members.remove(c);
+            if (members.isEmpty()) {
+                rooms.remove(room);
+            }
+        }
+    }
+
+    /** Siehe {@link WsHub#publish}. */
+    void publish(String module, String room, String type, Object data) {
+        checkType(module, type);
+        checkRoom(module, room, true);
+        String frame = frame(type, data);
+        List<Conn> targets;
+        synchronized (this) {
+            targets = List.copyOf(rooms.getOrDefault(room, Set.of()));
+        }
+        for (Conn c : targets) {
+            try {
+                c.ctx.send(frame);
+            } catch (RuntimeException e) {
+                // Eine Verbindung, die gerade schließt, darf die übrigen Empfänger nicht aufhalten.
+                LOG.debug("publish an {} übersprungen: {}", room, e.toString());
+            }
+        }
+    }
+
+    /** Siehe {@link WsHub#join}. */
+    synchronized void join(String module, UUID user, String room) {
+        checkRoom(module, room, false);
+        byUser.getOrDefault(user, Set.of()).forEach(c -> {
+            join(c, room);
+            if (c.leftDuringInit != null) {
+                c.leftDuringInit.remove(room);
+            }
+        });
+    }
+
+    /** Siehe {@link WsHub#leave}. */
+    synchronized void leave(String module, UUID user, String room) {
+        checkRoom(module, room, false);
+        byUser.getOrDefault(user, Set.of()).forEach(c -> {
+            leave(c, room);
+            if (c.leftDuringInit != null) {
+                c.leftDuringInit.add(room);
+            }
+        });
+    }
+
+    /** Siehe {@link WsHub#disconnect}. */
+    void disconnect(UUID user) {
+        List<Conn> mine;
+        synchronized (this) {
+            mine = List.copyOf(byUser.getOrDefault(user, Set.of()));
+        }
+        mine.forEach(c -> c.ctx.closeSession(WsCloseStatus.NORMAL_CLOSURE, "ws.disconnected"));
+    }
+
+    /** Die Räume mit mindestens einer Verbindung, für Tests und Diagnose. */
+    public synchronized Set<String> activeRooms() {
+        return Set.copyOf(rooms.keySet());
+    }
+
+    /** Anzahl offener Verbindungen, für Tests und Diagnose. */
+    public int connectionCount() {
+        return conns.size();
     }
 
     private synchronized void unregister(Session session) {
@@ -183,6 +360,7 @@ public final class WebSockets {
         if (c == null) {
             return;
         }
+        List.copyOf(c.rooms).forEach(room -> leave(c, room));
         Set<Conn> mine = byUser.get(c.principal.userId());
         mine.remove(c);
         if (mine.isEmpty()) {
