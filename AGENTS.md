@@ -135,6 +135,7 @@ ctx.rooms(user -> ctx.db().tx(user, c -> /* SELECT chat_id FROM chat.members WHE
 - `ctx.wsHub()`: `publish(room, type, data)` an eigene Räume und an `user:<uuid>`, `join`/`leave(userId, room)` nur für eigene Räume und für alle Verbindungen des Users, `disconnect(userId)` schließt alle seine Verbindungen (1000). Ein fremder Raum oder Typ ist eine `ModuleException`. **Alles wirkt nur auf Verbindungen in dieser JVM.** `join`/`leave` gelten nur bis zum nächsten Verbinden: Was bleiben soll, muss in der DB stehen, damit `rooms` es wieder liefert.
 - Fehler wirft der Handler wie bei HTTP als `ApiError`. Der Client bekommt `{"type":"error","code":"…"}`, die Verbindung bleibt offen. Jede andere Exception wird zu `ws.internal` mit `logId`, ohne Details. Kaputtes JSON gibt `ws.bad_message`, ein unbekannter Typ `ws.unknown_type`.
 - Vor dem Upgrade prüft der Kernel: `Origin` steht in `http.allowedOrigins` (sonst 403), Principal vom selben `PrincipalResolver` wie bei HTTP (sonst 401), `ws.maxConnections` und `ws.maxConnectionsPerUser` (sonst 503).
+- Beim Shutdown (`Kernel.stop()`) schließt der Kernel vor HTTP alle Verbindungen mit 1012 (Service Restart). Der Client verbindet sich daraufhin neu. Der Server pingt jede Verbindung im halben `ws.idleTimeoutSeconds`, lebende Verbindungen bleiben also offen, tote schließt der Idle-Timeout.
 - Pro Verbindung: mehr als `ws.maxMessageBytes` → Close 1009, mehr als `ws.maxMessagesPerSecond` → Close 1008, Binary-Nachrichten → Close 1003.
 
 ## Migrationen und DB-Zugriff
