@@ -538,6 +538,22 @@ class AuthRegisterTest extends PostgresTest {
     }
 
     @Test
+    void unverifiedOwnerIsNeverPurged() throws Exception {
+        start("{\"leakCheck\":false}");
+        register("own_u", "own@example.org");
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            // Owner per Setup-Token, Mail nie bestätigt: Löschen hieße Aussperren bis zum nächsten Start.
+            s.execute("UPDATE auth.users SET role = 'owner', created_at = now() - interval '49 hours' WHERE handle = 'own_u'");
+        }
+        try (Connection c = module("auth")) {
+            c.setAutoCommit(false);
+            Accounts.purgeUnverified(c);
+            c.commit();
+        }
+        assertEquals("owner", one("SELECT role FROM auth.users WHERE handle = 'own_u'"));
+    }
+
+    @Test
     void roleCannotBeUpdatedByModuleRole() throws Exception {
         start("{\"leakCheck\":false}");
         register("priv_u", "priv@example.org");

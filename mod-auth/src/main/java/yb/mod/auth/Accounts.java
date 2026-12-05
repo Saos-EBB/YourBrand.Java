@@ -31,7 +31,7 @@ final class Accounts {
     /** Löscht Konten, die nach 48 h nicht bestätigt sind (Tokens und Credentials per Cascade). Grabsteine bleiben. */
     static void purgeUnverified(Connection c) throws SQLException {
         try (PreparedStatement p = c.prepareStatement(
-                "DELETE FROM auth.users WHERE verified_at IS NULL AND deleted_at IS NULL "
+                "DELETE FROM auth.users WHERE verified_at IS NULL AND deleted_at IS NULL AND role <> 'owner' "
                         + "AND created_at < now() - interval '48 hours'")) {
             p.executeUpdate();
         }

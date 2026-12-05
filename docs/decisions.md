@@ -9,7 +9,7 @@
 
 **Doppelte E-Mail: gleiche Antwort, gleiche Argon2-Kosten.** Wenige ms DB-Unterschied bleiben. Der Argon2-Hash wird immer vor der Entscheidung berechnet. Der Inhaber bekommt "Du hast schon ein Konto". Handles dürfen als vergeben gemeldet werden (öffentlich).
 
-**Unbestätigte Konten verfallen.** Der Job `auth.purge_unverified` löscht stündlich Konten ohne `verified_at`, die älter als 48 h sind (Cascade auf Tokens und Credentials). Ohne das könnte jemand fremde Adressen mit Konten belegen (Squatting). Grabsteine bleiben.
+**Unbestätigte Konten verfallen.** Der Job `auth.purge_unverified` löscht stündlich Konten ohne `verified_at`, die älter als 48 h sind (Cascade auf Tokens und Credentials). Ohne das könnte jemand fremde Adressen mit Konten belegen (Squatting). Grabsteine bleiben, ebenso ein unbestätigter Owner (sonst wäre er bis zum nächsten Start ausgesperrt, weil das Setup-Token verbraucht ist).
 
 **Mail "Du hast schon ein Konto": höchstens eine pro Adresse und Stunde.** Sonst ließe sich ein Postfach über viele IPs fluten. Weitere Versuche geben dieselbe Antwort und verschicken still nichts. Auch der Verlierer eines parallelen Rennens um dieselbe Adresse plant diese Mail in einer neuen tx.
 
