@@ -115,13 +115,13 @@ public final class Kernel {
 
     private static Javalin startHttp(TenantConfig cfg, Db db, String version, List<String> modules,
                                      ModuleRoutes moduleRoutes, WebSockets ws, Texts texts) {
-        return HttpServer.start(cfg.http(), texts, ws::configure, routes -> {
+        return HttpServer.start(cfg.http(), texts, ws::configure, moduleRoutes.maxUploadBytes(), routes -> {
             routes.get(ModuleRoutes.HEALTH, ctx -> {
                 boolean dbOk = db.ping();
                 String state = dbOk ? "ok" : "down";
                 ctx.status(dbOk ? 200 : 503).json(new Health(state, cfg.slug(), version, modules, state));
             });
-            moduleRoutes.install(routes, cfg.http().limits());
+            moduleRoutes.install(routes, cfg.http().limits(), cfg.http().maxRequestBytes());
             ws.install(routes, moduleRoutes::principal);
         });
     }

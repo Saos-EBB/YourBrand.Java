@@ -59,7 +59,7 @@ class DemoModuleTest {
         TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5), List.of(ORIGIN));
         // Ohne auth-Modul: Der Test-Resolver liest den User aus X-Test-User, nur für das WebSocket-Upgrade.
         app = HttpServer.start(http, texts, ws::configure, r -> {
-            routes.install(r, http.limits());
+            routes.install(r, http.limits(), http.maxRequestBytes());
             ws.install(r, c -> Optional.ofNullable(c.header("X-Test-User"))
                     .map(u -> new Principal(UUID.fromString(u), Set.of())));
         });

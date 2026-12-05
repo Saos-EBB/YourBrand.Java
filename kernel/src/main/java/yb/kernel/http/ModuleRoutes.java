@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -23,12 +24,14 @@ import java.util.concurrent.Semaphore;
  */
 public final class ModuleRoutes {
 
+    /** Obergrenze für das Limit einer Upload-Route: 4 GiB. */
+    public static final long MAX_UPLOAD_BYTES = 4L * 1024 * 1024 * 1024;
     public static final String HEALTH = "/health";
     /** Der WebSocket-Endpunkt des Kernels, siehe {@code WebSockets}. */
     public static final String WS = "/ws";
 
     private record Route(String module, HandlerType method, String path, RouteClass routeClass, Access access,
-                         Handler handler) {
+                         Handler handler, long uploadMax) {
     }
 
     private final List<Route> routes = new ArrayList<>();
@@ -36,10 +39,33 @@ public final class ModuleRoutes {
     private String resolverModule;
     private volatile PrincipalResolver resolver;
     private boolean installed;
+    private volatile long maxRequestBytes;
 
-    public synchronized void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
+    public void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
                     Handler handler) {
-        requireNotInstalled(module, "route()");
+        add(module, method, path, routeClass, access, handler, 0);
+    }
+
+    /** POST-Route mit eigenem Body-Limit, siehe {@code ModuleContext.upload}. */
+    public void addUpload(String module, String path, RouteClass routeClass, Access access, long maxBytes,
+                          UploadHandler handler) {
+        Objects.requireNonNull(handler, "handler");
+        if (maxBytes < 1 || maxBytes > MAX_UPLOAD_BYTES) {
+            throw new ModuleException("Modul '" + module + "': maxBytes muss zwischen 1 und " + MAX_UPLOAD_BYTES
+                    + " liegen, ist " + maxBytes);
+        }
+        add(module, HandlerType.POST, path, routeClass, access, ctx -> handler.handle(ctx, ctx.bodyInputStream()),
+                maxBytes);
+    }
+
+    /** Das größte Upload-Limit aller Routen, 0 ohne Upload-Route. Javalins globales Limit richtet sich danach. */
+    public synchronized long maxUploadBytes() {
+        return routes.stream().mapToLong(Route::uploadMax).max().orElse(0);
+    }
+
+    private synchronized void add(String module, HandlerType method, String path, RouteClass routeClass, Access access,
+                                  Handler handler, long uploadMax) {
+        requireNotInstalled(module, uploadMax > 0 ? "upload()" : "route()");
         Objects.requireNonNull(method, "method");
         Objects.requireNonNull(routeClass, "routeClass");
         Objects.requireNonNull(access, "access");
@@ -64,7 +90,7 @@ public final class ModuleRoutes {
         if (owner != null) {
             throw new ModuleException("Route " + key + " ist doppelt: Module '" + owner + "' und '" + module + "'");
         }
-        routes.add(new Route(module, method, path, routeClass, access, handler));
+        routes.add(new Route(module, method, path, routeClass, access, handler, uploadMax));
     }
 
     public synchronized void principalResolver(String module, PrincipalResolver r) {
@@ -77,8 +103,12 @@ public final class ModuleRoutes {
         resolver = r;
     }
 
-    /** Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}. */
-    public void install(RoutesConfig config, TenantConfig.Limits limits) {
+    /**
+     * Hängt die Routen ein. Pro {@link RouteClass} eine Semaphore mit der Größe aus {@code limits}.
+     * {@code maxRequestBytes}: Limit für Content-Length bei Routen ohne eigenes Upload-Limit.
+     */
+    public void install(RoutesConfig config, TenantConfig.Limits limits, long maxRequestBytes) {
+        this.maxRequestBytes = maxRequestBytes;
         List<Route> snapshot;
         synchronized (this) {
             installed = true;
@@ -121,9 +151,44 @@ public final class ModuleRoutes {
     }
 
     private void handle(Route r, Context ctx) throws Exception {
+        checkBodySize(r, ctx);
         principal(ctx).ifPresent(p -> ctx.attribute(Http.PRINCIPAL, p));
         checkAccess(r.access(), Http.principal(ctx));
         r.handler().handle(ctx);
+        // Ein Handler kann den Abbruch des Streams fangen. Wurde das Limit überschritten, gilt trotzdem 413.
+        if (ctx.req().getAttribute(BodyLimitFilter.LIMIT) instanceof BodyLimitFilter.Limit l && l.exceeded) {
+            throw new ApiError(413, "http.too_large");
+        }
+    }
+
+    /**
+     * Content-Length gegen das Limit der Route, vor dem Lesen. Upload: fehlt sie (chunked), 413. Das Lesen selbst
+     * begrenzt {@code BodyLimitFilter}, auch wenn Content-Length fehlt oder lügt.
+     */
+    private void checkBodySize(Route r, Context ctx) {
+        long len = ctx.req().getContentLengthLong();
+        if (r.uploadMax() > 0) {
+            if (len < 0 || len > r.uploadMax()) {
+                throw new ApiError(413, "http.too_large");
+            }
+            Object limit = ctx.req().getAttribute(BodyLimitFilter.LIMIT);
+            if (limit instanceof BodyLimitFilter.Limit l) {
+                l.max = r.uploadMax();
+            }
+        } else if (len > maxRequestBytes || (len < 0 && (ctx.req().getHeader("Transfer-Encoding") != null
+                || isFormOrMultipart(ctx.req().getContentType())))) {
+            // Ohne Länge: Form- und Multipart-Parsing von Jetty läuft am Filter vorbei, also gar nicht erst.
+            // HTTP/2 hat kein Transfer-Encoding, deshalb zusätzlich über den Content-Type.
+            throw new ApiError(413, "http.too_large");
+        }
+    }
+
+    private static boolean isFormOrMultipart(String contentType) {
+        if (contentType == null) {
+            return false;
+        }
+        String ct = contentType.strip().toLowerCase(Locale.ROOT);
+        return ct.startsWith("multipart/") || ct.startsWith("application/x-www-form-urlencoded");
     }
 
     private static void checkAccess(Access access, Optional<Principal> principal) {

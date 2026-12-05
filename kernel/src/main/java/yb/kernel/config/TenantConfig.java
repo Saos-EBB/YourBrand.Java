@@ -34,8 +34,20 @@ public record TenantConfig(
      * {@code maxRequestBytes}: größter Request-Body in Bytes, den ein Handler lesen darf.
      * {@code limits}: gleichzeitige Requests pro Lastklasse (LoadGuard).
      * {@code allowedOrigins}: erlaubte {@code Origin}-Header für das WebSocket-Upgrade, exakt verglichen.
+     * {@code trustedProxies}: IPs und CIDRs der Reverse-Proxys, nur von ihnen gilt {@code X-Forwarded-For}.
+     * Optional in der JSON, fehlt es, ist die Liste leer.
      */
-    public record Http(int port, long maxRequestBytes, Limits limits, List<String> allowedOrigins) {
+    public record Http(int port, long maxRequestBytes, Limits limits, List<String> allowedOrigins,
+                       List<String> trustedProxies) {
+
+        public Http {
+            trustedProxies = trustedProxies == null ? List.of() : trustedProxies;
+        }
+
+        /** Ohne Proxys (Tests). */
+        public Http(int port, long maxRequestBytes, Limits limits, List<String> allowedOrigins) {
+            this(port, maxRequestBytes, limits, allowedOrigins, List.of());
+        }
     }
 
     /** Limits des WebSocket-Endpunkts {@code /ws}. Nachrichten pro Sekunde und Bytes gelten pro Verbindung. */
