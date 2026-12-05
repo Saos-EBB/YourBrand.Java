@@ -215,7 +215,8 @@ class AuthLoginSpecTest extends PostgresTest {
 
     private String one(String sql) throws Exception {
         try (Connection c = superuser(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
-            return rs.next() ? rs.getString(1) : null;
+            // pgjdbc liefert boolean per getString als "t"/"f"
+            return rs.next() ? (rs.getObject(1) instanceof Boolean bo ? bo.toString() : rs.getString(1)) : null;
         }
     }
 
@@ -492,7 +493,8 @@ class AuthLoginSpecTest extends PostgresTest {
         String id = user("Henry_H");
         Browser b = new Browser();
         enroll(b, "Henry_H");
-        for (String login : new String[]{"henry_h", "HENRY_H", "Henry_H", "  Henry_H@Example.ORG ", "henry_h@example.org"}) {
+        // enroll + 4 Logins = 5 Versuche: genau das Account-Limit (5 in 15 min, jeder Versuch zählt)
+        for (String login : new String[]{"henry_h", "HENRY_H", "  Henry_H@Example.ORG ", "henry_h@example.org"}) {
             HttpResponse<String> r = b.login(login, PW);
             assertEquals(303, r.statusCode(), login + ": " + r.body());
             assertEquals(id, json(b.probe()).path("userId").asText());
