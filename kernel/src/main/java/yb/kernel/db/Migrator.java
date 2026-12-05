@@ -105,6 +105,8 @@ public final class Migrator {
         String m = Ident.quote(module);
         if (!roleExists(c, module)) {
             execute(c, "CREATE ROLE " + m + " LOGIN NOINHERIT");
+        } else {
+            refuseForeignRole(c, module);
         }
         String password = ModulePasswords.of(moduleSecret, module);
         if (!ModulePasswords.FORMAT.matcher(password).matches()) {
@@ -201,6 +203,21 @@ public final class Migrator {
             }
         }
         return result;
+    }
+
+    /** Defense in depth: eine vorhandene Rolle gleichen Namens darf nie privilegiert oder eine Kernel-Rolle sein. */
+    private static void refuseForeignRole(Connection c, String module) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT rolsuper OR rolcreaterole OR rolbypassrls OR rolname IN ('yb_migrator', 'yb_kernel') "
+                        + "FROM pg_roles WHERE rolname = ?")) {
+            p.setString(1, module);
+            try (ResultSet rs = p.executeQuery()) {
+                if (rs.next() && rs.getBoolean(1)) {
+                    throw new DbException("Modul '" + module + "': die Rolle existiert schon und ist privilegiert "
+                            + "(Superuser, CREATEROLE, BYPASSRLS) oder eine Kernel-Rolle");
+                }
+            }
+        }
     }
 
     private static boolean roleExists(Connection c, String role) throws SQLException {

@@ -35,6 +35,10 @@ final class DbPorts {
             "^(" + ID + ")\\.(" + ID + ")\\((?:" + TYPE + "(?:, " + TYPE + ")*)?\\)$");
     private static final Pattern VIEW = Pattern.compile("^(" + ID + ")\\.(" + ID + ")$");
     private static final Pattern DYNAMIC_SQL = Pattern.compile("(?i)\\bexecute\\b");
+    /** Eingebaute, für PUBLIC ausführbare Funktionen, die SQL-Text ausführen. Lint, keine Sicherheitsgrenze. */
+    private static final Pattern SQL_RUNNERS = Pattern.compile(
+            "(?i)\\b(query_to_xml\\w*|cursor_to_xml\\w*|table_to_xml\\w*|schema_to_xml\\w*|database_to_xml\\w*"
+                    + "|ts_stat|ts_rewrite|dblink\\w*)\\b");
     private static final Pattern SECURITY_BARRIER = Pattern.compile("^security_barrier=(true|on|1|yes)$");
 
     private record Entry(String module, String text, String schema, boolean function) {
@@ -145,7 +149,7 @@ final class DbPorts {
             Set<String> granted = new TreeSet<>();
             desired.stream().filter(g -> g.kind().equals("schema")).forEach(g -> granted.add(g.object()));
             for (String schema : granted) {
-                checkUndeclared(c, schema);
+                checkUndeclared(c, schema, offered.get(schema));
             }
             for (Grant g : desired) {
                 grant(c, g);
@@ -164,19 +168,31 @@ final class DbPorts {
         }
     }
 
-    /** SECURITY-DEFINER-Funktionen im Provider-Schema dürfen nie für PUBLIC ausführbar sein, deklariert oder nicht. */
-    private static void checkUndeclared(Connection c, String schema) throws SQLException {
+    /**
+     * SECURITY-DEFINER-Funktionen im Provider-Schema dürfen nie für PUBLIC ausführbar sein. Eine undeklarierte darf
+     * außerdem an niemanden außer den Owner vergeben sein (die Migration des Anbieters vergibt keine Ports).
+     */
+    private static void checkUndeclared(Connection c, String schema, Set<String> declared) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("""
-                SELECT p.oid::regprocedure::text FROM pg_proc p
+                SELECT p.oid::regprocedure::text,
+                       (p.proacl IS NULL
+                        OR exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')),
+                       exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner)
+                FROM pg_proc p
                 WHERE p.pronamespace = to_regnamespace(?) AND p.prosecdef
-                  AND (p.proacl IS NULL
-                       OR exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'))
-                ORDER BY 1 LIMIT 1""")) {
+                ORDER BY 1""")) {
             p.setString(1, schema);
             try (ResultSet rs = p.executeQuery()) {
-                if (rs.next()) {
-                    throw new ModuleException("Modul " + schema + ": SECURITY-DEFINER-Funktion '" + rs.getString(1)
-                            + "' ist für PUBLIC ausführbar, obwohl das Schema für andere Module freigegeben wird");
+                while (rs.next()) {
+                    String name = rs.getString(1);
+                    if (rs.getBoolean(2)) {
+                        throw new ModuleException("Modul " + schema + ": SECURITY-DEFINER-Funktion '" + name
+                                + "' ist für PUBLIC ausführbar, obwohl das Schema für andere Module freigegeben wird");
+                    }
+                    if (rs.getBoolean(3) && !declared.contains(name)) {
+                        throw new ModuleException("Modul " + schema + ": undeklarierte SECURITY-DEFINER-Funktion '" + name
+                                + "' ist an eine fremde Rolle vergeben (Ports vergibt nur der Kernel)");
+                    }
                 }
             }
         }
@@ -209,7 +225,7 @@ final class DbPorts {
         String prefix = "Modul " + e.module() + ": dbPorts-Eintrag " + e.describe();
         if (e.function()) {
             try (PreparedStatement p = c.prepareStatement("""
-                    SELECT pg_get_userbyid(p.proowner), l.lanname, p.prosrc, p.prosecdef,
+                    SELECT pg_get_userbyid(p.proowner), l.lanname, p.prosrc, p.prosecdef, pg_get_functiondef(p.oid),
                            (SELECT cfg FROM unnest(p.proconfig) cfg WHERE cfg LIKE 'search\\_path=%'),
                            (p.proacl IS NULL
                             OR exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'))
@@ -228,11 +244,16 @@ final class DbPorts {
                     if (lang.equals("plpgsql") && DYNAMIC_SQL.matcher(rs.getString(3)).find()) {
                         throw new ModuleException(prefix + " enthält EXECUTE (dynamisches SQL ist in Ports verboten)");
                     }
+                    String body = rs.getString(3) + "\n" + rs.getString(5);
+                    Matcher runner = SQL_RUNNERS.matcher(body);
+                    if (runner.find()) {
+                        throw new ModuleException(prefix + " ruft " + runner.group() + " auf (führt SQL-Text aus, in Ports verboten)");
+                    }
                     if (!rs.getBoolean(4)) {
                         throw new ModuleException(prefix + " ist nicht SECURITY DEFINER");
                     }
-                    checkSearchPath(prefix, rs.getString(5), e.schema());
-                    if (rs.getBoolean(6)) {
+                    checkSearchPath(prefix, rs.getString(6), e.schema());
+                    if (rs.getBoolean(7)) {
                         throw new ModuleException(prefix + " ist für PUBLIC ausführbar (REVOKE EXECUTE … FROM PUBLIC fehlt)");
                     }
                 }

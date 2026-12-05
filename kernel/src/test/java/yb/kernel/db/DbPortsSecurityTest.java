@@ -204,10 +204,37 @@ class DbPortsSecurityTest extends PostgresTest {
 
     @Test
     void reservedModuleNames() {
-        for (String name : List.of("ext", "public", "information_schema", "pg_x")) {
+        for (String name : List.of("ext", "public", "information_schema", "pg_x", "yb_kernel", "yb_migrator", "postgres")) {
             Module m = new Mod(name, Set.of(), Set.of(), Set.of());
             assertThrows(ModuleException.class, () -> ModuleLoader.resolve(List.of(name), List.of(m)), name);
         }
         assertFalse(ModuleLoader.NAME.matcher("Ext").matches());
+    }
+
+    @Test
+    void sqlRunningBuiltinIsRejected() throws Exception {
+        sql("CREATE FUNCTION prov.f(integer) RETURNS text LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp "
+                + "AS $$ SELECT QUERY_TO_XML('select 1', true, false, '')::text $$;\n"
+                + "REVOKE EXECUTE ON FUNCTION prov.f(integer) FROM PUBLIC;");
+        rejects("QUERY_TO_XML", prov(FN));
+    }
+
+    @Test
+    void undeclaredDefinerFunctionGrantedToConsumerIsRejected() throws Exception {
+        sql(fn("sql", "pg_catalog, pg_temp", "SELECT 1"),
+                "CREATE FUNCTION prov.leak() RETURNS integer LANGUAGE sql SECURITY DEFINER "
+                        + "SET search_path = pg_catalog, pg_temp AS 'SELECT 1';\n"
+                        + "REVOKE EXECUTE ON FUNCTION prov.leak() FROM PUBLIC;\n"
+                        + "GRANT EXECUTE ON FUNCTION prov.leak() TO cons;");
+        // Rolle cons muss vor der Migration von prov existieren
+        rejects("prov.leak()", cons(FN), prov(FN));
+    }
+
+    @Test
+    void privilegedExistingRoleIsRefused() throws Exception {
+        sql("SELECT 1;");
+        superSql("CREATE ROLE badmod LOGIN CREATEROLE");
+        DbException e = assertThrows(DbException.class, () -> run(new Mod("badmod", Set.of(), Set.of(), Set.of())));
+        assertTrue(e.getMessage().contains("badmod"), e.getMessage());
     }
 }
