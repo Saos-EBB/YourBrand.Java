@@ -34,7 +34,7 @@ public final class Texts {
     private static final Logger LOG = LoggerFactory.getLogger(Texts.class);
     public static final String KERNEL = "kernel";
     /** Präfixe, die der Kernel vergeben darf. */
-    private static final List<String> KERNEL_PREFIXES = List.of("http.", "ws.", "kernel.");
+    private static final List<String> KERNEL_PREFIXES = List.of("http.", "ws.", "kernel.", "storage.");
     private static final int SHOWN_MISSING = 5;
     private static final String SUFFIX = ".properties";
 

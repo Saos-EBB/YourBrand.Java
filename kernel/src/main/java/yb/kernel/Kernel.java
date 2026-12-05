@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yb.kernel.config.DbSecrets;
 import yb.kernel.crypto.Crypto;
+import yb.kernel.storage.LocalDiskStorage;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.db.Db;
 import yb.kernel.db.Migrator;
@@ -129,12 +130,14 @@ public final class Kernel {
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
                                              Events events, WebSockets ws, Texts texts, Settings settings, Crypto crypto,
                                              GdprRegistry gdprHooks, GdprService gdpr, Mail mail) {
+        Path storageRoot = cfg.storage() == null ? null : Path.of(cfg.storage().path()).resolve(cfg.slug());
         Ports ports = new Ports();
         ports.provide("kernel", GdprService.class, gdpr);
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto, gdprHooks, mail));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto,
+                        gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name())));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);

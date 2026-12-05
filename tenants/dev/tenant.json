@@ -7,6 +7,7 @@
   "ws": { "maxConnections": 1000, "maxConnectionsPerUser": 5, "maxMessageBytes": 16384, "maxMessagesPerSecond": 20, "idleTimeoutSeconds": 60 },
   "texts": { "default": "de", "languages": ["de", "en"] },
   "mail": { "type": "log", "from": "noreply@localhost" },
+  "storage": { "type": "local", "path": "data/storage" },
   "modules": ["demo"],
   "config": {
     "demo": { "greeting": "servus" }

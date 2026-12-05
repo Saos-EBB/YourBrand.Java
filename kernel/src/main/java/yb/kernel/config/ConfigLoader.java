@@ -169,6 +169,15 @@ public final class ConfigLoader {
                 fail(path, "mail.from", "muss eine Adresse mit genau einem @ ohne Zeilenumbruch sein");
             }
         }
+        TenantConfig.Storage storage = cfg.storage();
+        if (storage != null) {
+            if (!"local".equals(storage.type())) {
+                fail(path, "storage.type", "muss 'local' sein, ist '" + storage.type() + "'");
+            }
+            if (storage.path() == null || storage.path().isBlank()) {
+                fail(path, "storage.path", "fehlt oder ist leer");
+            }
+        }
         if (cfg.modules() == null) {
             fail(path, "modules", "fehlt");
         }
