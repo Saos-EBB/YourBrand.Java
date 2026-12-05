@@ -22,7 +22,7 @@ class WsShutdownTest extends PostgresTest {
     void stopClosesSessionsWithServiceRestart() throws Exception {
         Module auth = new M("testauth", ctx -> ctx.principalResolver(KernelRoutesTest::testPrincipal));
         Module app = new M("testws", ctx -> ctx.ws("testws.echo", call -> call.reply("testws.echo", null)));
-        Kernel k = Kernel.start(tenant("wsstop", List.of("testauth", "testws")), secrets(), List.of(auth, app));
+        Kernel k = Kernel.start(tenant("wsstop", List.of("testauth", "testws")), secrets(), crypto(), List.of(auth, app));
         try (HttpClient http = HttpClient.newHttpClient()) {
             WsClient a = WsClient.connect(http, k.port(), ORIGIN, UUID.randomUUID());
             WsClient b = WsClient.connect(http, k.port(), ORIGIN, UUID.randomUUID());
@@ -43,7 +43,7 @@ class WsShutdownTest extends PostgresTest {
     /** Nach closeAll (Shutdown begonnen, HTTP läuft noch) gibt es keine neuen Verbindungen mehr. */
     @Test
     void noNewConnectionsOnceClosing() {
-        Kernel k = Kernel.start(tenant("wsclosing", List.of("testauth")), secrets(),
+        Kernel k = Kernel.start(tenant("wsclosing", List.of("testauth")), secrets(), crypto(),
                 List.of(new M("testauth", ctx -> ctx.principalResolver(KernelRoutesTest::testPrincipal))));
         try (HttpClient http = HttpClient.newHttpClient()) {
             k.webSockets().closeAll(Duration.ZERO);
@@ -63,7 +63,7 @@ class WsShutdownTest extends PostgresTest {
         TenantConfig t = tenant("wsidle", List.of("testauth"));
         TenantConfig fast = new TenantConfig(t.slug(), t.name(), t.http(), t.db(), t.jobs(),
                 new TenantConfig.Ws(1000, 5, 16384, 20, 2), t.texts(), t.modules(), t.config());
-        Kernel k = Kernel.start(fast, secrets(),
+        Kernel k = Kernel.start(fast, secrets(), crypto(),
                 List.of(new M("testauth", ctx -> ctx.principalResolver(KernelRoutesTest::testPrincipal))));
         try (Socket raw = new Socket("localhost", k.port())) {
             // Handshake von Hand. Danach liest dieser Client nie wieder und beantwortet keinen Ping.

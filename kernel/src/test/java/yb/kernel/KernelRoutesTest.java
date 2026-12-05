@@ -63,7 +63,7 @@ class KernelRoutesTest extends PostgresTest {
                     c -> c.result(Http.requirePrincipal(c).userId().toString()));
             ctx.route(HandlerType.GET, "/t/admin", RouteClass.HEAVY, Access.role("admin"), c -> c.result("admin"));
         });
-        kernel = Kernel.start(tenant("routes", List.of("testauth", "testapp")), secrets(), List.of(auth, app));
+        kernel = Kernel.start(tenant("routes", List.of("testauth", "testapp")), secrets(), crypto(), List.of(auth, app));
         client = HttpClient.newHttpClient();
     }
 
@@ -116,7 +116,7 @@ class KernelRoutesTest extends PostgresTest {
         Module b = new M("dupb", ctx -> ctx.route(HandlerType.GET, "/x", RouteClass.LIGHT, Access.PUBLIC, c -> { }));
 
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("dup", List.of("dupa", "dupb")), secrets(), List.of(a, b)));
+                () -> Kernel.start(tenant("dup", List.of("dupa", "dupb")), secrets(), crypto(), List.of(a, b)));
         assertTrue(e.getMessage().contains("GET /x ist doppelt: Module 'dupa' und 'dupb'"), e.getMessage());
     }
 
@@ -126,7 +126,7 @@ class KernelRoutesTest extends PostgresTest {
         Module b = new M("resb", ctx -> ctx.principalResolver(c -> Optional.empty()));
 
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("res", List.of("resa", "resb")), secrets(), List.of(a, b)));
+                () -> Kernel.start(tenant("res", List.of("resa", "resb")), secrets(), crypto(), List.of(a, b)));
         assertTrue(e.getMessage().contains("PrincipalResolver ist doppelt: Module 'resa' und 'resb'"), e.getMessage());
     }
 
@@ -135,7 +135,7 @@ class KernelRoutesTest extends PostgresTest {
         Module m = new M("grabber", ctx -> ctx.route(HandlerType.POST, "/health", RouteClass.LIGHT, Access.PUBLIC, c -> { }));
 
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("reserved", List.of("grabber")), secrets(), List.of(m)));
+                () -> Kernel.start(tenant("reserved", List.of("grabber")), secrets(), crypto(), List.of(m)));
         assertTrue(e.getMessage().contains("/health ist für den Kernel reserviert"), e.getMessage());
     }
 
@@ -144,7 +144,7 @@ class KernelRoutesTest extends PostgresTest {
         Module m = new M("slash", ctx -> ctx.route(HandlerType.GET, "x", RouteClass.LIGHT, Access.PUBLIC, c -> { }));
 
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("slash", List.of("slash")), secrets(), List.of(m)));
+                () -> Kernel.start(tenant("slash", List.of("slash")), secrets(), crypto(), List.of(m)));
         assertTrue(e.getMessage().contains("Pfad muss mit / beginnen"), e.getMessage());
     }
 
@@ -154,7 +154,7 @@ class KernelRoutesTest extends PostgresTest {
             Module m = new M("hooker", ctx -> ctx.route(type, "/x", RouteClass.LIGHT, Access.PUBLIC, c -> { }));
 
             ModuleException e = assertThrows(ModuleException.class,
-                    () -> Kernel.start(tenant("hook", List.of("hooker")), secrets(), List.of(m)));
+                    () -> Kernel.start(tenant("hook", List.of("hooker")), secrets(), crypto(), List.of(m)));
             assertTrue(e.getMessage().contains("ist keine HTTP-Methode"), e.getMessage());
         }
     }
@@ -166,7 +166,7 @@ class KernelRoutesTest extends PostgresTest {
             Module m = new M("slashy", ctx -> ctx.route(HandlerType.POST, path, RouteClass.LIGHT, Access.PUBLIC, c -> { }));
 
             ModuleException e = assertThrows(ModuleException.class,
-                    () -> Kernel.start(tenant("slashy", List.of("slashy")), secrets(), List.of(m)), path);
+                    () -> Kernel.start(tenant("slashy", List.of("slashy")), secrets(), crypto(), List.of(m)), path);
             assertTrue(e.getMessage().contains("darf nicht auf / enden und kein // enthalten"), e.getMessage());
         }
     }
@@ -175,7 +175,7 @@ class KernelRoutesTest extends PostgresTest {
     void registrationAfterStartFails() {
         AtomicReference<ModuleContext> saved = new AtomicReference<>();
         Module m = new M("late", saved::set);
-        Kernel k = Kernel.start(tenant("late", List.of("late")), secrets(), List.of(m));
+        Kernel k = Kernel.start(tenant("late", List.of("late")), secrets(), crypto(), List.of(m));
         try {
             ModuleException route = assertThrows(ModuleException.class, () -> saved.get()
                     .route(HandlerType.GET, "/late", RouteClass.LIGHT, Access.PUBLIC, c -> { }));

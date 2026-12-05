@@ -56,7 +56,7 @@ class KernelDbTest extends PostgresTest {
         };
 
         assertThrows(ModuleException.class, () -> Kernel.start(
-                tenant("poolclose", List.of("broken", "fine")), secrets(), List.of(broken, fine)));
+                tenant("poolclose", List.of("broken", "fine")), secrets(), crypto(), List.of(broken, fine)));
 
         for (String pool : pools) {
             assertTrue(openWhileStarting.get(pool) > 0, pool + " war beim Modulstart gar nicht offen");
@@ -72,7 +72,7 @@ class KernelDbTest extends PostgresTest {
 
     @Test
     void healthIs503WhenDbIsDown() throws Exception {
-        Kernel kernel = Kernel.start(tenant("health", List.of()), secrets(), List.of());
+        Kernel kernel = Kernel.start(tenant("health", List.of()), secrets(), crypto(), List.of());
         var docker = DockerClientFactory.instance().client();
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + kernel.port() + "/health"))

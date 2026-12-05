@@ -34,7 +34,7 @@ class JobsStartAbortTest extends PostgresTest {
                     new TenantConfig.Http(busy.getLocalPort(), t.http().maxRequestBytes(), t.http().limits(),
                             t.http().allowedOrigins()),
                     t.db(), t.jobs(), t.ws(), t.texts(), t.modules(), t.config());
-            assertThrows(RuntimeException.class, () -> Kernel.start(cfg, secrets(), List.of(m), FAST));
+            assertThrows(RuntimeException.class, () -> Kernel.start(cfg, secrets(), crypto(), List.of(m), FAST));
         }
 
         await(() -> schedulerThreads() == 0, "Scheduler-Threads laufen nach dem Startabbruch weiter");

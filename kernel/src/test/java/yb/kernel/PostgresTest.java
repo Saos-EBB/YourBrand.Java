@@ -5,6 +5,7 @@ import org.testcontainers.utility.MountableFile;
 import yb.kernel.config.ConfigLoader;
 import yb.kernel.config.DbSecrets;
 import yb.kernel.config.TenantConfig;
+import yb.kernel.crypto.Crypto;
 import yb.kernel.db.Db;
 import yb.kernel.db.ModulePasswords;
 import yb.kernel.texts.Texts;
@@ -15,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -66,6 +68,14 @@ public abstract class PostgresTest {
     protected static TenantConfig tenant(String slug, List<String> modules, TenantConfig.Limits limits) {
         return new TenantConfig(slug, "Test", new TenantConfig.Http(0, 1024 * 1024, limits, List.of(ORIGIN)),
                 dbConfig(), new TenantConfig.Jobs(2), WS, TEXTS, modules, Map.of());
+    }
+
+    /** Fester Test-Key-Satz: Key 1 aktiv, Such-Key getrennt. Nur für Tests. */
+    protected static Crypto crypto() {
+        return Crypto.fromEnv(Map.of(
+                Crypto.ENV_KEYS, "1:" + Base64.getEncoder().encodeToString(new byte[32]),
+                Crypto.ENV_ACTIVE, "1",
+                Crypto.ENV_SEARCH_KEY, Base64.getEncoder().encodeToString("s".repeat(32).getBytes())));
     }
 
     /** Der title eines Fehlers: Kernel-Text in der Standardsprache de, ohne Text der Code selbst. */

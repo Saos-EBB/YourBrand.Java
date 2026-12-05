@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.javalin.http.Handler;
 import io.javalin.http.HandlerType;
+import yb.kernel.crypto.Crypto;
 import yb.kernel.db.ModuleDb;
 import yb.kernel.http.Access;
 import yb.kernel.http.ModuleRoutes;
@@ -46,10 +47,11 @@ public final class ModuleContext {
     private final Texts texts;
     private final Settings settings;
     private final ModuleSettings moduleSettings;
+    private final Crypto crypto;
 
     /** Wird nur vom Kernel erzeugt. {@code config} darf null sein, wenn tenant.json keinen Block hat. */
     public ModuleContext(String moduleName, JsonNode config, Ports ports, ModuleDb db, ModuleRoutes routes, Jobs jobs,
-                         Events events, WebSockets webSockets, Texts texts, Settings settings) {
+                         Events events, WebSockets webSockets, Texts texts, Settings settings, Crypto crypto) {
         this.moduleName = moduleName;
         this.config = config == null ? JsonNodeFactory.instance.objectNode() : config;
         this.ports = ports;
@@ -62,6 +64,7 @@ public final class ModuleContext {
         this.wsHub = webSockets.forModule(moduleName);
         this.texts = texts;
         this.settings = settings;
+        this.crypto = crypto;
         this.moduleSettings = settings.forModule(moduleName);
     }
 
@@ -149,6 +152,14 @@ public final class ModuleContext {
     /** {@code get(name)} und {@code set(name, value, by)} der eigenen Settings. */
     public ModuleSettings settings() {
         return moduleSettings;
+    }
+
+    /**
+     * Feldverschlüsselung ({@code fields()}, AES-256-GCM, AAD immer mit Ort und ID) und Such-Hash ({@code search()},
+     * HMAC-SHA256). Suchfelder immer über den Hash, nie Klartext indizieren.
+     */
+    public Crypto crypto() {
+        return crypto;
     }
 
     public <P> void provide(Class<P> port, P impl) {

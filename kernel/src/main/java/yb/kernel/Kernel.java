@@ -4,6 +4,7 @@ import io.javalin.Javalin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yb.kernel.config.DbSecrets;
+import yb.kernel.crypto.Crypto;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.db.Db;
 import yb.kernel.db.Migrator;
@@ -27,6 +28,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceLoader;
 
 /** Startet einen Mandanten: Module auflösen, migrieren, Pools öffnen, Module starten, Scheduler starten, HTTP starten. */
@@ -50,22 +52,24 @@ public final class Kernel {
     }
 
     /** {@code tenantDir}: Ordner der tenant.json. Text-Overrides des Mandanten liegen in {@code <tenantDir>/texts/}. */
-    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Path tenantDir) {
-        return start(cfg, secrets, tenantDir, ServiceLoader.load(Module.class), JobSettings.DEFAULT);
+    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir) {
+        return start(cfg, secrets, crypto, tenantDir, ServiceLoader.load(Module.class), JobSettings.DEFAULT);
     }
 
     /** Mit vorgegebenen Modulen und ohne Text-Overrides (für Tests). */
-    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Iterable<Module> found) {
-        return start(cfg, secrets, null, found, JobSettings.DEFAULT);
+    public static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Iterable<Module> found) {
+        return start(cfg, secrets, crypto, null, found, JobSettings.DEFAULT);
     }
 
     /** Wie oben, mit eigenen Scheduler-Intervallen (Tests). */
-    static Kernel start(TenantConfig cfg, DbSecrets secrets, Iterable<Module> found, JobSettings jobSettings) {
-        return start(cfg, secrets, null, found, jobSettings);
+    static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Iterable<Module> found,
+                        JobSettings jobSettings) {
+        return start(cfg, secrets, crypto, null, found, jobSettings);
     }
 
-    static Kernel start(TenantConfig cfg, DbSecrets secrets, Path tenantDir, Iterable<Module> found,
+    static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir, Iterable<Module> found,
                         JobSettings jobSettings) {
+        Objects.requireNonNull(crypto, "crypto");
         List<Module> modules = ModuleLoader.resolve(cfg.modules(), found);
         List<String> names = modules.stream().map(Module::name).toList();
         // Vor der DB: ein Fehler in den Texten bricht den Start ab, ohne dass migriert wurde.
@@ -80,7 +84,7 @@ public final class Kernel {
         try {
             Events events = new Events(jobs, db, names);
             Settings settings = new Settings(db);
-            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings);
+            ModuleRoutes routes = startModules(modules, cfg, db, jobs, events, ws, texts, settings, crypto);
             settings.start();
             events.start();
             jobs.start(db, cfg.jobs().threads(), jobSettings);
@@ -111,12 +115,12 @@ public final class Kernel {
 
     /** Startet die Module in Reihenfolge und sammelt dabei ihre Routen. Wirft eins, bricht der Start ab. */
     private static ModuleRoutes startModules(List<Module> modules, TenantConfig cfg, Db db, Jobs jobs,
-                                             Events events, WebSockets ws, Texts texts, Settings settings) {
+                                             Events events, WebSockets ws, Texts texts, Settings settings, Crypto crypto) {
         Ports ports = new Ports();
         ModuleRoutes routes = new ModuleRoutes();
         for (Module m : modules) {
             try {
-                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings));
+                m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto));
             } catch (RuntimeException e) {
                 LOG.error("Modul '{}' konnte nicht starten", m.name(), e);
                 throw new ModuleException("Modul '" + m.name() + "' konnte nicht starten: " + e.getMessage(), e);

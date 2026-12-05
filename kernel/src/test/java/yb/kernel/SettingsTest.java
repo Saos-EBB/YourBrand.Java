@@ -38,7 +38,7 @@ class SettingsTest extends PostgresTest {
         resetDb();
         AtomicReference<ModuleContext> ctxA = new AtomicReference<>();
         AtomicReference<ModuleContext> ctxB = new AtomicReference<>();
-        kernel = Kernel.start(tenant("settings", List.of("testa", "testb")), secrets(), List.of(
+        kernel = Kernel.start(tenant("settings", List.of("testa", "testb")), secrets(), crypto(), List.of(
                 new M("testa", ctx -> {
                     ctx.setting("max_items", Integer.class, 10);
                     ctx.setting("greeting", String.class, "hallo");

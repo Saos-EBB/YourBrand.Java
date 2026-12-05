@@ -55,7 +55,7 @@ class DemoModuleTest {
         ws = new WebSockets(WS, List.of(ORIGIN), texts);
         var config = JsonNodeFactory.instance.objectNode().put("greeting", "servus");
         new DemoModule().start(new ModuleContext("demo", config, new Ports(), null, routes, jobs,
-                new Events(jobs, null, List.of("demo")), ws, texts, new Settings(null)));
+                new Events(jobs, null, List.of("demo")), ws, texts, new Settings(null), null));
         TenantConfig.Http http = new TenantConfig.Http(0, 1024 * 1024, new TenantConfig.Limits(200, 50, 5), List.of(ORIGIN));
         // Ohne auth-Modul: Der Test-Resolver liest den User aus X-Test-User, nur für das WebSocket-Upgrade.
         app = HttpServer.start(http, texts, ws::configure, r -> {
