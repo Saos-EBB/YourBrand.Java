@@ -292,6 +292,35 @@ final class Login {
         return null;
     }
 
+    /**
+     * Prüft das aktuelle Passwort eines angemeldeten Users (Passwort ändern, Konto löschen). Ein falsches Passwort
+     * zählt im selben Account-Limit wie ein Fehl-Login ({@code 429 auth.rate_limited} danach), sonst wäre eine
+     * gestohlene Session ein Passwort-Orakel ohne Bremse. Der Versuch wird vor dem Hash reserviert (parallele Requests).
+     */
+    void verifyOwnPassword(UUID user, String password) {
+        String key = user.toString();
+        if (!accountLimit.tryAcquire(key)) {
+            accountLimit.release(key);
+            throw new ApiError(429, "auth.rate_limited");
+        }
+        byte[] secret = ctx.db().tx(null, conn -> {
+            try (PreparedStatement p = conn.prepareStatement(
+                    "SELECT secret FROM auth.credentials WHERE user_id = ? AND kind = 'password'")) {
+                p.setObject(1, user);
+                try (ResultSet rs = p.executeQuery()) {
+                    return rs.next() ? rs.getBytes(1) : null;
+                }
+            }
+        });
+        boolean usable = password != null && password.codePointCount(0, password.length()) <= AuthModule.MAX_PASSWORD;
+        // Immer eine Hash-Prüfung, auch bei unbrauchbarer Eingabe oder fehlendem Credential: gleiche Zeit.
+        boolean ok = passwords.verify(usable ? password : "x", secret != null ? secret : dummyHash);
+        if (!ok || !usable || secret == null) {
+            throw new ApiError(400, "auth.bad_credentials");
+        }
+        accountLimit.release(key);
+    }
+
     // ---- Suche, Mail ----
 
     private Found find(String login) {

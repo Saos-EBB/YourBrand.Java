@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-05 — feat(auth): Passwort-Reset, Konto-Seite, DSGVO, Admin-Grundlage
+**Was:** `db/auth/003.sql` (`UPDATE (role)` für `auth`, Trigger gegen Owner-Wechsel). `GET/POST /reset` (Job `auth.reset_request`, immer gleiche Antwort), `GET/POST /reset/confirm` (alle Sessions weg, `verified_at` gesetzt), `/account` mit Geräteliste und "Gerät abmelden" (löscht das Gerät, 404 bei fremdem), Passwort ändern (andere Sessions weg), `GET /account/export` (ZIP über `GdprService`), `POST /account/delete` (Owner nicht), `POST /account/admin` (nur Owner, `admin` vergeben und entziehen). Texte de + en, Nav "Konto". Hook (Export mit Geräten, Grabstein) war schon in PR A/B. Tests: `AuthAccountTest` (17). Angepasst: PR-A-Test zur `role`-Sperre (Owner-Eskalation, Owner ändern, `banned_until` bleiben gesperrt), Spaltenrecht-Test in `AuthLoginTest`, `StubLegal` mit GDPR-Hook.
+**Nicht gebaut:** kein Reset für gesperrte Konten mit Sonderbehandlung (der Link entsperrt nichts), kein Owner-Wechsel, kein Audit der Rollenänderungen, Mail-Limit des Resets nur pro JVM.
+
 ## 2026-12-05 — fix(auth): Review-Fixes zu Login
 **Was:** Account-Limit nur für Fehlversuche, Bypass mit bestätigtem Gerät. `__Host-`-Cookies außerhalb von `dev`. Absolute Session-Laufzeit 90 Tage. `start_session` prüft User neu und löscht Sessions desselben Geräts. Alte `yb_session` fällt immer weg. `no-store` auf Token-Seiten. Tests ohne `sleep`. 002.sql direkt angepasst (unveröffentlicht).
 **Nicht gebaut:** Kernel pro Testklasse teilen (Tests haben unterschiedliche Konfigurationen, Gewinn klein gegen das Risiko). `auth.users` brauchte keine neue Migration: Die Rolle hatte nie ein tabellenweites UPDATE, nur Spalten (jetzt per Test belegt).
