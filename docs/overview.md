@@ -27,7 +27,7 @@ Vor dem ersten Start `.env` anlegen und die Keys erzeugen, siehe [README → Sta
 - **Maven braucht `javac`.** Eine reine JRE reicht nicht → [errors.md](errors.md)
 - **Die Tests starten Postgres per Testcontainers.** Docker muss ohne `sudo` laufen → [README](../README.md#voraussetzungen)
 - **Eine angewendete Migration nie ändern**, sonst startet der Kernel nicht (Checksumme). Stattdessen eine neue Datei anlegen → [AGENTS.md](../AGENTS.md#migrationen-und-db-zugriff)
-- **Jeder POST braucht einen `Origin` aus `allowedOrigins`**, sonst gibt es 403 `http.csrf`. Bei curl mitsenden → [AGENTS.md → Regeln](../AGENTS.md#regeln)
+- **Jeder POST, PUT, PATCH und DELETE braucht einen `Origin` aus `allowedOrigins`**, sonst gibt es 403 `http.csrf`. Bei curl mitsenden → [AGENTS.md → Regeln](../AGENTS.md#regeln)
 - **Keine Zustandsänderung per GET**, auch nicht bei Links aus Mails. `/verify` und `/device/confirm` zeigen nur ein Formular → [decisions.md](decisions.md)
 - **Ein Modul kennt kein anderes `mod-*`**, das prüft ein Architektur-Test. Fremde Daten gibt es nur über DB-Ports, deshalb testet auth gegen [`StubLegal`](../mod-auth/src/test/java/yb/mod/auth/StubLegal.java) → [AGENTS.md → DB-Ports](../AGENTS.md#db-ports-zwischen-modulen)
 - **Manches geht nur im Mandanten `dev`:** `LogMail` (schreibt Tokens ins Log), `devTemplates` und `devTrustNewDevices`. Den Slug `dev` deshalb nie für eine echte Umgebung verwenden → [AGENTS.md → Mail](../AGENTS.md#mail)
@@ -35,7 +35,7 @@ Vor dem ersten Start `.env` anlegen und die Keys erzeugen, siehe [README → Sta
 - **Der erste Owner** registriert sich über die Setup-URL, die der Start einmal auf WARN loggt (`/register?setup=…`) → [AGENTS.md → Modul auth](../AGENTS.md#modul-auth)
 - **Client-IP immer über `Http.clientIp(c)`**, nie `ctx.ip()`. Hinter einem Proxy braucht es `trustedProxies` → [AGENTS.md → Routen](../AGENTS.md#routen-anlegen)
 - **Rate-Limits gelten pro JVM** und sind nicht über mehrere Instanzen geteilt → [decisions.md](decisions.md)
-- **Die auth-Tests sind langsam** (Argon2), der volle Build dauert gut 10 Minuten.
+- **Die auth-Tests sind langsam**, weil jeder Login einen echten Argon2-Hash rechnet.
 - **Nach Änderungen an Rollen oder `ext`** die Dev-DB neu aufsetzen: `docker compose -f compose.dev.yml down -v && … up -d`
 
 ## Wo steht was
