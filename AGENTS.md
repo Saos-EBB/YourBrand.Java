@@ -13,6 +13,7 @@ kernel/                yb.kernel – Bibliothek
                        ModuleRoutes (Routen der Module + Access), Access, Principal(Resolver), Http, RouteClass
   jobs/                Jobs (db-scheduler), OneTimeJob, RecurringJob, ModuleJobs, TxDataSource, JobSettings
   events/              Events (emit synchron, later als Job), ModuleEvents, EventHandler
+  crypto/              Crypto (aus Env), FieldCrypto (AES-256-GCM, AAD Pflicht), SearchHash (HMAC-SHA256)
   settings/            Settings (kernel.settings, Cache 5 s, Audit per Trigger), ModuleSettings
   texts/               Texts (Texte pro Modul und Sprache, Overrides pro Mandant, Platzhalter {0})
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
@@ -178,6 +179,22 @@ ctx.settings().set("max_upload_mb", 20, adminUserId);  // eigene tx, Audit per T
 - `get` liest über den Kernel-Pool, deshalb geht es auch innerhalb von `db().tx(...)`. Ein undeklarierter Name ist eine `ModuleException`. Passt der Wert in der DB nicht zum Typ, gibt es eine Warnung und den Default.
 - `set` öffnet eine **eigene** tx des Moduls, also nicht innerhalb von `db().tx(...)` aufrufen (tx in tx). Danach sieht dieselbe JVM den neuen Wert sofort, eine andere nach höchstens 5 s.
 - Jede Änderung, auch ein direktes `UPDATE` des Moduls, landet per Trigger in `kernel.settings_audit` (`old`, `new`, `by` = User der ändernden tx). Module haben darauf keine Rechte und können `module` und `key` nicht ändern.
+
+## Crypto
+
+Feldverschlüsselung und Such-Hash über `ctx.crypto()`. Keys kommen aus `YB_CRYPTO_KEYS`, `YB_CRYPTO_ACTIVE` und `YB_SEARCH_KEY` (siehe README).
+
+```java
+byte[] body = ctx.crypto().fields().encrypt(text.getBytes(UTF_8), "chat.message.body:" + id);   // → bytea
+String back = new String(ctx.crypto().fields().decrypt(body, "chat.message.body:" + id), UTF_8);
+
+byte[] h = ctx.crypto().search().hash("auth.user.email", email.strip().toLowerCase(Locale.ROOT)); // → bytea, Index
+```
+
+- **AAD immer mit Ort und ID:** `"<modul>.<tabelle>.<spalte>:" + id`. So lässt sich ein Ciphertext nicht in eine andere Zeile oder Spalte kopieren. Falsche AAD, ein verändertes Byte oder ein unbekannter Key sind eine `CryptoException`.
+- **Suchfelder immer über `SearchHash`, nie Klartext indizieren.** Normalisieren macht der Aufrufer, beim Schreiben und beim Suchen gleich. Der `context` geht mit in den Hash.
+- Format `[keyId 1 Byte][nonce 12][ciphertext+tag]`. Verschlüsselt wird mit dem aktiven Key, entschlüsselt mit dem Key aus dem ersten Byte.
+- Keys stehen nie in `toString`, Logs oder Exception-Messages. Klartext auch nicht.
 
 ## Migrationen und DB-Zugriff
 

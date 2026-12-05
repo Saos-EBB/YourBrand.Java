@@ -99,7 +99,7 @@ class JobsTest extends PostgresTest {
     @BeforeAll
     static void start() throws SQLException {
         resetDb();
-        kernel = Kernel.start(tenant("jobs", List.of("testa", "testb")), secrets(), modules(TESTA, "erste"), FAST);
+        kernel = Kernel.start(tenant("jobs", List.of("testa", "testb")), secrets(), crypto(), modules(TESTA, "erste"), FAST);
     }
 
     @AfterAll
@@ -217,7 +217,7 @@ class JobsTest extends PostgresTest {
 
     @Test
     void twoSchedulersRunAJobExactlyOnce() throws Exception {
-        Kernel second = Kernel.start(tenant("jobs2", List.of("testa", "testb")), secrets(),
+        Kernel second = Kernel.start(tenant("jobs2", List.of("testa", "testb")), secrets(), crypto(),
                 modules(new AtomicReference<>(), "zweite"), FAST);
         try {
             List<String> ids = new java.util.ArrayList<>();

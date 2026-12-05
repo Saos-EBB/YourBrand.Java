@@ -65,7 +65,7 @@ class LoadGuardTest extends PostgresTest {
                 throw new IllegalStateException("kaputt");
             });
         });
-        kernel = Kernel.start(tenant("loadguard", List.of("lg"), new TenantConfig.Limits(1, 1, 1)), secrets(), List.of(m));
+        kernel = Kernel.start(tenant("loadguard", List.of("lg"), new TenantConfig.Limits(1, 1, 1)), secrets(), crypto(), List.of(m));
         client = HttpClient.newHttpClient();
     }
 

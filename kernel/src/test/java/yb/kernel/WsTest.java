@@ -48,7 +48,7 @@ class WsTest extends PostgresTest {
                 throw new ApiError(403, "testws.denied");
             });
         });
-        kernel = Kernel.start(tenant("ws", List.of("testauth", "testws")), secrets(), List.of(auth, app));
+        kernel = Kernel.start(tenant("ws", List.of("testauth", "testws")), secrets(), crypto(), List.of(auth, app));
         http = HttpClient.newHttpClient();
     }
 
@@ -124,7 +124,7 @@ class WsTest extends PostgresTest {
         TenantConfig t = tenant("wsglobal", List.of("testauth", "testws3"));
         TenantConfig small = new TenantConfig(t.slug(), t.name(), t.http(), t.db(), t.jobs(),
                 new TenantConfig.Ws(2, 2, 16384, 20, 60), t.texts(), t.modules(), t.config());
-        Kernel k = Kernel.start(small, secrets(), List.of(
+        Kernel k = Kernel.start(small, secrets(), crypto(), List.of(
                 new M("testauth", ctx -> ctx.principalResolver(KernelRoutesTest::testPrincipal)),
                 new M("testws3", ctx -> ctx.ws("testws3.echo", call -> call.reply("testws3.echo", null)))));
         List<WsClient> open = new ArrayList<>();
@@ -234,7 +234,7 @@ class WsTest extends PostgresTest {
 
     @Test
     void withoutResolverEveryUpgradeIsRejected() {
-        Kernel k = Kernel.start(tenant("wsnoauth", List.of("testws2")), secrets(),
+        Kernel k = Kernel.start(tenant("wsnoauth", List.of("testws2")), secrets(), crypto(),
                 List.of(new M("testws2", ctx -> ctx.ws("testws2.echo", call -> { }))));
         try {
             assertEquals(401, WsClient.rejected(http, k.port(), ORIGIN, UUID.randomUUID()));
@@ -247,7 +247,7 @@ class WsTest extends PostgresTest {
     void foreignPrefixFailsStart() {
         Module m = new M("wsa", ctx -> ctx.ws("wsb.echo", call -> { }));
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("wsprefix", List.of("wsa")), secrets(), List.of(m)));
+                () -> Kernel.start(tenant("wsprefix", List.of("wsa")), secrets(), crypto(), List.of(m)));
         assertTrue(e.getMessage().contains("WS-Typ wsb.echo hat ein fremdes Präfix"), e.getMessage());
     }
 
@@ -258,7 +258,7 @@ class WsTest extends PostgresTest {
             ctx.ws("wsa.echo", call -> { });
         });
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("wsdup", List.of("wsa")), secrets(), List.of(m)));
+                () -> Kernel.start(tenant("wsdup", List.of("wsa")), secrets(), crypto(), List.of(m)));
         assertTrue(e.getMessage().contains("WS-Typ wsa.echo ist doppelt"), e.getMessage());
     }
 
@@ -266,14 +266,14 @@ class WsTest extends PostgresTest {
     void wsPathIsReservedForRoutes() {
         Module m = new M("wsa", ctx -> ctx.route(HandlerType.GET, "/ws", RouteClass.LIGHT, Access.PUBLIC, c -> { }));
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("wsroute", List.of("wsa")), secrets(), List.of(m)));
+                () -> Kernel.start(tenant("wsroute", List.of("wsa")), secrets(), crypto(), List.of(m)));
         assertTrue(e.getMessage().contains("/ws ist für den Kernel reserviert"), e.getMessage());
     }
 
     @Test
     void registrationAfterStartFails() {
         AtomicReference<ModuleContext> saved = new AtomicReference<>();
-        Kernel k = Kernel.start(tenant("wslate", List.of("wsa")), secrets(), List.of(new M("wsa", saved::set)));
+        Kernel k = Kernel.start(tenant("wslate", List.of("wsa")), secrets(), crypto(), List.of(new M("wsa", saved::set)));
         try {
             ModuleException e = assertThrows(ModuleException.class, () -> saved.get().ws("wsa.late", call -> { }));
             assertTrue(e.getMessage().contains("ws() nach dem Start"), e.getMessage());

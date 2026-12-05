@@ -35,7 +35,7 @@ class KernelModuleTest extends PostgresTest {
         });
 
         ModuleException e = assertThrows(ModuleException.class,
-                () -> Kernel.start(tenant("test", List.of("broken")), secrets(), List.of(broken)));
+                () -> Kernel.start(tenant("test", List.of("broken")), secrets(), crypto(), List.of(broken)));
         assertTrue(e.getMessage().contains("Modul 'broken' konnte nicht starten"), e.getMessage());
     }
 
@@ -44,7 +44,7 @@ class KernelModuleTest extends PostgresTest {
         Module shop = new M("shop", Set.of("auth"), () -> { });
         Module auth = new M("auth", Set.of(), () -> { });
 
-        Kernel kernel = Kernel.start(tenant("test", List.of("shop", "auth")), secrets(), List.of(shop, auth));
+        Kernel kernel = Kernel.start(tenant("test", List.of("shop", "auth")), secrets(), crypto(), List.of(shop, auth));
         try (HttpClient client = HttpClient.newHttpClient()) {
             HttpRequest request = HttpRequest.newBuilder(
                     URI.create("http://localhost:" + kernel.port() + "/health")).build();
