@@ -35,7 +35,7 @@ mod-profile/           yb.mod.profile – Profile: Texte, Interessen, sensible A
 mod-chat/              yb.mod.chat – Chat 1:1: Unterhaltungen, verschlüsselte Nachrichten, Bearbeiten, Löschen, Seiten /chat
 mod-connections/       yb.mod.connections – Verbindungen: Anfragen, Match bei gegenseitigem Like, Lösen, Seite /connections, Ports request, is_accepted, remove, related_ids
 mod-discover/          yb.mod.discover – Entdecken: Präferenzen, Skips, Ranking (rank in der DB, Cache in Caffeine), Like und Skip
-app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
+app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade); Test SmokeTest = ganzer Kern mit allen Modulen (Konfig aus tenants/dev)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
 compose.dev.yml        Dev-Postgres 19 (Secrets aus .env)

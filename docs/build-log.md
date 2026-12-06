@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-06 — test(e2e): smoke test of the whole core
+**Was:** `app/src/test/java/yb/app/SmokeTest` startet den Kernel mit allen echten Modulen und der Konfig aus `tenants/dev/tenant.json` (nur DB, Port, Storage-Pfad und `leakCheck` überschrieben), echte Transkodierung. Ablauf: Registrieren und Verifizieren (Token aus dem Mail-Log), Profile mit Foto, Like (discover) und Annehmen (connections) mit WS `connections.match`, Chat mit WS `chat.message.new` und Verschlüsselung in der DB, Block mit 403 `chat.not_connected` und gelöschter Verbindung, Export-ZIP, Konto löschen (Grabstein, Nachrichten gelöscht). Laufzeit rund 4 s plus Containerstart. Der Test fand einen Fehler in `DbPorts.checkUndeclared`: die eigene Modulrolle zählte als fremde Rolle, `connections` mit Nutzern startete deshalb nicht. Behoben (eigene Rolle ausgenommen).
+**Auffällig:** `POST /discover/like` löst kein WS-`connections.match` aus (nur die Routen von connections tun das). **Nicht gebaut:** kein Browser, kein devseed.
+
 ## 2026-12-06 — feat(chat): read receipts, typing, presence
 **Was:** `002.sql` (`chat.peer_flags`), `ChatLive` (WS `chat.read`, `chat.typing`, `chat.ping`, `chat.presence`, Seite `/chat/settings`), `ChatPresence` (Caffeine: 70 s online, 1 Tipp-Signal pro 2 s), `data-read-upto`, Export `settings`, Texte de/en. Tests: `ChatPresenceTest` 9.
 **Nicht gebaut:** Client-JS und Oberfläche (PR C), clusterweite Presence.

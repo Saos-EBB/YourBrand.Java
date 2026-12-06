@@ -170,18 +170,20 @@ final class DbPorts {
 
     /**
      * SECURITY-DEFINER-Funktionen im Provider-Schema dürfen nie für PUBLIC ausführbar sein. Eine undeklarierte darf
-     * außerdem an niemanden außer den Owner vergeben sein (die Migration des Anbieters vergibt keine Ports).
+     * außerdem an niemanden außer den Owner und die eigene Modulrolle (gleicher Name wie das Schema) vergeben sein (die Migration des Anbieters vergibt keine Ports).
      */
     private static void checkUndeclared(Connection c, String schema, Set<String> declared) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("""
                 SELECT p.oid::regprocedure::text,
                        (p.proacl IS NULL
                         OR exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')),
-                       exists (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner)
+                       exists (SELECT 1 FROM aclexplode(p.proacl) a
+                               WHERE a.grantee <> p.proowner AND a.grantee <> coalesce(to_regrole(?), 0::oid))
                 FROM pg_proc p
                 WHERE p.pronamespace = to_regnamespace(?) AND p.prosecdef
                 ORDER BY 1""")) {
             p.setString(1, schema);
+            p.setString(2, schema);
             try (ResultSet rs = p.executeQuery()) {
                 while (rs.next()) {
                     String name = rs.getString(1);
