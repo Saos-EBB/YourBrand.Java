@@ -732,6 +732,7 @@ class ConnectionsSpecTest extends PostgresTest {
         request(b, a);
         request(a, c);
         assertEquals(1, rows(a, b));
+        block(a, b);   // das Abo löst nur bei echter Blockierung in security
         emitBlocked(a, b);
         awaitNoEventJobs();
         assertEquals(0, rows(a, b));
@@ -747,6 +748,7 @@ class ConnectionsSpecTest extends PostgresTest {
         UUID a = user();
         UUID b = user();
         request(a, b);
+        block(b, a);
         emitBlocked(b, a);          // der Angefragte blockiert den Anfragenden
         awaitNoEventJobs();
         assertEquals(0, rows(a, b));

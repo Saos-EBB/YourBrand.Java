@@ -55,5 +55,11 @@ final class ConnectionsGdpr implements GdprHook {
             p.setObject(2, user);
             p.executeUpdate();
         }
+        try (PreparedStatement p = c.prepareStatement(
+                "DELETE FROM connections.cooldowns WHERE from_id = ? OR to_id = ?")) {
+            p.setObject(1, user);
+            p.setObject(2, user);
+            p.executeUpdate();
+        }
     }
 }

@@ -352,6 +352,9 @@ class ConnectionsTest extends PostgresTest {
         post(alice, "/connections/" + bob + "/request");
         assertEquals(303, post(bob, "/connections/" + alice + "/decline").statusCode());
         assertEquals(0, rows());
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement("DELETE FROM connections.cooldowns")) {
+            p.executeUpdate();   // Abkühlzeit nach dem Ablehnen: hier nicht Thema
+        }
         post(alice, "/connections/" + bob + "/request");
         assertEquals(303, post(alice, "/connections/" + bob + "/withdraw").statusCode());
         assertEquals(0, rows());
@@ -414,19 +417,106 @@ class ConnectionsTest extends PostgresTest {
         request(alice, alice, bob);
         request(bob, bob, alice);
         assertEquals("accepted", status());
+        // gefälschtes Event ohne Blockierung: nichts passiert
+        emitBlocked(alice, bob);
+        awaitNoEvents();
+        assertEquals(1, rows());
+        block(alice, bob);
         for (int i = 0; i < 2; i++) {
             probe.ctx.db().tx(alice, c -> {
                 probe.ctx.events().later(new UserBlocked(alice, bob));
                 return null;
             });
         }
+        awaitNoEvents();
+        assertEquals(0, rows());
+    }
+
+    private void emitBlocked(UUID blocker, UUID blocked) {
+        probe.ctx.db().tx(blocker, c -> {
+            probe.ctx.events().later(new UserBlocked(blocker, blocked));
+            return null;
+        });
+    }
+
+    private void awaitNoEvents() throws Exception {
         long end = System.currentTimeMillis() + 15_000;
         while (System.currentTimeMillis() < end
                 && count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'probe.event'") > 0) {
             Thread.sleep(100);
         }
         assertEquals(0, count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'probe.event'"));
+    }
+
+    @Test
+    void openRequestLimitHoldsUnderParallelRequests() throws Exception {
+        start(false);
+        UUID heavy = user("heavy");
+        List<UUID> targets = new ArrayList<>();
+        for (int i = 0; i < 210; i++) {
+            targets.add(user("t" + i));
+        }
+        for (int i = 0; i < 198; i++) {
+            assertEquals("pending", request(heavy, heavy, targets.get(i)));
+        }
+        CyclicBarrier barrier = new CyclicBarrier(5);
+        ExecutorService pool = Executors.newFixedThreadPool(5);
+        List<Future<String>> fs = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            UUID t = targets.get(198 + i);
+            fs.add(pool.submit(() -> {
+                barrier.await();
+                try {
+                    return request(heavy, heavy, t);
+                } catch (SQLException e) {
+                    return e.getSQLState();
+                }
+            }));
+        }
+        int ok = 0;
+        for (Future<String> f : fs) {
+            String r = f.get(30, TimeUnit.SECONDS);
+            if ("pending".equals(r)) {
+                ok++;
+            } else {
+                assertEquals("YB023", r);
+            }
+        }
+        pool.shutdownNow();
+        assertEquals(2, ok);
+        assertEquals(200, count("SELECT count(*) FROM connections.connections WHERE requested_by = ? AND status = 'pending'",
+                heavy));
+    }
+
+    @Test
+    void declineAndWithdrawStartCooldowns() throws Exception {
+        start(false);
+        // Ablehnen: der Anfragende darf 7 Tage nicht erneut
+        post(alice, "/connections/" + bob + "/request");
+        assertEquals(303, post(bob, "/connections/" + alice + "/decline").statusCode());
+        HttpResponse<String> r = post(alice, "/connections/" + bob + "/request");
+        assertEquals(429, r.statusCode());
+        assertEquals("connections.cooldown", JSON.readTree(r.body()).path("code").asText());
         assertEquals(0, rows());
+        assertEquals("YB024", sqlState(assertThrows(SQLException.class, () -> request(alice, alice, bob))));
+        // Bob darf Alice weiter anfragen, und Alice kann dann annehmen (Abkühlzeit gilt nur für neue Anfragen)
+        assertEquals(303, post(bob, "/connections/" + alice + "/request").statusCode());
+        assertEquals(303, post(alice, "/connections/" + bob + "/accept").statusCode());
+        assertEquals("accepted", status());
+        // abgelaufen: wieder möglich
+        post(alice, "/connections/" + bob + "/remove");
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
+                "UPDATE connections.cooldowns SET until = now() - interval '1 second'")) {
+            p.executeUpdate();
+        }
+        assertEquals("pending", request(alice, alice, bob));
+        // Zurückziehen: 24 h für den Zurückziehenden
+        assertEquals(303, post(alice, "/connections/" + bob + "/withdraw").statusCode());
+        assertEquals(429, post(alice, "/connections/" + bob + "/request").statusCode());
+        assertEquals(1, count("SELECT count(*) FROM connections.cooldowns WHERE from_id = ? AND to_id = ? "
+                + "AND until > now() + interval '23 hours' AND until < now() + interval '25 hours'", alice, bob));
+        // andere Paare sind nicht betroffen
+        assertEquals(303, post(alice, "/connections/" + carol + "/request").statusCode());
     }
 
     /** Sammelt Text-Frames eines WebSockets. */
@@ -487,6 +577,12 @@ class ConnectionsTest extends PostgresTest {
         request(alice, alice, bob);
         request(carol, carol, alice);
         request(alice, alice, carol);
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
+                "INSERT INTO connections.cooldowns (from_id, to_id, until) VALUES (?, ?, now() + interval '1 day')")) {
+            p.setObject(1, bob);
+            p.setObject(2, alice);
+            p.executeUpdate();
+        }
         ConnectionsGdpr hook = new ConnectionsGdpr();
         try (Connection c = module("connections")) {
             c.setAutoCommit(false);
@@ -499,5 +595,6 @@ class ConnectionsTest extends PostgresTest {
         }
         assertEquals(0, rows());
         assertEquals(0, count("SELECT count(*) FROM connections.connections WHERE a_id = ? OR b_id = ?", alice, alice));
+        assertEquals(0, count("SELECT count(*) FROM connections.cooldowns"));
     }
 }

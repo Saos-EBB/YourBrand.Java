@@ -28,6 +28,8 @@ import java.util.regex.Pattern;
  */
 public final class ConnectionsModule implements Module {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ConnectionsModule.class);
+
     private static final Pattern UUID_FORM =
             Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
@@ -67,9 +69,35 @@ public final class ConnectionsModule implements Module {
         ctx.gdpr(new ConnectionsGdpr());
         ctx.nav("connections.nav", "/connections", Access.USER, 700);
 
-        // Block-Event: Verbindung des Paares lösen. Der Handler läuft ohne User, die Port-Funktion verlangt den
-        // Blocker als User der tx (nur transaktionslokal gesetzt). Idempotent.
+        // Block-Event (nur der Weg über later; der Handler läuft dann ohne User). Nur security darf UserBlocked auslösen,
+        // das Abo prüft es trotzdem: ohne aktives security passiert nichts, und die Blockierung muss in security
+        // stehen (ein gefälschtes Event löst keine Verbindung). Läuft er über emit (User der tx gesetzt), tut er nichts.
+        boolean security = ctx.tenant().isModuleActive("security");
         ctx.events().on(UserBlocked.class, (e, c) -> {
+            if (!security || e.blocker() == null || e.blocked() == null || e.blocker().equals(e.blocked())) {
+                return;
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT nullif(current_setting('app.user_id', true), '')")) {
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    if (rs.getString(1) != null) {
+                        LOG.warn("UserBlocked über emit wird nicht unterstützt, ignoriert");
+                        return;
+                    }
+                }
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT security.is_blocked(?, ?)")) {
+                p.setObject(1, e.blocker());
+                p.setObject(2, e.blocked());
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    if (!rs.getBoolean(1)) {
+                        LOG.info("UserBlocked ohne Blockierung in security, ignoriert");
+                        return;
+                    }
+                }
+            }
+            // remove verlangt den Blocker als User der tx: nur für diesen Aufruf setzen, danach wieder leer.
             try (PreparedStatement p = c.prepareStatement("SELECT set_config('app.user_id', ?, true)")) {
                 p.setString(1, e.blocker().toString());
                 p.execute();
@@ -78,6 +106,10 @@ public final class ConnectionsModule implements Module {
                 p.setObject(1, e.blocker());
                 p.setObject(2, e.blocked());
                 p.execute();
+            } finally {
+                try (PreparedStatement p = c.prepareStatement("SELECT set_config('app.user_id', '', true)")) {
+                    p.execute();
+                }
             }
         });
 
@@ -193,6 +225,9 @@ public final class ConnectionsModule implements Module {
         if ("YB022".equals(state) || "YB021".equals(state)) {
             return new ApiError(404, "connections.not_found");
         }
+        if ("YB024".equals(state)) {
+            return new ApiError(429, "connections.cooldown");
+        }
         if ("YB023".equals(state)) {
             return new ApiError(429, "connections.too_many");
         }
@@ -204,8 +239,9 @@ public final class ConnectionsModule implements Module {
         UUID me = Http.requirePrincipal(c).userId();
         UUID other = target(c, me);
         UUID requester = mine ? me : other;
-        int n = ctx.db().tx(me, conn -> {
+        int deleted = ctx.db().tx(me, conn -> {
             lockPair(conn, me, other);   // nicht zwischen Prüfung und INSERT eines parallelen accept
+            int n;
             try (PreparedStatement p = conn.prepareStatement(
                     "DELETE FROM connections.connections WHERE a_id = least(?::uuid, ?::uuid) "
                             + "AND b_id = greatest(?::uuid, ?::uuid) AND status = 'pending' AND requested_by = ?")) {
@@ -214,10 +250,22 @@ public final class ConnectionsModule implements Module {
                 p.setObject(3, me);
                 p.setObject(4, other);
                 p.setObject(5, requester);
-                return p.executeUpdate();
+                n = p.executeUpdate();
             }
+            if (n > 0) {
+                // Abkühlzeit gegen Anfrage-Spam: nach Ablehnen 7 Tage (Anfragender an mich), nach Zurückziehen 24 h
+                try (PreparedStatement p = conn.prepareStatement(
+                        "INSERT INTO connections.cooldowns (from_id, to_id, until) VALUES (?, ?, now() + ?::interval) "
+                                + "ON CONFLICT (from_id, to_id) DO UPDATE SET until = excluded.until")) {
+                    p.setObject(1, requester);
+                    p.setObject(2, mine ? other : me);
+                    p.setString(3, mine ? "24 hours" : "7 days");
+                    p.executeUpdate();
+                }
+            }
+            return n;
         });
-        if (n == 0) {
+        if (deleted == 0) {
             throw new ApiError(404, "connections.not_found");
         }
         c.redirect("/connections", io.javalin.http.HttpStatus.SEE_OTHER);
