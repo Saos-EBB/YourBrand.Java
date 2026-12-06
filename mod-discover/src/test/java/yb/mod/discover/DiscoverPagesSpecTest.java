@@ -438,10 +438,12 @@ class DiscoverPagesSpecTest extends PostgresTest {
     void noProfileHintWithCardButNoLocation() throws Exception {
         UUID v = viewer();                                         // Karte, aber keine near-Zeilen
         user("Anna", 27, null);                                    // Kandidat ohne near-Zeilen
+        // Vertrag: unterschieden wird nur über die Karte. Ohne Standort ist nearby leer, kein Port verrät den Grund,
+        // also zeigt das Deck den leeren Zustand (Hinweis auf die Präferenzen), nie Kandidaten.
         HttpResponse<String> r = page(v, "/discover");
         assertEquals(200, r.statusCode());
-        assertTrue(r.body().contains("data-no-profile"), r.body());
-        assertTrue(r.body().contains("href=\"/profile/edit\""));
+        assertTrue(r.body().contains("data-empty"), r.body());
+        assertFalse(r.body().contains("data-no-profile"), r.body());
         assertFalse(r.body().contains("data-card="));
     }
 
