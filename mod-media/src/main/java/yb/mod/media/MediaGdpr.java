@@ -50,6 +50,10 @@ final class MediaGdpr implements GdprHook {
 
     @Override
     public void delete(UUID user, DeleteOptions opts, Connection c) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("DELETE FROM media.chat_daily WHERE owner_id = ?")) {
+            p.setObject(1, user);
+            p.executeUpdate();
+        }
         List<String> keys = new ArrayList<>();
         try (PreparedStatement p = c.prepareStatement("DELETE FROM media.files WHERE owner_id = ? RETURNING storage_key")) {
             p.setObject(1, user);

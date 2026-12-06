@@ -35,16 +35,24 @@ final class MediaUploads {
 
     void upload(Context c, InputStream body) throws Exception {
         UUID user = Http.requirePrincipal(c).userId();
+        // Der Kernel hat Content-Length schon gegen maxUploadBytes geprüft, der Storage prüft sie gegen die Bytes.
+        long size = c.contentLength();
+        if (size <= 0) {
+            throw new ApiError(400, "media.bad_request");
+        }
         String kind = c.queryParam("kind");
         String purpose = c.queryParam("purpose");
         if (kind == null || !KINDS.contains(kind) || purpose == null || !PURPOSES.contains(purpose)) {
             throw new ApiError(400, "media.bad_request");
         }
-        // Der Kernel hat Content-Length schon gegen maxUploadBytes geprüft, der Storage prüft sie gegen die Bytes.
-        long size = c.contentLength();
         // Die Stream-Exception (zu groß) darf hier nie gefangen werden, der Kernel macht daraus 413.
         byte[] head = body.readNBytes(MagicBytes.HEAD);
         String mime = MagicBytes.detect(kind, head).orElseThrow(() -> new ApiError(415, "media.unsupported_type"));
+
+        // Billige Vorprüfung ohne Lock: Wer offensichtlich über dem Limit liegt, schreibt nichts auf die Platte.
+        // Maßgeblich bleibt media.reserve unter dem Lock.
+        String pre = ctx.db().tx(user, conn -> precheck(conn, user, purpose, size));
+        throwFor(pre);
 
         UUID id = uuidV7();
         String key = "media/tmp/" + id;
@@ -76,12 +84,8 @@ final class MediaUploads {
                 }
                 return r;
             });
-            switch (result) {
-                case "ok" -> reserved = true;
-                case "budget" -> throw new ApiError(413, "media.budget_exceeded");
-                case "daily" -> throw new ApiError(429, "media.daily_limit");
-                default -> throw new IllegalStateException("media.reserve: unbekanntes Ergebnis " + result);
-            }
+            throwFor(result);
+            reserved = true;
         } finally {
             if (!reserved) {
                 try {
@@ -93,6 +97,36 @@ final class MediaUploads {
             }
         }
         c.status(201).json(Map.of("id", id.toString(), "status", "pending"));
+    }
+
+    private static void throwFor(String result) {
+        switch (result) {
+            case "ok" -> {
+            }
+            case "budget" -> throw new ApiError(413, "media.budget_exceeded");
+            case "daily" -> throw new ApiError(429, "media.daily_limit");
+            default -> throw new IllegalStateException("media: unbekanntes Ergebnis " + result);
+        }
+    }
+
+    /** Dieselben Regeln wie {@code media.reserve}, nur lesend und ohne Lock. */
+    private String precheck(java.sql.Connection conn, UUID user, String purpose, long size) throws java.sql.SQLException {
+        String sql = "profile".equals(purpose)
+                ? "SELECT coalesce(sum(bytes), 0) FROM media.files WHERE owner_id = ? AND purpose = 'profile' "
+                + "AND status IN ('pending', 'approved')"
+                : "SELECT coalesce((SELECT n FROM media.chat_daily WHERE owner_id = ? "
+                + "AND day = (now() AT TIME ZONE 'UTC')::date), 0)";
+        try (PreparedStatement s = conn.prepareStatement(sql)) {
+            s.setObject(1, user);
+            try (java.sql.ResultSet rs = s.executeQuery()) {
+                rs.next();
+                long v = rs.getLong(1);
+                if ("profile".equals(purpose)) {
+                    return v + size > cfg.profileBudgetBytes() ? "budget" : "ok";
+                }
+                return v >= cfg.chatDailyUploads() ? "daily" : "ok";
+            }
+        }
     }
 
     /** UUID Version 7: 48 Bit Millisekunden, sonst Zufall. */

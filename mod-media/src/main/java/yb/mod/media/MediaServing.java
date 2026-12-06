@@ -14,7 +14,10 @@ import java.util.UUID;
 /** {@code GET /media/{id}} (mit Range) und {@code POST /media/{id}/delete}. */
 final class MediaServing {
 
-    private record Row(UUID owner, String status, String mime, long bytes, String key, boolean expired) {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(MediaServing.class);
+
+    private record Row(UUID owner, String status, String purpose, String mime, long bytes, String key, boolean expired,
+                       boolean hasExpiry) {
     }
 
     /** Ergebnis von {@link #parseRange}: kein Range-Header (oder einer, der ignoriert wird). */
@@ -32,19 +35,23 @@ final class MediaServing {
         UUID id = parseId(c.pathParam("id"));
         Row row = ctx.db().tx(p.userId(), conn -> {
             try (PreparedStatement s = conn.prepareStatement(
-                    "SELECT owner_id, status, mime, bytes, storage_key, (expires_at IS NOT NULL AND expires_at <= now()) "
+                    "SELECT owner_id, status, purpose, mime, bytes, storage_key, (expires_at IS NOT NULL AND expires_at <= now()), "
+                            + "expires_at IS NOT NULL "
                             + "FROM media.files WHERE id = ?")) {
                 s.setObject(1, id);
                 try (ResultSet rs = s.executeQuery()) {
                     return rs.next()
-                            ? new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getLong(4),
-                            rs.getString(5), rs.getBoolean(6))
+                            ? new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                            rs.getLong(5), rs.getString(6), rs.getBoolean(7), rs.getBoolean(8))
                             : null;
                 }
             }
         });
-        // Nicht freigegebene Dateien sieht nur der Besitzer oder ein Admin. Sonst 404, nie 403: Existenz bleibt geheim.
-        if (row == null || (!"approved".equals(row.status()) && !row.owner().equals(p.userId()) && !privileged(p))) {
+        // Freigegebene Profil-Dateien sieht jeder eingeloggte User. Alles andere (nicht freigegeben, und Chat-Dateien
+        // immer, bis chat per Port die Mitgliedschaft liefert) sieht nur der Besitzer oder ein Admin.
+        // Sonst 404, nie 403: Existenz bleibt geheim.
+        boolean open = "approved".equals(row == null ? null : row.status()) && "profile".equals(row.purpose());
+        if (row == null || (!open && !row.owner().equals(p.userId()) && !privileged(p))) {
             throw new ApiError(404, "media.not_found");
         }
         if (row.expired()) {
@@ -59,7 +66,9 @@ final class MediaServing {
         try (InputStream in = ctx.storage().get(row.key())) {
             c.header("Content-Type", row.mime());
             c.header("Content-Disposition", "inline");
-            c.header("Cache-Control", "private, max-age=3600");
+            // Nur Freigegebenes ohne Ablauf darf gecacht werden: Ablehnung, Löschung und Ablauf sollen sofort wirken.
+            boolean cacheable = "approved".equals(row.status()) && !row.hasExpiry();
+            c.header("Cache-Control", cacheable ? "private, max-age=3600" : "private, no-store");
             c.header("X-Content-Type-Options", "nosniff");
             c.header("Accept-Ranges", "bytes");
             OutputStream out = c.res().getOutputStream();
@@ -92,25 +101,25 @@ final class MediaServing {
     void delete(Context c) {
         Principal p = yb.kernel.http.Http.requirePrincipal(c);
         UUID id = parseId(c.pathParam("id"));
-        boolean deleted = ctx.db().tx(p.userId(), conn -> {
-            String key;
+        String key = ctx.db().tx(p.userId(), conn -> {
             try (PreparedStatement s = conn.prepareStatement(
                     "DELETE FROM media.files WHERE id = ? AND owner_id = ? RETURNING storage_key")) {
                 s.setObject(1, id);
                 s.setObject(2, p.userId());
                 try (ResultSet rs = s.executeQuery()) {
-                    if (!rs.next()) {
-                        return false;
-                    }
-                    key = rs.getString(1);
+                    return rs.next() ? rs.getString(1) : null;
                 }
             }
-            // In der tx: Scheitert das Löschen der Datei, bleibt auch die Zeile (und das Budget belegt).
-            ctx.storage().delete(key);
-            return true;
         });
-        if (!deleted) {
+        if (key == null) {
             throw new ApiError(404, "media.not_found");
+        }
+        // Erst die Zeile (Commit), dann die Datei: Scheitert das Löschen, ist das Budget frei und eine Waise bleibt
+        // in media/tmp, die das Aufräumen (PR C) entfernt. Umgekehrt gäbe es eine Zeile ohne Datei.
+        try {
+            ctx.storage().delete(key);
+        } catch (RuntimeException e) {
+            LOG.warn("media: Datei {} nach dem Löschen der Zeile nicht entfernt ({})", id, e.getClass().getSimpleName());
         }
         c.status(204);
     }

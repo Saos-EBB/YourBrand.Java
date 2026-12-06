@@ -13,7 +13,19 @@
 
 **Eigene Range-Auslieferung statt `writeSeekableStream`.** Javalins Methode antwortet nur für Audio und Video mit 206, bei Bildern mit 200, und läuft über `ctx.async`. Der Vertrag verlangt 206 für alle Arten, die Handler sollen synchron bleiben.
 
-**Das Tageslimit zählt Zeilen, nicht Uploads.** Wer Chat-Dateien löscht, kann am selben Tag mehr hochladen. Offen, solange das Löschen nur den Besitzer kostet (Speicher wird freigegeben, der Aufwand bleibt am Upload-Limit der Route hängen).
+**Das Tageslimit zählt Uploads in `media.chat_daily`, nicht Zeilen.** Löschen zählt nicht zurück, sonst ließe sich das Limit mit Upload und Löschen umgehen. Ein "Tag" ist der UTC-Tag (Mitternacht UTC), nicht der des Users.
+
+**Chat-Dateien sind vorerst privat.** Nur Besitzer und `admin`/`owner` lesen sie, auch freigegebene (sonst 404). Profil-Dateien sehen nach Freigabe alle eingeloggten User. Mit H18 liefert chat die Mitgliedschaft über einen Port.
+
+**Nicht freigegebene und ablaufende Dateien: `Cache-Control: private, no-store`.** Nur Freigegebenes ohne Ablauf hat `max-age=3600`: Ablehnung und Ablauf sollen sofort wirken.
+
+**Löschen: Zeile zuerst, Datei danach.** Scheitert das Löschen der Datei, bleibt eine Waise in `media/tmp` (WARN mit Datei-Id), PR C räumt auf. Der GDPR-Hook bleibt in einer tx mit Rollback, weil sein Retry das braucht.
+
+**WebM gilt für Audio und Video.** Der Container verrät den Inhalt nicht, PR B muss die Streams per `ffprobe` prüfen. Ebenso ist die MP3-Erkennung schwach (zwei Bytes Frame-Sync): Die Transkodierung ist die eigentliche Prüfung, Magic Bytes sind nur der Vorfilter.
+
+**`file_info` liefert `owner_id` und `status` für jede Id.** Das ist so spezifiziert. Nur geprüfte Konsumenten (profile, chat) dürfen es in `dbUses` nennen.
+
+**Der FK `owner_id` auf `auth.users` kommt aus dem Entwurf.** Die DSGVO-Löschung von auth ist ein Grabstein, die Zeile bleibt, der FK (`ON DELETE CASCADE`) greift also nie. Das Löschen der Dateien übernimmt der media-Hook.
 
 **`uses()` ist leer.** Der Entwurf nennt `security`, das Modul gibt es noch nicht, und `ModuleLoader` lehnt unbekannte Namen ab (auch in `uses`). Der Eintrag kommt mit PR B, wenn `security` existiert.
 

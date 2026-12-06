@@ -245,7 +245,7 @@ class MediaUploadTest extends PostgresTest {
                 .POST(HttpRequest.BodyPublishers.ofString("<html><script>alert(1)</script></html>")));
         assertEquals(415, r.statusCode());
         assertEquals("media.unsupported_type", code(r));
-        assertEquals(415, upload(alice, "?kind=photo&purpose=profile", new byte[0]).statusCode());
+        assertEquals(400, upload(alice, "?kind=photo&purpose=profile", new byte[0]).statusCode());
         assertEquals("0", one("SELECT count(*) FROM media.files"));
         assertFalse(Files.exists(storageDir.resolve("dev/media/tmp")) && Files.list(storageDir.resolve("dev/media/tmp")).findAny().isPresent());
     }
@@ -395,7 +395,7 @@ class MediaUploadTest extends PostgresTest {
         assertEquals("t", one("SELECT (expires_at > now() + interval '2 days 23 hours' AND expires_at < now() + interval '3 days 1 hour') "
                 + "FROM media.files WHERE id = '" + id + "'"));
         // Gestern zählt nicht mehr.
-        exec("UPDATE media.files SET created_at = now() - interval '25 hours' WHERE owner_id = '" + alice + "' AND purpose = 'chat'");
+        exec("UPDATE media.chat_daily SET day = day - 1 WHERE owner_id = '" + alice + "'");
         uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
     }
 
@@ -423,7 +423,7 @@ class MediaUploadTest extends PostgresTest {
         assertArrayEquals(data, own.body());
         assertEquals("image/jpeg", own.headers().firstValue("Content-Type").orElseThrow());
         assertEquals("inline", own.headers().firstValue("Content-Disposition").orElseThrow());
-        assertEquals("private, max-age=3600", own.headers().firstValue("Cache-Control").orElseThrow());
+        assertEquals("private, no-store", own.headers().firstValue("Cache-Control").orElseThrow());
         assertEquals("nosniff", own.headers().firstValue("X-Content-Type-Options").orElseThrow());
         assertEquals("3000", own.headers().firstValue("Content-Length").orElseThrow());
     }
@@ -455,7 +455,7 @@ class MediaUploadTest extends PostgresTest {
     @Test
     void expiredFileIs410ForEveryoneWhoMaySeeIt() throws Exception {
         start(null);
-        String id = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(1000));
+        String id = uploadOk(alice, "?kind=photo&purpose=profile", jpeg(1000));
         exec("UPDATE media.files SET status = 'approved' WHERE id = '" + id + "'");
         assertEquals(200, get(bob, id, null).statusCode());
         exec("UPDATE media.files SET expires_at = now() - interval '1 second' WHERE id = '" + id + "'");
@@ -634,6 +634,77 @@ class MediaUploadTest extends PostgresTest {
         assertFalse(stored(b));
         assertEquals("1", one("SELECT count(*) FROM media.files"));
         assertTrue(stored(other));
+    }
+
+    // ---- Review-Fixes ----
+
+    @Test
+    void uploadDeleteRepeatCannotExceedTheDailyLimit() throws Exception {
+        start("{\"chatDailyUploads\":2}");
+        for (int i = 0; i < 2; i++) {
+            String id = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+            assertEquals(204, delete(alice, id).statusCode());
+        }
+        HttpResponse<byte[]> r = upload(alice, "?kind=photo&purpose=chat", jpeg(500));
+        assertEquals(429, r.statusCode());
+        assertEquals("media.daily_limit", code(r));
+        assertEquals("0", one("SELECT count(*) FROM media.files"));
+        assertEquals("2", one("SELECT n FROM media.chat_daily WHERE owner_id = '" + alice + "'"));
+    }
+
+    @Test
+    void rejectedUploadsWriteNothingToStorage() throws Exception {
+        start("{\"profileBudgetBytes\":1000,\"chatDailyUploads\":1}");
+        assertEquals(413, upload(alice, "?kind=photo&purpose=profile", jpeg(1001)).statusCode());
+        uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        java.nio.file.Path tmp = storageDir.resolve("dev/media/tmp");
+        long before = Files.list(tmp).count();
+        assertEquals(429, upload(alice, "?kind=photo&purpose=chat", jpeg(500)).statusCode());
+        assertEquals(before, Files.list(tmp).count());
+        uploadOk(bob, "?kind=photo&purpose=profile", jpeg(1000));
+        assertEquals(413, upload(bob, "?kind=photo&purpose=profile", jpeg(4)).statusCode());
+        assertEquals(before + 1, Files.list(tmp).count(), "nur die erfolgreichen Uploads liegen im Storage");
+    }
+
+    @Test
+    void emptyBodyIs400() throws Exception {
+        start(null);
+        HttpResponse<byte[]> r = upload(alice, "?kind=photo&purpose=profile", new byte[0]);
+        assertEquals(400, r.statusCode());
+        assertEquals("media.bad_request", code(r));
+    }
+
+    @Test
+    void chatFilesArePrivateEvenWhenApproved() throws Exception {
+        start(null);
+        String chat = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        String profile = uploadOk(alice, "?kind=photo&purpose=profile", jpeg(500));
+        exec("UPDATE media.files SET status = 'approved'");
+        assertEquals(404, get(bob, chat, null).statusCode());
+        assertEquals(200, get(bob, profile, null).statusCode());
+        assertEquals(200, get(alice, chat, null).statusCode());
+        assertEquals(200, get(admin, chat, null).statusCode());
+    }
+
+    @Test
+    void cacheControlDependsOnStatusAndExpiry() throws Exception {
+        start(null);
+        String p = uploadOk(alice, "?kind=photo&purpose=profile", jpeg(500));
+        String chat = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        assertEquals("private, no-store", get(alice, p, null).headers().firstValue("Cache-Control").orElseThrow());
+        exec("UPDATE media.files SET status = 'approved'");
+        assertEquals("private, max-age=3600", get(bob, p, null).headers().firstValue("Cache-Control").orElseThrow());
+        assertEquals("private, no-store", get(alice, chat, null).headers().firstValue("Cache-Control").orElseThrow());
+        assertEquals("private, no-store", get(alice, chat, "bytes=0-9").headers().firstValue("Cache-Control").orElseThrow());
+    }
+
+    @Test
+    void reserveIsNotExecutableByPublic() throws Exception {
+        start(null);
+        String sig = "media.reserve(uuid, uuid, text, text, bigint, text, text, bigint, int, int)";
+        assertEquals("f", one("SELECT has_function_privilege('yb_kernel', '" + sig + "', 'EXECUTE')"));
+        assertEquals("t", one("SELECT has_function_privilege('media', '" + sig + "', 'EXECUTE')"));
+        assertEquals("f", one("SELECT has_function_privilege('auth', '" + sig + "', 'EXECUTE')"));
     }
 
     // ---- Konfiguration ----

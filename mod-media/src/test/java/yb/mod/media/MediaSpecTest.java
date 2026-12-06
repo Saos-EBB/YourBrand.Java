@@ -493,7 +493,8 @@ class MediaSpecTest extends PostgresTest {
         assertArrayEquals(body, r.body());
         assertEquals("image/jpeg", header(r, "Content-Type"));
         assertEquals("inline", header(r, "Content-Disposition"));
-        assertEquals("private, max-age=3600", header(r, "Cache-Control"));
+        // Geändert (Review-Fix 4): nicht freigegebene Dateien werden nicht gecacht.
+        assertEquals("private, no-store", header(r, "Cache-Control"));
         assertEquals("nosniff", header(r, "X-Content-Type-Options"));
         assertEquals("2000", header(r, "Content-Length"));
     }
@@ -587,7 +588,13 @@ class MediaSpecTest extends PostgresTest {
         assertEquals(200, get(id, owner, null).statusCode());
         exec("UPDATE media.files SET expires_at = now() - interval '1 minute', status = 'approved' WHERE id = '" + id + "'");
         assertError(410, "media.expired", get(id, owner, null));
-        assertError(410, "media.expired", get(id, other, null));
+        // Geändert (Review-Fix 3): Chat-Dateien sind privat, ein Fremder bekommt 404 statt 410.
+        assertError(404, "media.not_found", get(id, other, null));
+        // 410 für Fremde gilt weiter für freigegebene Profil-Dateien mit Ablauf.
+        String profile = ok(owner, "photo", "profile", jpeg(500));
+        exec("UPDATE media.files SET expires_at = now() - interval '1 minute', status = 'approved' WHERE id = '" + profile + "'");
+        assertError(410, "media.expired", get(profile, owner, null));
+        assertError(410, "media.expired", get(profile, other, null));
     }
 
     // ---- Löschen ----
