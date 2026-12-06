@@ -81,7 +81,7 @@ class MediaUploadTest extends PostgresTest {
         Map<String, JsonNode> cfg = mediaJson == null ? Map.of() : Map.of("media", JSON.readTree(mediaJson));
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
                 base.texts(), base.modules(), cfg, null, storage);
-        kernel = TestKernel.start(t, secrets(), crypto(), null, List.<Module>of(new StubAuth(), new MediaModule()));
+        kernel = TestKernel.start(t, secrets(), crypto(), null, List.<Module>of(new StubAuth(), new StubSecurity(), new MediaModule(Transcoder.NOOP)));
         alice = user("alice", "user");
         bob = user("bob", "user");
         admin = user("adm", "admin");
