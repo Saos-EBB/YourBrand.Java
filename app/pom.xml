@@ -54,6 +54,10 @@
             <artifactId>mod-chat</artifactId>
         </dependency>
         <dependency>
+            <groupId>yb</groupId>
+            <artifactId>mod-devseed</artifactId>
+        </dependency>
+        <dependency>
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
         </dependency>

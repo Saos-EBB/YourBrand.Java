@@ -1,5 +1,14 @@
 # Entscheidungen
 
+## 2026-12-06 — devseed: Seed-Ports nur in dev
+**Java-Ports statt SQL in fremde Schemas.** devseed legt Konten, Profile, Fotos und Nachrichten über Interfaces in `ports/yb.ports.devseed` an, die auth, profile, media und chat **nur im Mandanten dev** per `ctx.provide` anbieten. Die Module nutzen dafür denselben Code wie ihre Routen (kein zweiter Weg für Prüfungen, Hash, Trigger, Standort-Limit). In einem anderen Mandanten gibt es die Ports nicht, und devseed selbst startet dort nicht. Der Port `SeedAccounts` kann Konten mit beliebigem Passwort anlegen: er gehört nur devseed (Review-Regel in AGENTS.md).
+
+**Passwort nur aus der Env.** `YB_DEVSEED_PASSWORD` kommt über `System.getenv` (der Kernel hat keinen Env-Weg für Module), nie über tenant.json (`password` dort ist ein Startfehler), nie ins Log, nie in Job-Daten (der Job liest die Env beim Lauf). Die Seed-User haben ein bekanntes Passwort: der Slug `dev` darf nie für eine echte Umgebung benutzt werden (gilt schon für `LogMail`).
+
+**Wiederkehrender statt einmaliger Seed-Job.** `jobs().schedule` geht erst nach dem Start aller Module, also nicht in `start(ctx)`. `devseed.seed` ist deshalb ein stündlicher Job ohne tx, idempotent über den Handle: er ergänzt Fehlendes und tut sonst nichts. Ein halb angelegter User (Konto ohne Profil oder Foto) wird vom nächsten Lauf vervollständigt: Veröffentlichen läuft über die Ports `isPublished`/`hasPhoto`, `findProfilePhoto` verhindert doppelte Fotos. Das Foto setzt ein zweiter Job erst nach der Freigabe durch media, weil profile nur freigegebene Fotos anzeigt.
+
+**Interessen-Slugs doppelt.** devseed trägt die 40 Slugs fest (wie discover) und darf `profile.interests` nicht lesen. Stimmt ein Slug nicht mehr, scheitert `setInterests` laut (400) und der Job wird wiederholt.
+
 ## 2026-12-06 — Repo öffentlich, alle Rechte vorbehalten
 **Öffentlich lesbar, keine Lizenz.** Das Repo ist öffentlich (Portfolio, außerdem kostenlose GitHub-Actions-Minuten), `LICENSE` behält alle Rechte vor: lesen ja, verwenden nein. Die Git-Historie enthielt vor dem Umstellen nur Platzhalter-Secrets (`.env.example`, `change-me`), echte Secrets stehen nur in `.env` (nie committet).
 
@@ -574,6 +583,17 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Offen: Interessen-Slugs.** discover darf `profile.interests` nicht lesen und trägt die Slugs fest in `Interests` (gleiche Reihenfolge wie die Seed-Zeilen). Wird in profile eine Interesse eingefügt oder umsortiert, stimmt die Liste nicht mehr. Sauber wäre ein Port `profile.interest_slugs` (Folge-PR in profile).
 
 **Rate-Limit pro JVM.** `actionsPerHour` zählt in Caffeine (höchstens 100000 User, ein Fenster pro User ab der ersten Aktion). Bei mehreren Instanzen gilt es pro Instanz, bei Verdrängung beginnt das Fenster neu. Das harte Limit gegen Anfrage-Spam bleibt `connections` (200 offene, Abkühlzeit).
+
+## 2026-12-06 — discover: Seiten
+**Match-Hinweis über einen einmaligen Marker.** `?match=<id>` ist Eingabe des Clients. Ein Check über `connections.is_accepted` wäre ein Verstoß gegen die Review-Regel (der Port ist nur für chat). Stattdessen legt `like` in Caffeine einen Marker `(me, other)` an, nur wenn `connections.request` `accepted` lieferte (10 min, pro JVM), und der erste `GET /discover?match=<id>` verbraucht ihn. Fremde oder gefälschte Ids zeigen nichts, ein Reload auch nicht. Grenze: bei mehreren Instanzen kann der Marker auf einer anderen JVM fehlen, dann fehlt nur der Hinweis. Der Treffer selbst steht in connections.
+
+**Kein Standort ist "leer".** Der Hinweis auf `/profile/edit` erscheint nur ohne eigene Karte. Ob ein User mit Karte keinen Standort hat, sagt kein Port (`nearby` ist dann leer). Sicherste Variante: kein neuer Port nur dafür, der leere Zustand verlinkt die Präferenzen. Offen, falls profile später `has_location` anbietet.
+
+**Grid-Interessenfilter.** Der Filter heißt "der Kandidat hat dieses Interesse", unabhängig vom Viewer (der kann auch keine haben). Ein gewähltes Interesse genügt. `profile.nearby` liefert die Interessen des Kandidaten ohnehin und `/u/<id>` zeigt sie, also verrät das nichts Neues. `discover.rank` gibt sie seit `003.sql` als zusätzliche Spalte zurück (`DROP` und neu anlegen, weil sich der Rückgabetyp ändert, `001`/`002` bleiben unberührt), `Candidate.interestSlugs` trägt sie nur bis zum Filter. Das Deck zeigt weiter nur die gemeinsamen Interessen. Grid und Deck teilen sich Rangliste und Neuprüfung, es gibt keine zweite Datenquelle (kein Umgehen von Block, Skip und Verbindung). **Das Grid filtert nur die besten 100 der Rangliste** (`next(me, 100)`), danach Alter, Radius und Interessen: wer viele Kandidaten hat, sieht Treffer außerhalb der Top 100 nicht. Hingenommen, eine eigene Suche wäre ein größerer Umbau.
+
+**`wants` als Textfeld.** Ohne Geschlechterliste in profile gibt es keine Auswahl: bestehende Werte als Checkboxen, ein Feld zum Hinzufügen (`[a-z_]{1,30}`, serverseitig geprüft).
+
+**Hauptfoto `pending`.** `card.main_photo_id` kann eine Datei sein, die media noch nicht freigegeben hat. Das Bild ist dann kaputt (404 von `/media`). Hingenommen: ein Port-Filter wäre ein eigener Schritt.
 
 ## 2026-12-06 — chat: Gelesen, Tippen, Online
 **Auge um Auge gilt für Gelesen-Marken und Online:** sieht und sendet nur, wer es selbst zeigt. Tippen hängt laut Vertrag nur am Schalter des Absenders (der Empfänger kann es nicht ausschalten). Fremde Schalter liest chat nur über `chat.peer_flags` (DEFINER, nur mit Unterhaltung), nicht über eine weitere RLS-Policy auf `settings`.

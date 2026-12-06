@@ -4,6 +4,17 @@
 **Was:** Kernel: `ctx.nav(..., NavBadge)` (Zahl hinter dem Nav-Text, nur für User, nie auf Fehlerseiten, `99+`, wirft der Badge nur WARN). chat: Übersicht und Unterhaltung mit Container, Upload, Presence und Tipp-Anzeige, abgelaufene Medien (`chat.media.expired`), Nav-Badge mit Ungelesen-Summe, `static/chat/chat.js` (WebSocket mit Backoff, Senden per fetch, Gelesen, Tippen, Ping, Presence, Upload), Texte de/en. Tests: `ChatPagesTest` 5, `WebPagesTest` +2.
 **Nicht gebaut:** Live-Update des Nav-Badges, Bearbeiten/Löschen-Knöpfe an per JS angehängten Nachrichten.
 
+## 2026-12-06 — feat(devseed): seed test users for dev
+**Was:** Neues Modul `mod-devseed` (nur Mandant dev, sonst Startfehler): Job `devseed.seed` legt `seed_01`… mit verifiziertem Konto, veröffentlichtem Profil (Alter 20 bis 45, Standort im Kreis, 3 bis 6 Interessen) und generiertem Foto an, `devseed.attach_photos` setzt das Foto nach der Freigabe. Seite `/devseed` (Owner): alle Seed-User liken mich, 3 Matches mit Nachricht. Neue Seed-Ports in `ports/yb.ports.devseed` (`SeedAccounts`, `SeedProfiles`, `SeedMedia`, `SeedChat`), von auth, profile, media und chat nur im Mandanten dev registriert. Dafür gekapselt: `Accounts.insertUser`, `MediaUploads.store`, `ChatRoutes.deliver` (Routen nutzen denselben Code). `tenants/dev` aktiviert `devseed`.
+**Tests:** `DevseedTest` 7, `AuthSeedTest` 3, `ProfileSeedTest` 2, `MediaSeedTest` 3, `ChatTest` +2.
+**Nicht gebaut:** kein Test mit allen echten Modulen (Handoff 19 PR B), kein DSGVO-Hook (devseed speichert nichts).
+
+## 2026-12-06 — feat(discover): deck and grid pages
+**Was:** Seiten `GET /discover` (Deck mit Karte, leer, ohne Profil, Match-Hinweis), `GET /discover/grid` (Filter, höchstens 60 Kacheln), `GET/POST /discover/preferences`, Nav-Eintrag, `deck.js` (Wischen, Pfeiltasten, fetch), Texte de+en (auch `discover.interest.*`), Templates mit jte. Like antwortet ohne fetch bei `accepted` mit 303 auf `/discover?match=<id>`. Der Match-Hinweis kommt aus einem einmaligen Marker, nicht aus einem Port.
+**Tests:** 13 in `DiscoverPagesTest`, 36 in `DiscoverPagesSpecTest` (Test-Autor). `DiscoverTest` erwartet das neue `Location` beim Match. Review-Fixes: ACL von `rank` in `003.sql` (mit Test), Match-Marker in Caffeine statt `is_accepted`, Limit bei den Präferenzen (Dedupe von `wants` entfällt: der Spec-Test verlangt 400 bei Doppelten), `deck.js` (`res.ok`, Tasten), Hinweis auf `/profile/edit` im leeren Zustand.
+**Nicht gebaut:** Super-Likes, Boosts, Score-Modelle (nicht verlangt). Filter nach `wants` weiter offen.
+**Offen:** Ohne Standort ist "leer" vom Fall "kein Standort" nicht zu unterscheiden (kein Port liefert das). Der Grid-Interessenfilter nutzt alle Interessen des Kandidaten (`rank` liefert sie seit `003.sql`).
+
 ## 2026-12-06 — feat(chat): read receipts, typing, presence
 **Was:** `002.sql` (`chat.peer_flags`), `ChatLive` (WS `chat.read`, `chat.typing`, `chat.ping`, `chat.presence`, Seite `/chat/settings`), `ChatPresence` (Caffeine: 70 s online, 1 Tipp-Signal pro 2 s), `data-read-upto`, Export `settings`, Texte de/en. Tests: `ChatPresenceTest` 9.
 **Nicht gebaut:** Client-JS und Oberfläche (PR C), clusterweite Presence.
