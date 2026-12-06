@@ -379,3 +379,10 @@ Javalin loggt beim Start mehrere Info-Zeilen, Banner abgeschaltet. Der Handoff v
 ## 2026-12-04 — Jackson 2 statt Jackson 3
 Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Jackson 2, `com.fasterxml.jackson`), geprüft im Bytecode von `JavalinState`. `JavalinJackson3` gibt es nur optional. Deshalb `jackson-databind` 2.x, aktuell 2.23.0. Javalin 7.3.0 bringt dieselbe Version mit.
 
+
+## 2026-12-06 — security Admin-Warteschlange
+**Owner erfüllt `Access.role("admin")` im Kernel.** Der Owner ist per Definition mindestens Admin. Statt in jeder Route zwei Rollen zu nennen (und es bei der nächsten zu vergessen), prüft `Access.Role.allows` genau diese eine Kombination, für Routen und Nav. Keine allgemeine Hierarchie. `Access.role("owner")` bleibt strikt.
+
+**`details.kind` kommt von media, nicht aus einer Abfrage.** security darf media nicht kennen (media `uses` security, umgekehrt ein Zyklus). media setzt `{"kind":"photo"}` beim Anlegen des Falls. Es ist Eingabe: nur `photo`, `audio`, `video` erzeugen ein Element, alles andere bleibt Text. Der Link `/media/<ref_id>` nutzt die typisierte UUID, nie `module` oder Freitext.
+
+**Strike und Sperre lassen den Fall offen, `approve`/`reject` setzen `decided`, `close` setzt `closed`.** Mehrere Maßnahmen zum selben Fall sind erlaubt (Strike, dann Sperre), der Admin schließt den Fall bewusst. Ein nicht offener Fall nimmt keine Aktion mehr an (409). Restrisiko: Der Statuscheck vor Strike/Sperre ist eine eigene Lese-tx, ein paralleles `close` kann dazwischenkommen, das Ergebnis ist dann eine Maßnahme zu einem gerade geschlossenen Fall (im Protokoll sichtbar).
