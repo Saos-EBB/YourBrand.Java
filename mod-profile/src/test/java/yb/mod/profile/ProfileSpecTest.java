@@ -77,7 +77,7 @@ class ProfileSpecTest extends PostgresTest {
         profile = new ProfileModule();
         TenantConfig t = tenant("dev", List.of("auth", "media", "legal", "profile", "probe"));
         kernel = TestKernel.start(t, secrets(), crypto(), null,
-                List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), profile, probe));
+                List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), new StubSecurity(), profile, probe));
         profiles = profile.profiles();
         assertNotNull(profiles);
     }
@@ -747,7 +747,7 @@ class ProfileSpecTest extends PostgresTest {
 
     @Test
     void portsAreDeclaredAndGrantedCorrectly() throws Exception {
-        assertEquals(Set.of("profile.card", "profile.nearby(uuid, integer)", "profile.interests_of(uuid)"), profile.dbPorts());
+        assertEquals(Set.of("profile.card", "profile.nearby(uuid, integer)", "profile.interests_of(uuid)", "profile.distance_between(uuid, uuid)"), profile.dbPorts());
         assertEquals("true", one("SELECT prosecdef FROM pg_proc WHERE oid = 'profile.nearby(uuid, integer)'::regprocedure"));
         assertEquals("false", one("SELECT has_function_privilege('public', 'profile.nearby(uuid, integer)', 'EXECUTE')"));
         assertEquals("false", one("SELECT has_function_privilege('public', 'profile.interests_of(uuid)', 'EXECUTE')"));

@@ -8,7 +8,7 @@ import java.util.Set;
 /**
  * Profile: Anzeigename, Texte, Interessen und sensible Angaben (Geburtsdatum, Standort, Art.-9-Felder, mit RLS).
  * Der Standort verlässt das Modul nie, andere Module sehen nur die Ports {@code card}, {@code nearby} (gestufte
- * Entfernung) und {@code interests_of}. Die Seiten kommen mit dem nächsten PR.
+ * Entfernung) und {@code interests_of}. Seiten: {@link ProfilePages}.
  */
 public final class ProfileModule implements Module {
 
@@ -25,8 +25,14 @@ public final class ProfileModule implements Module {
     }
 
     @Override
+    public Set<String> uses() {
+        return Set.of("security");
+    }
+
+    @Override
     public Set<String> dbPorts() {
-        return Set.of("profile.card", "profile.nearby(uuid, integer)", "profile.interests_of(uuid)");
+        return Set.of("profile.card", "profile.nearby(uuid, integer)", "profile.interests_of(uuid)",
+                "profile.distance_between(uuid, uuid)");
     }
 
     /**
@@ -34,16 +40,18 @@ public final class ProfileModule implements Module {
      */
     @Override
     public Set<String> dbUses() {
-        return Set.of("legal.record_own_consent(text[])", "media.claim(uuid, uuid, text)");
+        return Set.of("legal.record_own_consent(text[])", "media.claim(uuid, uuid, text)",
+                "media.file_info(uuid)", "security.is_blocked(uuid, uuid)");
     }
 
     @Override
     public void start(ModuleContext ctx) {
         this.profiles = new Profiles(ctx.db(), ctx.crypto().fields());
         ctx.gdpr(new ProfileGdpr(ctx.crypto().fields()));
+        new ProfilePages(ctx, profiles, ctx.crypto().fields()).register();
     }
 
-    /** Paket-privat: für die Seiten (nächster PR) und Tests, erst nach {@code start}. */
+    /** Paket-privat: für die Tests, erst nach {@code start}. */
     Profiles profiles() {
         Profiles p = profiles;
         if (p == null) {
