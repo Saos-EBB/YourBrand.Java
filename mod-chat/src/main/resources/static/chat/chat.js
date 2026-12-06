@@ -11,9 +11,9 @@
   const index = document.querySelector('[data-chat-index]');
   if (!root && !index) return;
 
-  const text = (name) => {
+  const text = (attr) => {
     const el = root || index;
-    return el.getAttribute('data-text-' + name) || '';
+    return el.getAttribute(attr) || '';
   };
   const me = root ? root.getAttribute('data-me') : null;
   const other = root ? root.getAttribute('data-chat') : null;
@@ -72,7 +72,7 @@
       const on = online.indexOf(el.getAttribute('data-presence')) >= 0;
       if (on) {
         el.setAttribute('data-online', '1');
-        el.textContent = text('online');
+        el.textContent = text('data-text-online');
       } else {
         el.removeAttribute('data-online');
         el.textContent = '';
@@ -134,7 +134,7 @@
     if (!li) return;
     while (li.firstChild) li.removeChild(li.firstChild);
     const em = document.createElement('em');
-    em.textContent = text('deleted');
+    em.textContent = text('data-text-deleted');
     li.appendChild(em);
   };
 
@@ -143,7 +143,7 @@
   let typingTimer = null;
   const showTyping = () => {
     if (!typingEl) return;
-    typingEl.textContent = text('typing');
+    typingEl.textContent = text('data-text-typing');
     clearTimeout(typingTimer);
     typingTimer = setTimeout(() => { typingEl.textContent = ''; }, 3000);
   };
@@ -223,10 +223,10 @@
           return;
         }
         if (hasMedia && res.status === 400) {
-          say(text('not_approved'));
+          say(text('data-text-not_approved'));
           return;
         }
-        say(text('failed'));
+        say(text('data-text-failed'));
       } catch (e) {
         form.submit();   // Fallback: normaler POST ohne JS-Logik
       }
@@ -241,11 +241,11 @@
       if (!file) return;
       const prefix = (file.type || '').split('/')[0];
       if (prefix !== 'image' && prefix !== 'audio' && prefix !== 'video') {
-        say(text('unsupported'));
+        say(text('data-text-unsupported'));
         return;
       }
       const kind = prefix === 'image' ? 'photo' : prefix;
-      say(text('uploading'));
+      say(text('data-text-uploading'));
       try {
         const res = await fetch('/media/upload?kind=' + kind + '&purpose=chat', {
           method: 'POST', credentials: 'same-origin', body: file, headers: { 'Accept': 'application/json' },
@@ -253,12 +253,12 @@
         const json = res.ok ? await res.json() : null;
         if (json && typeof json.id === 'string' && UUID.test(json.id) && mediaField) {
           mediaField.value = json.id;
-          say(text('uploaded'));
+          say(text('data-text-uploaded'));
         } else {
-          say(text('failed'));
+          say(text('data-text-failed'));
         }
       } catch (e) {
-        say(text('failed'));
+        say(text('data-text-failed'));
       }
       input.value = '';
     });
