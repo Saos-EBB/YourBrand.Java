@@ -390,6 +390,11 @@ class DiscoverTest extends PostgresTest {
             assertEquals("discover.match", n.get("type").asText());
             assertEquals(entry.getValue().toString(), n.path("data").get("with").asText());
         }
+        // Wiederholte Likes auf ein bestehendes Match schicken nichts (kein Spam-Weg).
+        assertEquals("accepted", JSON.readTree(post(bob, "/discover/like/" + alice, true).body()).get("result").asText());
+        assertEquals("accepted", JSON.readTree(post(alice, "/discover/like/" + bob, true).body()).get("result").asText());
+        assertEquals(null, a.frames.poll(500, TimeUnit.MILLISECONDS));
+        assertEquals(null, b.frames.poll(500, TimeUnit.MILLISECONDS));
     }
 
     private String status() throws Exception {

@@ -69,8 +69,9 @@ public final class DiscoverModule implements Module {
         ctx.route(HandlerType.POST, "/discover/like/{userId}", RouteClass.NORMAL, Access.USER, c -> {
             UUID me = Http.requirePrincipal(c).userId();
             UUID other = target(c);
-            String result = d.like(me, other);
-            if ("accepted".equals(result)) {
+            Discovery.Liked liked = d.likeOutcome(me, other);
+            String result = liked.result();
+            if (liked.freshMatch()) {   // nur ein neues Match, eine Wiederholung schickt nichts
                 // Nach dem Commit: ein Fehler beim Benachrichtigen darf das erfolgreiche Like nicht zum Fehler machen.
                 try {
                     ctx.wsHub().publish("user:" + me, "discover.match", Map.of("with", other.toString()));
