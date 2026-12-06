@@ -39,7 +39,7 @@ final class ProfileGdpr implements GdprHook {
         out.putNull("profile");
         out.putNull("sensitive");
         try (PreparedStatement p = c.prepareStatement(
-                "SELECT display_name, city, bio, about_me, music, movies, quote, main_photo_id, is_published, updated_at "
+                "SELECT display_name, city, bio, about_me, music, movies, quote, main_photo_id, audio_id, video_id, is_published, updated_at "
                         + "FROM profile.profiles WHERE user_id = ?")) {
             p.setObject(1, user);
             try (ResultSet rs = p.executeQuery()) {
@@ -54,8 +54,12 @@ final class ProfileGdpr implements GdprHook {
                     o.put("quote", rs.getString(7));
                     UUID photo = rs.getObject(8, UUID.class);
                     o.put("main_photo_id", photo == null ? null : photo.toString());
-                    o.put("is_published", rs.getBoolean(9));
-                    o.put("updated_at", rs.getObject(10, OffsetDateTime.class).toString());
+                    UUID audio = rs.getObject(9, UUID.class);
+                    o.put("audio_id", audio == null ? null : audio.toString());
+                    UUID video = rs.getObject(10, UUID.class);
+                    o.put("video_id", video == null ? null : video.toString());
+                    o.put("is_published", rs.getBoolean(11));
+                    o.put("updated_at", rs.getObject(12, OffsetDateTime.class).toString());
                 }
             }
         }
@@ -104,7 +108,7 @@ final class ProfileGdpr implements GdprHook {
                 "DELETE FROM profile.user_interests WHERE user_id = ?",
                 // Erst entveröffentlichen, dann darf das Geburtsdatum leer werden (Trigger).
                 "UPDATE profile.profiles SET display_name = '-', city = NULL, bio = NULL, about_me = NULL, music = NULL, "
-                        + "movies = NULL, quote = NULL, main_photo_id = NULL, is_published = false, updated_at = now() "
+                        + "movies = NULL, quote = NULL, main_photo_id = NULL, audio_id = NULL, video_id = NULL, is_published = false, updated_at = now() "
                         + "WHERE user_id = ?",
                 "UPDATE profile.sensitive SET birth_date = NULL, lat = NULL, lon = NULL, orientation = NULL, "
                         + "religion = NULL, health = NULL WHERE user_id = ?"}) {

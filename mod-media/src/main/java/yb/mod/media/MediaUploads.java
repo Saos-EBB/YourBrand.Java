@@ -115,6 +115,32 @@ final class MediaUploads {
         }
     }
 
+    /**
+     * {@code GET /media/budget}: Verbrauch und Grenzen des eigenen Profil-Budgets (Summe der eigenen
+     * {@code profile}-Dateien mit Status pending oder approved). Nur eigene Zahlen, nie die eines anderen Users.
+     */
+    void budget(io.javalin.http.Context c) {
+        UUID user = yb.kernel.http.Http.requirePrincipal(c).userId();
+        long[] v = ctx.db().tx(user, conn -> {
+            try (PreparedStatement s = conn.prepareStatement(
+                    "SELECT coalesce(sum(bytes), 0), "
+                            + "coalesce(sum(duration_ms) FILTER (WHERE kind = 'audio'), 0), "
+                            + "coalesce(sum(duration_ms) FILTER (WHERE kind = 'video'), 0) "
+                            + "FROM media.files WHERE owner_id = ? AND purpose = 'profile' "
+                            + "AND status IN ('pending', 'approved')")) {
+                s.setObject(1, user);
+                try (java.sql.ResultSet rs = s.executeQuery()) {
+                    rs.next();
+                    return new long[]{rs.getLong(1), rs.getLong(2), rs.getLong(3)};
+                }
+            }
+        });
+        c.header("Cache-Control", "no-store");
+        c.json(Map.of("usedBytes", v[0], "budgetBytes", cfg.profileBudgetBytes(),
+                "audioMs", v[1], "audioMaxMs", cfg.profileAudioMaxMs(),
+                "videoMs", v[2], "videoMaxMs", cfg.profileVideoMaxMs()));
+    }
+
     /** Dieselben Regeln wie {@code media.reserve}, nur lesend und ohne Lock. */
     private String precheck(java.sql.Connection conn, UUID user, String purpose, long size) throws java.sql.SQLException {
         String sql = "profile".equals(purpose)

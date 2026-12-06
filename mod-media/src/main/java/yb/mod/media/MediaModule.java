@@ -125,6 +125,8 @@ public final class MediaModule implements Module {
         ctx.job(RecurringJob.everyWithoutTx("media.cleanup", Duration.ofHours(1), c -> cl.run()));
 
         ctx.upload("/media/upload", RouteClass.HEAVY, Access.USER, cfg.maxUploadBytes(), uploads::upload);
+        // Vor /media/{id}: der feste Pfad gewinnt, "budget" ist keine Datei-Id.
+        ctx.route(HandlerType.GET, "/media/budget", RouteClass.LIGHT, Access.USER, c -> uploads.budget(c));
         ctx.route(HandlerType.GET, "/media/{id}", RouteClass.NORMAL, Access.USER, serving::serve);
         ctx.route(HandlerType.POST, "/media/{id}/delete", RouteClass.NORMAL, Access.USER, serving::delete);
     }
