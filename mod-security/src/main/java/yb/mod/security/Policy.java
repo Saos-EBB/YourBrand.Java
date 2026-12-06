@@ -17,6 +17,7 @@ record Policy(int count, int days, int banDays, Map<String, Boolean> categories)
 
     /** {@code categories}: Name zu "perma" (true) oder "normal" (false). */
     static Policy parse(JsonNode cfg) {
+        unknownKeys(cfg, "security", "filters", "strikes", "categories");
         int count = 3;
         int days = 90;
         int banDays = 7;
@@ -25,6 +26,7 @@ record Policy(int count, int days, int banDays, Map<String, Boolean> categories)
             if (!s.isObject()) {
                 throw new ModuleException("security.strikes muss ein Objekt sein");
             }
+            unknownKeys(s, "security.strikes", "count", "days", "banDays");
             count = number(s, "count", count, MAX_COUNT);
             days = number(s, "days", days, MAX_DAYS);
             banDays = number(s, "banDays", banDays, MAX_DAYS);
@@ -52,6 +54,16 @@ record Policy(int count, int days, int banDays, Map<String, Boolean> categories)
             }
         }
         return new Policy(count, days, banDays, Map.copyOf(cats));
+    }
+
+    private static void unknownKeys(JsonNode o, String where, String... allowed) {
+        java.util.Set<String> ok = java.util.Set.of(allowed);
+        for (Iterator<String> it = o.fieldNames(); it.hasNext(); ) {
+            String k = it.next();
+            if (!ok.contains(k)) {
+                throw new ModuleException(where + ": unbekannter Schlüssel '" + k + "'");
+            }
+        }
     }
 
     private static int number(JsonNode o, String key, int def, int max) {

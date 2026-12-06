@@ -129,7 +129,7 @@ public final class SecurityModule implements Module {
                 p.execute();
             }
             try (PreparedStatement p = conn.prepareStatement(
-                    "SELECT count(*) FROM security.cases WHERE kind = 'report' AND reporter_id = ? "
+                    "SELECT count(*) FROM security.cases WHERE source = 'security' AND kind = 'report' AND reporter_id = ? "
                             + "AND created_at > now() - interval '24 hours'")) {
                 p.setObject(1, me);
                 try (ResultSet rs = p.executeQuery()) {
@@ -163,14 +163,7 @@ public final class SecurityModule implements Module {
             if (note != null && !note.isBlank()) {
                 details.put("note", note);
             }
-            try {
-                return Moderation.createCase(conn, "report", category, module, ref, subject, me, details.toString());
-            } catch (SQLException e) {
-                if ("23503".equals(e.getSQLState())) {   // Ziel zwischen role_of und INSERT gelöscht
-                    throw new ApiError(404, "security.not_found");
-                }
-                throw e;
-            }
+            return Moderation.createCase(conn, "report", category, module, ref, subject, me, details.toString());
         });
         c.status(201).json(Map.of("id", id.toString()));
     }

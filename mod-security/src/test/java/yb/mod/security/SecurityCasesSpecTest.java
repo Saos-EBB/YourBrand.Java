@@ -160,8 +160,8 @@ class SecurityCasesSpecTest extends PostgresTest {
     }
 
     private UUID newCase(String category, UUID subject, UUID reporter) throws Exception {
-        return scalar(UUID.class, "SELECT security.create_case('report', ?, 'chat', NULL, ?, ?, '{}'::jsonb)",
-                category, subject, reporter);
+        // 'report' darf nur die Rolle security anlegen (create_case-Härtung), also über Moderation
+        return security.moderation().createCase("report", category, "chat", null, subject, reporter, "{}");
     }
 
     private HttpResponse<String> report(UUID as, Map<String, String> form, boolean origin) throws Exception {
@@ -362,9 +362,8 @@ class SecurityCasesSpecTest extends PostgresTest {
         start(CFG);
         UUID id = probe.ctx.get().db().tx(alice, c -> {
             try (PreparedStatement p = c.prepareStatement(
-                    "SELECT security.create_case('media_review', 'spam', 'probe', NULL, ?, ?, '{}'::jsonb)")) {
+                    "SELECT security.create_case('media_review', 'spam', 'probe', NULL, ?, NULL, '{}'::jsonb)")) {
                 p.setObject(1, bob);
-                p.setObject(2, alice);
                 try (ResultSet rs = p.executeQuery()) {
                     rs.next();
                     return rs.getObject(1, UUID.class);
@@ -374,7 +373,7 @@ class SecurityCasesSpecTest extends PostgresTest {
         assertEquals("probe", scalar(String.class, "SELECT source FROM security.cases WHERE id = ?", id));
         assertEquals("media_review", scalar(String.class, "SELECT kind FROM security.cases WHERE id = ?", id));
         assertEquals("open", scalar(String.class, "SELECT status FROM security.cases WHERE id = ?", id));
-        assertEquals(alice, scalar(UUID.class, "SELECT actor_id FROM security.case_events WHERE case_id = ?", id));
+        assertNull(scalar(UUID.class, "SELECT actor_id FROM security.case_events WHERE case_id = ?", id));
     }
 
     @Test
@@ -383,7 +382,7 @@ class SecurityCasesSpecTest extends PostgresTest {
         assertThrows(SQLException.class, () -> scalar(UUID.class,
                 "SELECT security.create_case('bogus', 'spam', 'chat', NULL, ?, NULL, '{}'::jsonb)", bob));
         assertThrows(SQLException.class, () -> scalar(UUID.class,
-                "SELECT security.create_case('report', 'spam', 'Bad Module', NULL, ?, NULL, '{}'::jsonb)", bob));
+                "SELECT security.create_case('filter_hit', 'spam', 'Bad Module', NULL, ?, NULL, '{}'::jsonb)", bob));
         assertEquals(0, count("SELECT count(*) FROM security.cases"));
         assertEquals(0, count("SELECT count(*) FROM security.case_events"));
     }

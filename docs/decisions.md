@@ -7,6 +7,16 @@
 
 **Fälle bleiben bei der DSGVO-Löschung stehen.** Sie sind der Nachweis für Moderationsentscheidungen und Sperren (Schutz anderer User, Rechtsverfolgung, berechtigtes Interesse). `reporter_id` und `subject_id` zeigen auf den Grabstein, es bleiben keine Klartextdaten des Users außer der freien Notiz des Melders (`details.note`). Der Export nennt Fälle gegen den User ohne Melder und ohne Notiz, um den Melder zu schützen. `case_events.actor_id` hat keinen FK, ein Löschen eines Users würde sonst gegen den Append-only-Trigger laufen.
 
+**`create_case` ist für Fremde eingeschränkt.** Der Port ist für jedes Modul mit Eintrag in `dbUses` aufrufbar. Damit niemand falsche Meldungen oder Admin-Fälle anlegt, darf nur die Rolle `security` `report` und `admin_action` erzeugen oder einen `reporter_id` setzen, andere Module nur `media_review` und `filter_hit` ohne Melder. Die Funktion prüft außerdem, dass Betroffener und Melder existieren (YB011). Das Melde-Limit zählt nur `source = 'security'`, so kann kein Modul das Kontingent eines Users verbrauchen. Strikes brauchen einen Fall gegen genau diesen User (YB012), Sperren einen Fall und ein `until` in der Zukunft (YB013), und beide nehmen einen Lock pro User, sonst könnten zwei parallele Strikes die Schwelle unterlaufen.
+
+**Kein Entsperren und kein Status-Wechsel vor PR C.** Die Rolle `security` hat auf `cases` nur SELECT und INSERT, `status` bleibt also `open`. PR C braucht `UPDATE (status)` und einen Weg zum Entsperren (`bans` löschen und `auth.set_ban(user, NULL)`). Bis dahin gibt es nur das Sperren.
+
+**Offene Frage für Kevin: Admins sperren Admins.** Geschützt ist nur der Owner. Ein Admin kann (über die Moderation, ab PR C) andere Admins verwarnen und sperren. Soll das nur der Owner dürfen?
+
+**Offene Frage für Kevin: Notizen nach der Löschung.** Die freie Notiz (`details.note`) des Melders bleibt bei der DSGVO-Löschung des Melders im Fall stehen und kann Personendaten Dritter enthalten. Eine Aufbewahrungsfrist oder Schwärzen nach X Tagen ist nicht gebaut.
+
+**`module` und `ref_id` einer Meldung sind unverifiziert.** Der Melder nennt sie selbst, `security` prüft nur das Format. Die Admin-Oberfläche muss sie maskieren (jte `${...}`) und darf daraus keine Links oder Pfade bauen, ohne das Ziel zu prüfen.
+
 **Strike-Fenster ist gleitend.** Gezählt wird, was in den letzten `days` Tagen vor dem neuen Strike liegt. Jeder weitere Strike über der Schwelle verlängert die Sperre (die spätere Frist gewinnt, dauerhaft gewinnt immer), eine kürzere Sperre verkürzt nie eine längere. Pro Fall und User zählt nur ein Strike. Strikes laufen nicht ab, sie fallen nur aus dem Fenster.
 
 **Rate-Limit für Meldungen in der DB.** 10 pro User in 24 h werden aus `cases` gezählt statt aus einem Zähler im Speicher: es überlebt Neustarts, gilt für mehrere JVMs und braucht keine zweite Quelle der Wahrheit. Ein Advisory-Lock pro User serialisiert parallele Requests.

@@ -31,7 +31,7 @@ CREATE FUNCTION case_events_append_only() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-    RAISE EXCEPTION 'security.case_events ist nur zum Anhängen' USING ERRCODE = 'YB012';
+    RAISE EXCEPTION 'security.case_events ist nur zum Anhängen' USING ERRCODE = 'YB014';
 END
 $$;
 CREATE TRIGGER case_events_no_change BEFORE UPDATE OR DELETE ON case_events
@@ -73,6 +73,21 @@ BEGIN
     IF p_module IS NULL OR p_module !~ '^[a-z][a-z0-9_]{1,30}$' THEN
         RAISE EXCEPTION 'create_case: module ungültig';
     END IF;
+    -- report und admin_action legt nur security selbst an, fremde Module nur media_review und filter_hit, ohne Melder
+    IF session_user <> 'security' THEN
+        IF p_kind NOT IN ('media_review', 'filter_hit') THEN
+            RAISE EXCEPTION 'create_case: kind % ist für diesen Aufrufer nicht erlaubt', p_kind;
+        END IF;
+        IF p_reporter_id IS NOT NULL THEN
+            RAISE EXCEPTION 'create_case: reporter_id ist für diesen Aufrufer nicht erlaubt';
+        END IF;
+    END IF;
+    IF p_subject_id IS NOT NULL AND auth.role_of(p_subject_id) IS NULL THEN
+        RAISE EXCEPTION 'create_case: subject unbekannt' USING ERRCODE = 'YB011';
+    END IF;
+    IF p_reporter_id IS NOT NULL AND auth.role_of(p_reporter_id) IS NULL THEN
+        RAISE EXCEPTION 'create_case: reporter unbekannt' USING ERRCODE = 'YB011';
+    END IF;
     IF p_category IS NOT NULL AND char_length(p_category) > 100 THEN
         RAISE EXCEPTION 'create_case: category zu lang';
     END IF;
@@ -91,7 +106,8 @@ REVOKE EXECUTE ON FUNCTION create_case(text, text, text, uuid, uuid, uuid, jsonb
 GRANT EXECUTE ON FUNCTION create_case(text, text, text, uuid, uuid, uuid, jsonb) TO security;
 
 -- Intern (nicht in dbPorts, läuft mit den Rechten des Aufrufers, also nur der Rolle security):
--- Sperre. Owner sind geschützt (YB010), unbekannte oder gelöschte User ebenso (YB011).
+-- Sperre. Owner sind geschützt (YB010), unbekannte oder gelöschte User ebenso (YB011), ohne Fall oder mit until in der
+-- Vergangenheit gibt es YB013.
 CREATE FUNCTION ban(p_user uuid, p_case uuid, p_until timestamptz, p_actor uuid, p_reason text) RETURNS void
     LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, security, pg_temp
 AS $$
@@ -99,6 +115,11 @@ DECLARE
     v_role  text;
     v_until timestamptz;
 BEGIN
+    -- pro User serialisiert, damit parallele Strikes und Sperren sich nicht überholen
+    PERFORM pg_advisory_xact_lock(hashtextextended('security.user:' || p_user::text, 0));
+    IF p_case IS NULL OR (p_until IS NOT NULL AND p_until <= now()) THEN
+        RAISE EXCEPTION 'ban: case fehlt oder until liegt nicht in der Zukunft' USING ERRCODE = 'YB013';
+    END IF;
     v_role := auth.role_of(p_user);
     IF v_role IS NULL THEN
         RAISE EXCEPTION 'ban: user unbekannt' USING ERRCODE = 'YB011';
@@ -115,9 +136,7 @@ BEGIN
         until = CASE WHEN security.bans.until IS NULL OR excluded.until IS NULL THEN NULL
                      ELSE greatest(security.bans.until, excluded.until) END;
     SELECT b.until INTO v_until FROM security.bans b WHERE b.user_id = p_user;
-    IF p_case IS NOT NULL THEN
-        INSERT INTO security.case_events (case_id, actor_id, action, reason) VALUES (p_case, p_actor, 'ban', p_reason);
-    END IF;
+    INSERT INTO security.case_events (case_id, actor_id, action, reason) VALUES (p_case, p_actor, 'ban', p_reason);
     PERFORM auth.set_ban(p_user, coalesce(v_until, 'infinity'::timestamptz));
     PERFORM auth.revoke_sessions(p_user);
 END
@@ -136,7 +155,9 @@ DECLARE
     v_new   integer;
     v_n     integer;
     v_until timestamptz;
+    v_subject uuid;
 BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended('security.user:' || p_user::text, 0));
     IF p_count < 1 OR p_days < 1 OR p_ban_days < 1 THEN
         RAISE EXCEPTION 'add_strike: Config ungültig';
     END IF;
@@ -146,6 +167,11 @@ BEGIN
     END IF;
     IF v_role = 'owner' THEN
         RAISE EXCEPTION 'add_strike: owner ist geschützt' USING ERRCODE = 'YB010';
+    END IF;
+    -- der Strike gehört zu einem Fall gegen genau diesen User
+    SELECT c.subject_id INTO v_subject FROM security.cases c WHERE c.id = p_case;
+    IF p_case IS NULL OR NOT FOUND OR v_subject IS DISTINCT FROM p_user THEN
+        RAISE EXCEPTION 'add_strike: case fehlt oder gehört nicht zum User' USING ERRCODE = 'YB012';
     END IF;
     INSERT INTO security.strikes (user_id, case_id) VALUES (p_user, p_case) ON CONFLICT DO NOTHING;
     GET DIAGNOSTICS v_new = ROW_COUNT;

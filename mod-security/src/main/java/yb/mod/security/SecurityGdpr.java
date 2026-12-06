@@ -34,7 +34,7 @@ final class SecurityGdpr implements GdprHook {
         }
         ArrayNode reports = out.putArray("reports");
         try (PreparedStatement p = c.prepareStatement(
-                "SELECT id, category, module, created_at FROM security.cases "
+                "SELECT id, category, module, created_at, details ->> 'note' FROM security.cases "
                         + "WHERE kind = 'report' AND reporter_id = ? ORDER BY created_at, id")) {
             p.setObject(1, user);
             try (ResultSet rs = p.executeQuery()) {
@@ -44,6 +44,9 @@ final class SecurityGdpr implements GdprHook {
                     r.put("category", rs.getString(2));
                     r.put("module", rs.getString(3));
                     r.put("created_at", rs.getObject(4, OffsetDateTime.class).toString());
+                    if (rs.getString(5) != null) {
+                        r.put("note", rs.getString(5));
+                    }
                 }
             }
         }
@@ -62,6 +65,18 @@ final class SecurityGdpr implements GdprHook {
                     r.put("module", rs.getString(4));
                     r.put("status", rs.getString(5));
                     r.put("created_at", rs.getObject(6, OffsetDateTime.class).toString());
+                }
+            }
+        }
+        ArrayNode strikes = out.putArray("strikes");
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT case_id, at FROM security.strikes WHERE user_id = ? ORDER BY at, case_id")) {
+            p.setObject(1, user);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    ObjectNode r = strikes.addObject();
+                    r.put("case_id", rs.getObject(1, UUID.class).toString());
+                    r.put("at", rs.getObject(2, OffsetDateTime.class).toString());
                 }
             }
         }

@@ -34,8 +34,9 @@ final class Moderation {
         return ctx.db().tx(reporterId, c -> createCase(c, kind, category, module, refId, subjectId, reporterId, detailsJson));
     }
 
+    /** Wie der Port, aber SQLSTATEs werden zu {@link ApiError} (YB011 ergibt 404, jede andere Prüfung 400). */
     static UUID createCase(Connection c, String kind, String category, String module, UUID refId, UUID subjectId,
-                           UUID reporterId, String detailsJson) throws SQLException {
+                           UUID reporterId, String detailsJson) {
         try (PreparedStatement p = c.prepareStatement(
                 "SELECT security.create_case(?, ?, ?, ?::uuid, ?::uuid, ?::uuid, ?::jsonb)")) {
             p.setString(1, kind);
@@ -49,6 +50,8 @@ final class Moderation {
                 rs.next();
                 return rs.getObject(1, UUID.class);
             }
+        } catch (SQLException e) {
+            throw mapped(e);
         }
     }
 
@@ -117,6 +120,12 @@ final class Moderation {
         }
         if ("YB011".equals(e.getSQLState())) {
             return new ApiError(404, "security.not_found");
+        }
+        if ("YB012".equals(e.getSQLState())) {
+            return new ApiError(400, "security.case_mismatch");
+        }
+        if ("YB013".equals(e.getSQLState()) || "P0001".equals(e.getSQLState())) {
+            return new ApiError(400, "security.bad_request");
         }
         if ("23503".equals(e.getSQLState())) {
             return new ApiError(404, "security.not_found");
