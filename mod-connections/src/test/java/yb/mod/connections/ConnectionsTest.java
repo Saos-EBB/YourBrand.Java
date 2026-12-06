@@ -519,6 +519,83 @@ class ConnectionsTest extends PostgresTest {
         assertEquals(303, post(alice, "/connections/" + carol + "/request").statusCode());
     }
 
+    @Test
+    void removeOnPendingRequestIs404AndKeepsRow() throws Exception {
+        start(false);
+        post(alice, "/connections/" + bob + "/request");
+        assertEquals(404, post(alice, "/connections/" + bob + "/remove").statusCode());
+        assertEquals(404, post(bob, "/connections/" + alice + "/remove").statusCode());
+        assertEquals("pending", status());
+        try (Connection c = module("connections")) {
+            c.setAutoCommit(false);
+            as(c, alice);
+            try (PreparedStatement p = c.prepareStatement("SELECT connections.remove(?, ?)")) {
+                p.setObject(1, alice);
+                p.setObject(2, bob);
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    assertFalse(rs.getBoolean(1));
+                }
+            }
+        }
+        assertEquals("pending", status());
+        assertEquals(0, count("SELECT count(*) FROM connections.cooldowns"));
+    }
+
+    @Test
+    void roleCannotWriteCooldownsAndInternalFunctionsCheckCaller() throws Exception {
+        start(false);
+        request(alice, alice, bob);
+        try (Connection c = module("connections")) {
+            c.setAutoCommit(false);
+            as(c, alice);
+            for (String sql : List.of(
+                    "INSERT INTO connections.cooldowns (from_id, to_id, until) VALUES ('" + alice + "', '" + bob
+                            + "', now() + interval '1 day')",
+                    "DELETE FROM connections.cooldowns",
+                    "UPDATE connections.cooldowns SET until = now()")) {
+                try (PreparedStatement p = c.prepareStatement(sql)) {
+                    assertEquals("42501", assertThrows(SQLException.class, p::execute).getSQLState());
+                }
+                c.rollback();
+                as(c, alice);
+            }
+            // withdraw/decline im Namen anderer: YB020
+            try (PreparedStatement p = c.prepareStatement("SELECT connections.withdraw(?, ?)")) {
+                p.setObject(1, bob);
+                p.setObject(2, alice);
+                assertEquals("YB020", assertThrows(SQLException.class, p::executeQuery).getSQLState());
+            }
+            c.rollback();
+            as(c, alice);
+            try (PreparedStatement p = c.prepareStatement("SELECT connections.forget(?)")) {
+                p.setObject(1, bob);
+                assertEquals("YB020", assertThrows(SQLException.class, p::executeQuery).getSQLState());
+            }
+        }
+        assertEquals("pending", status());
+    }
+
+    @Test
+    void purgeCooldownsFunctionRemovesOnlyExpired() throws Exception {
+        start(false);
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
+                "INSERT INTO connections.cooldowns (from_id, to_id, until) VALUES (?, ?, now() - interval '1 day'), "
+                        + "(?, ?, now() + interval '1 day')")) {
+            p.setObject(1, alice);
+            p.setObject(2, bob);
+            p.setObject(3, bob);
+            p.setObject(4, carol);
+            p.executeUpdate();
+        }
+        try (Connection c = module("connections"); PreparedStatement p = c.prepareStatement(
+                "SELECT connections.purge_cooldowns()"); ResultSet rs = p.executeQuery()) {
+            rs.next();
+            assertEquals(1, rs.getInt(1));
+        }
+        assertEquals(1, count("SELECT count(*) FROM connections.cooldowns"));
+    }
+
     /** Sammelt Text-Frames eines WebSockets. */
     private static final class Frames implements WebSocket.Listener {
         final BlockingQueue<String> frames = new LinkedBlockingQueue<>();
@@ -589,6 +666,8 @@ class ConnectionsTest extends PostgresTest {
             as(c, alice);
             JsonNode export = hook.export(alice, c);
             assertEquals(2, export.path("connections").size());
+            assertEquals(1, export.path("cooldowns").size());
+            assertTrue(export.path("cooldowns").get(0).path("until").asText().length() > 10);
             hook.delete(alice, null, c);
             hook.delete(alice, null, c);
             c.commit();

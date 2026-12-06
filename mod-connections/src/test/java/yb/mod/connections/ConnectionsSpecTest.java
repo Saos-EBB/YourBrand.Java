@@ -528,9 +528,9 @@ class ConnectionsSpecTest extends PostgresTest {
         assertEquals(0, rows(a, b));
         assertFalse(remove(a, a, b));
 
-        request(a, c);                      // pending wird ebenfalls gelöscht
-        assertTrue(remove(c, c, a));
-        assertEquals(0, rows(a, c));
+        request(a, c);                      // pending bleibt (nur decline/withdraw, mit Abkühlzeit)
+        assertFalse(remove(c, c, a));
+        assertEquals(1, rows(a, c));
     }
 
     // ---- HTTP ----

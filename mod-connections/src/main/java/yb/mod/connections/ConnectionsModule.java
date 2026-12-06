@@ -6,12 +6,14 @@ import yb.kernel.http.Access;
 import yb.kernel.http.ApiError;
 import yb.kernel.http.Http;
 import yb.kernel.http.RouteClass;
+import yb.kernel.jobs.RecurringJob;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.web.Web;
 import yb.ports.security.UserBlocked;
 
 import java.sql.Connection;
+import java.time.Duration;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -67,6 +69,11 @@ public final class ConnectionsModule implements Module {
     public void start(ModuleContext ctx) {
         boolean profile = ctx.tenant().isModuleActive("profile");
         ctx.gdpr(new ConnectionsGdpr());
+        ctx.job(RecurringJob.every("connections.purge_cooldowns", Duration.ofDays(1), c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT connections.purge_cooldowns()")) {
+                p.execute();
+            }
+        }));
         ctx.nav("connections.nav", "/connections", Access.USER, 700);
 
         // Block-Event (nur der Weg über later; der Handler läuft dann ohne User). Nur security darf UserBlocked auslösen,
@@ -102,10 +109,14 @@ public final class ConnectionsModule implements Module {
                 p.setString(1, e.blocker().toString());
                 p.execute();
             }
-            try (PreparedStatement p = c.prepareStatement("SELECT connections.remove(?, ?)")) {
+            // jeder Status (auch offene Anfragen), ohne Abkühlzeit; RLS erlaubt nur Zeilen des Blockers
+            try (PreparedStatement p = c.prepareStatement("DELETE FROM connections.connections "
+                    + "WHERE a_id = least(?::uuid, ?::uuid) AND b_id = greatest(?::uuid, ?::uuid)")) {
                 p.setObject(1, e.blocker());
                 p.setObject(2, e.blocked());
-                p.execute();
+                p.setObject(3, e.blocker());
+                p.setObject(4, e.blocked());
+                p.executeUpdate();
             } finally {
                 try (PreparedStatement p = c.prepareStatement("SELECT set_config('app.user_id', '', true)")) {
                     p.execute();
@@ -201,12 +212,17 @@ public final class ConnectionsModule implements Module {
         if ("blocked".equals(out.result())) {
             throw new ApiError(404, "connections.not_found");   // verrät die Blockierung nicht
         }
-        if (out.created()) {
-            ctx.wsHub().publish("user:" + other, "connections.request", Map.of("from", me.toString()));
-        }
-        if (out.matched()) {
-            ctx.wsHub().publish("user:" + other, "connections.match", Map.of("with", me.toString()));
-            ctx.wsHub().publish("user:" + me, "connections.match", Map.of("with", other.toString()));
+        // Nach dem Commit: ein Fehler beim Benachrichtigen darf die erfolgreiche Anfrage nicht zum Fehler machen.
+        try {
+            if (out.created()) {
+                ctx.wsHub().publish("user:" + other, "connections.request", Map.of("from", me.toString()));
+            }
+            if (out.matched()) {
+                ctx.wsHub().publish("user:" + other, "connections.match", Map.of("with", me.toString()));
+                ctx.wsHub().publish("user:" + me, "connections.match", Map.of("with", other.toString()));
+            }
+        } catch (RuntimeException e) {
+            LOG.warn("connections: WebSocket-Hinweis fehlgeschlagen ({})", e.getClass().getSimpleName());
         }
         c.redirect("/connections", io.javalin.http.HttpStatus.SEE_OTHER);
     }
@@ -238,34 +254,18 @@ public final class ConnectionsModule implements Module {
     private static void deletePending(ModuleContext ctx, Context c, boolean mine) {
         UUID me = Http.requirePrincipal(c).userId();
         UUID other = target(c, me);
-        UUID requester = mine ? me : other;
-        int deleted = ctx.db().tx(me, conn -> {
-            lockPair(conn, me, other);   // nicht zwischen Prüfung und INSERT eines parallelen accept
-            int n;
-            try (PreparedStatement p = conn.prepareStatement(
-                    "DELETE FROM connections.connections WHERE a_id = least(?::uuid, ?::uuid) "
-                            + "AND b_id = greatest(?::uuid, ?::uuid) AND status = 'pending' AND requested_by = ?")) {
+        boolean done = ctx.db().tx(me, conn -> {
+            try (PreparedStatement p = conn.prepareStatement(mine ? "SELECT connections.withdraw(?, ?)"
+                    : "SELECT connections.decline(?, ?)")) {
                 p.setObject(1, me);
                 p.setObject(2, other);
-                p.setObject(3, me);
-                p.setObject(4, other);
-                p.setObject(5, requester);
-                n = p.executeUpdate();
-            }
-            if (n > 0) {
-                // Abkühlzeit gegen Anfrage-Spam: nach Ablehnen 7 Tage (Anfragender an mich), nach Zurückziehen 24 h
-                try (PreparedStatement p = conn.prepareStatement(
-                        "INSERT INTO connections.cooldowns (from_id, to_id, until) VALUES (?, ?, now() + ?::interval) "
-                                + "ON CONFLICT (from_id, to_id) DO UPDATE SET until = excluded.until")) {
-                    p.setObject(1, requester);
-                    p.setObject(2, mine ? other : me);
-                    p.setString(3, mine ? "24 hours" : "7 days");
-                    p.executeUpdate();
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    return rs.getBoolean(1);
                 }
             }
-            return n;
         });
-        if (deleted == 0) {
+        if (!done) {
             throw new ApiError(404, "connections.not_found");
         }
         c.redirect("/connections", io.javalin.http.HttpStatus.SEE_OTHER);

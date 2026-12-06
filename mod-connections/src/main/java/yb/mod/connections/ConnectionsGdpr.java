@@ -44,6 +44,23 @@ final class ConnectionsGdpr implements GdprHook {
                 }
             }
         }
+        ArrayNode cool = out.putArray("cooldowns");
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT CASE WHEN from_id = ? THEN to_id ELSE from_id END, from_id = ?, until "
+                        + "FROM connections.cooldowns WHERE from_id = ? OR to_id = ? ORDER BY until, from_id, to_id")) {
+            p.setObject(1, user);
+            p.setObject(2, user);
+            p.setObject(3, user);
+            p.setObject(4, user);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    ObjectNode r = cool.addObject();
+                    r.put("other_id", rs.getObject(1, UUID.class).toString());
+                    r.put("i_am_requester", rs.getBoolean(2));
+                    r.put("until", rs.getObject(3, OffsetDateTime.class).toString());
+                }
+            }
+        }
         return out;
     }
 
@@ -55,11 +72,9 @@ final class ConnectionsGdpr implements GdprHook {
             p.setObject(2, user);
             p.executeUpdate();
         }
-        try (PreparedStatement p = c.prepareStatement(
-                "DELETE FROM connections.cooldowns WHERE from_id = ? OR to_id = ?")) {
+        try (PreparedStatement p = c.prepareStatement("SELECT connections.forget(?)")) {
             p.setObject(1, user);
-            p.setObject(2, user);
-            p.executeUpdate();
+            p.execute();
         }
     }
 }

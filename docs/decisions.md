@@ -488,3 +488,10 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Limit unter Lock pro User.** `request` nimmt nach dem Lock des Paares einen Lock pro Anfragendem, sonst konnten parallele Anfragen an verschiedene Ziele die 200 überschreiten. Reihenfolge immer Paar, dann User (kein Zyklus).
 
 **Abkühlzeit gegen Spam (über den Handoff hinaus).** Wer abgelehnt wird, kann die Person nicht sofort wieder anfragen (7 Tage), wer zurückzieht, 24 h nicht (sonst Anfrage-Spam per Zurückziehen und Neu-Anfragen mit ständigem Hinweis per WebSocket). Prüfung im Port (`YB024`), nur für neue Anfragen. Aufräumen beim nächsten Versuch desselben Paares und beim DSGVO-Löschen, kein Job (die Tabelle wächst höchstens um die Zahl abgelehnter Paare).
+
+## 2026-12-06 — connections: Code-Review
+**Abkühlzeit nur über DEFINER-Funktionen.** `decline` und `withdraw` löschen die offene Anfrage und schreiben die Abkühlzeit in einem Schritt unter dem Lock des Paares. Die Rolle `connections` kann `cooldowns` nur lesen, also weder fälschen noch löschen, auch nicht mit einer Injection. `remove` löscht nur angenommene Verbindungen, sonst wäre `POST /remove` auf eine offene Anfrage ein Weg an der Abkühlzeit vorbei. Das Block-Abo löscht jeden Status direkt (RLS, nur Zeilen des Blockers), ohne Abkühlzeit.
+
+**DSGVO-Löschen über `forget(user)`** statt DELETE-Recht mit RLS: gleiche Prüfung wie bei den anderen internen Funktionen (User der tx), und die Rolle bleibt ohne Schreibrecht auf `cooldowns`. Abgelaufene Zeilen räumt außerdem der tägliche Job `connections.purge_cooldowns`.
+
+**Eine Abkühlzeit verrät dem Anfragenden die Ablehnung** (429 `connections.cooldown` statt Anfrage). Akzeptiert: dass die Anfrage verschwunden ist, deutet es ohnehin an, und der Anfragende erfährt nichts über Blockierungen (die bleiben 404).
