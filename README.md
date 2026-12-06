@@ -19,7 +19,7 @@ Java-Neubau von YourBrand: ein schlanker Kernel, der pro Mandant in einer eigene
 | `auth` | Registrierung, Mail-Bestätigung, Login, Geräte, Sessions, Passwort-Reset, Konto-Seite (Export, Löschen), Admin-Rolle | [`mod-auth/`](mod-auth/) | [AGENTS.md → Modul auth](AGENTS.md#modul-auth) |
 | `security` | Blockieren, Wortfilter, Meldungen, Fälle, Strikes, Sperren, Admin-Warteschlange | [`mod-security/`](mod-security/) | [AGENTS.md → Modul security](AGENTS.md#modul-security) |
 | `media` | Fotos, Audio, Video: Upload mit Magic Bytes, Budget, Transkodierung (WebP, VP9/Opus ohne Metadaten), Auslieferung mit Range, stündliches Aufräumen, DSGVO | [`mod-media/`](mod-media/) | [AGENTS.md → Modul media](AGENTS.md#modul-media) |
-| `profile` | Profile: Texte, Interessen, sensible Angaben mit RLS (Geburtsdatum, Standort, verschlüsselte Art.-9-Felder `art9_orientation`, `art9_religion`, `art9_health`), Ports card, nearby, interests_of | [`mod-profile/`](mod-profile/) | [AGENTS.md → Modul profile](AGENTS.md#modul-profile) |
+| `profile` | Profile: Texte, Interessen, sensible Angaben mit RLS (Geburtsdatum, Standort, verschlüsselte Art.-9-Felder `art9_orientation`, `art9_religion`, `art9_health`), Seiten `/profile/edit` und `/u/{id}`, Ports card, nearby, interests_of, distance_between | [`mod-profile/`](mod-profile/) | [AGENTS.md → Modul profile](AGENTS.md#modul-profile) |
 | `app` | nur `Main`: Config laden, Kernel starten, baut `app.jar` | [`Main.java`](app/src/main/java/yb/app/Main.java) | – |
 
 Aktiv ist ein Modul, wenn es in `modules` der `tenant.json` steht.

@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-06 — feat(profile): Seiten
+**Was:** `/profile/edit` (Texte, Geburtsdatum, Standort, Art. 9, Interessen, Medien) mit POST-Routen, `/u/{userId}` (nur über `card`, eine 404 für alles Unsichtbare, Entfernung über den neuen Port `distance_between`, Blockieren und Melden), `002.sql` (`audio_id`, `video_id`, `distance_between`), `setMedia` prüft die Art per `media.file_info`, `static/profile/{geo,upload}.js` und `profile.css`, Texte de/en. media: `GET /media/budget`. Tests `ProfilePagesTest` (12) und ein Test in `MediaUploadTest`.
+**Nicht gebaut:** Retro-Profilseite, Matching-Score, Geocodierung, Auswahl der Report-Kategorie, Redirect mit Fehlermeldung im Formular (ein 400 zeigt die allgemeine Fehlerseite), Zuschneiden von Fotos.
+
 ## 2026-12-06 — feat(profile): Schema, nearby, card, DSGVO
 **Was:** Neues Modul `mod-profile` (`001.sql`: `profiles`, `sensitive` mit RLS und Triggern, `interests` mit 40 Einträgen, `user_interests`; Ports `card`, `nearby` (gerasterte Positionen, 5-km-Stufen), `interests_of`), `Profiles` (Schreib-API mit Prüfungen), `ProfileGdpr` (Export, Anonymisieren), Texte de/en. Art.-9-Felder verschlüsselt (AAD pro Feld und User). legal: `002.sql` und Import für `art9_orientation|religion|health` (optional), neuer Port `legal.record_own_consent(text[])`, Platzhalter in `tenants/dev/legal`, Seiten `/legal/art9_*`. `profile` ist in `tenants/dev` aktiv.
 **Review-Fixes:** Raster gegen Trilateration, Standort-Limit als Trigger, kein `DELETE` für die Rolle `profile` (DSGVO anonymisiert), Viewer-Prüfung und Sperren in den Ports, 18+ per Trigger und in `card`, Radius mindestens 5, `record_own_consent` statt `record_consent`, Verschlüsselung der Art.-9-Felder.

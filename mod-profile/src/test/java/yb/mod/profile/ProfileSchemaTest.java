@@ -86,7 +86,7 @@ class ProfileSchemaTest extends PostgresTest {
         module = new ProfileModule();
         probe = new Probe();
         kernel = TestKernel.start(tenant("dev", List.of("auth", "media", "legal", "profile", "probe")), secrets(),
-                crypto(), null, List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), module, probe));
+                crypto(), null, List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), new StubSecurity(), module, probe));
         profiles = module.profiles();
     }
 

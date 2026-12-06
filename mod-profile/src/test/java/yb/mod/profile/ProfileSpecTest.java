@@ -77,7 +77,7 @@ class ProfileSpecTest extends PostgresTest {
         profile = new ProfileModule();
         TenantConfig t = tenant("dev", List.of("auth", "media", "legal", "profile", "probe"));
         kernel = TestKernel.start(t, secrets(), crypto(), null,
-                List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), profile, probe));
+                List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), new StubSecurity(), profile, probe));
         profiles = profile.profiles();
         assertNotNull(profiles);
     }

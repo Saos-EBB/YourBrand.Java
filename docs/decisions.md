@@ -1,5 +1,20 @@
 # Entscheidungen
 
+## 2026-12-06 — profile Seiten: eine 404, Entfernung als Port, Medien nur freigegeben
+**Eine einzige 404 für alles Unsichtbare.** `/u/{id}` antwortet für unbekannt, nicht veröffentlicht, minderjährig, gelöscht, gesperrt, blockiert und für Nicht-UUIDs gleich (`profile.not_found`, gleiche Seite). Sonst ließe sich über die Antwort erkennen, wer blockiert hat oder gesperrt ist. Das eigene unveröffentlichte Profil ist dort auch 404 (die Bearbeitungsseite zeigt es).
+
+**Entfernung über `profile.distance_between(viewer, other)`, nicht über `nearby`.** `nearby` liefert Listen bis 500 Zeilen, für eine Profilseite wäre das Missbrauch als Orakel für beliebige Ziele. Der Port prüft `p_viewer = kernel.current_user_id()` (sonst NULL), beide Profile sichtbar und mit Standort, und gibt dieselbe 5-km-Stufe auf dem Raster. Für Ziele ohne Standort oder unsichtbare Ziele ist die Antwort NULL, die Seite zeigt dann nichts. Restrisiko wie bei `nearby`: Wer viele Profilseiten abfragt und den eigenen Standort verschiebt (alle 10 Minuten), lernt Zellen, nicht Punkte.
+
+**Medien eines Profils nur bei `approved` und passender Art.** Die Seite fragt `media.file_info` je Datei, ein Profil kann also keine `pending` oder abgelehnte Datei anderen zeigen, und eine Datei der falschen Art (Audio als Foto) wird nie ausgespielt. `setMedia` prüft Art und Besitz schon beim Speichern. Der Besitzer sieht seine Dateien mit Status. `file_info` liefert `owner_id` für jede Id: profile gibt sie nie aus.
+
+**Fremde Profile nur über `card`.** Bio und Texte kommen per JOIN `card` + `profiles`: Veröffentlicht, 18+, nicht gelöscht und nicht gesperrt gelten dort an einer Stelle. Dafür bekommt die Rolle `profile` `SELECT` auf die eigene View.
+
+**Art.-9-Werte nur auf der eigenen Seite.** Die öffentliche Seite hat kein Feld dafür. Die eigene Seite zeigt den entschlüsselten Wert (no-store) und den Standort nur als "gespeichert". Kein Prefill der Koordinaten, weil nichts davon zurück in Formulare oder Logs wandern soll.
+
+**Report-Kategorie fest `spam`.** security kennt die Kategorien aus der Config, profile fragt sie nicht ab. Der Default `spam` existiert immer. Mandanten mit eigenen Kategorien brauchen später eine Auswahl (offen).
+
+**Media-Budget als JSON-Route statt Template-Daten.** Die Seite braucht das Restbudget, profile darf media-Tabellen nicht lesen. `GET /media/budget` liefert nur die eigenen Summen. `upload.js` füllt `data-budget` damit.
+
 ## 2026-12-06 — profile Schema, Ports, Art. 9
 **Trilateration: `nearby` rechnet mit gerasterten Positionen (Viewer und Ziel).** Beide Standorte werden auf den Mittelpunkt einer Zelle gelegt (0,05 Grad Breite, 0,05/cos(Breite) Grad Länge, rund 5,6 km, `profile.snap`), erst darauf kommen die 5-km-Stufen. Ohne Raster ließe sich ein Ziel, dessen Stufe bekannt ist, durch Verschieben des eigenen Standorts (alle 10 Minuten) immer genauer eingrenzen. Mit Raster bleibt jede Position innerhalb einer Zelle gleich (Test `nearbyDistanceDoesNotRefineBelowCellSize`). **Restrisiko:** Die Zelle des Ziels (rund 5 km) ist lernbar, und über mehrere Zellgrenzen lässt sich die Zelle erkennen. Das ist gewollt: Grob soll der Ort sichtbar sein.
 
