@@ -4,6 +4,7 @@ import io.javalin.http.HandlerType;
 import yb.kernel.http.Access;
 import yb.kernel.http.RouteClass;
 import yb.kernel.jobs.OneTimeJob;
+import yb.kernel.jobs.RecurringJob;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
 import yb.kernel.module.ModuleException;
@@ -11,6 +12,7 @@ import yb.ports.security.MediaReviewed;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Objects;
 import java.util.Set;
 
@@ -27,6 +29,8 @@ public final class MediaModule implements Module {
 
     private final Proc.ProcFactory procs;
 
+    private volatile MediaCleanup cleanup;
+
     public MediaModule() {
         this.transcoder = null;
         this.procs = cfg -> new Proc(cfg.processTimeoutSeconds(), cfg.maxParallelTranscodes());
@@ -42,6 +46,15 @@ public final class MediaModule implements Module {
     public MediaModule(Transcoder transcoder) {
         this.transcoder = Objects.requireNonNull(transcoder, "transcoder");
         this.procs = null;
+    }
+
+    /** Für Tests: ein Lauf von {@code media.cleanup} sofort. */
+    void cleanup() {
+        MediaCleanup c = cleanup;
+        if (c == null) {
+            throw new IllegalStateException("media nicht gestartet");
+        }
+        c.run();
     }
 
     @Override
@@ -76,8 +89,9 @@ public final class MediaModule implements Module {
         // Ohne storage soll der Start scheitern, nicht der erste Upload.
         ctx.storage();
 
-        MediaUploads uploads = new MediaUploads(ctx, cfg);
-        MediaServing serving = new MediaServing(ctx);
+        MediaJournal journal = new MediaJournal(ctx.db());
+        MediaUploads uploads = new MediaUploads(ctx, cfg, journal);
+        MediaServing serving = new MediaServing(ctx, journal);
 
         boolean dev = "dev".equals(ctx.tenant().slug());
         if (cfg.autoApprove() && !dev) {
@@ -89,7 +103,7 @@ public final class MediaModule implements Module {
         }
         Transcoder tc = transcoder;
         if (tc == null) {
-            MediaTranscoder real = new MediaTranscoder(ctx, cfg, procs.create(cfg));
+            MediaTranscoder real = new MediaTranscoder(ctx, cfg, procs.create(cfg), journal);
             real.checkTools();
             tc = real;
         }
@@ -104,6 +118,10 @@ public final class MediaModule implements Module {
         // Nur security darf MediaReviewed auslösen (Review-Regel, siehe AGENTS.md).
         ctx.events().on(MediaReviewed.class, new MediaReviews(ctx.storage())::handle);
         ctx.gdpr(new MediaGdpr(ctx.storage()));
+        MediaCleanup cl = new MediaCleanup(ctx, journal);
+        cleanup = cl;
+        // Ohne tx: Storage-I/O hält keine Verbindung, jeder Schritt öffnet kurze txs selbst.
+        ctx.job(RecurringJob.everyWithoutTx("media.cleanup", Duration.ofHours(1), c -> cl.run()));
 
         ctx.upload("/media/upload", RouteClass.HEAVY, Access.USER, cfg.maxUploadBytes(), uploads::upload);
         ctx.route(HandlerType.GET, "/media/{id}", RouteClass.NORMAL, Access.USER, serving::serve);

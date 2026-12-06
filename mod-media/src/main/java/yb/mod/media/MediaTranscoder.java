@@ -76,7 +76,10 @@ final class MediaTranscoder implements Transcoder {
     private final yb.kernel.db.ModuleDb db;
     private final boolean securityActive;
 
-    MediaTranscoder(ModuleContext ctx, MediaConfig cfg, Proc proc) {
+    private final MediaJournal journal;
+
+    MediaTranscoder(ModuleContext ctx, MediaConfig cfg, Proc proc, MediaJournal journal) {
+        this.journal = journal;
         this.ctx = ctx;
         this.cfg = cfg;
         this.db = ctx.db();
@@ -140,6 +143,7 @@ final class MediaTranscoder implements Transcoder {
             // Pro Lauf ein eigener Schlüssel: Ein paralleler Lauf löscht nie die fertige Datei eines anderen.
             String finalKey = "media/" + row.owner() + "/" + row.id() + "-" + UUID.randomUUID() + "." + r.ext();
             // Ohne Lock und ohne Verbindung: erst die Datei, dann die kurze tx.
+            journal.add(finalKey);
             try (InputStream in = Files.newInputStream(r.file())) {
                 ctx.storage().put(finalKey, in, r.bytes(), r.mime());
             } catch (IOException e) {
@@ -513,6 +517,9 @@ final class MediaTranscoder implements Transcoder {
         if (updated != 1) {
             return new Object[]{Outcome.GONE, null};
         }
+        // Die fertige Datei steht jetzt in files, das Original ist ab hier eine Waise, bis es gelöscht ist.
+        MediaJournal.removeIn(c, finalKey);
+        MediaJournal.addIn(c, row.key());
         if (needsCase) {
             createCase(c, row);
         }
@@ -575,7 +582,8 @@ final class MediaTranscoder implements Transcoder {
     private boolean setRejected(Connection c, Row row) throws SQLException {
         int n;
         try (PreparedStatement p = c.prepareStatement(
-                "UPDATE media.files SET status = 'rejected' WHERE id = ? AND status = 'pending' AND storage_key = ?")) {
+                "UPDATE media.files SET status = 'rejected', storage_key = NULL WHERE id = ? AND status = 'pending' "
+                        + "AND storage_key = ?")) {
             p.setObject(1, row.id());
             p.setString(2, row.key());
             n = p.executeUpdate();
@@ -583,6 +591,8 @@ final class MediaTranscoder implements Transcoder {
         if (n != 1) {
             return false;
         }
+        // Eine abgelehnte Zeile hält nie einen Schlüssel: Der alte geht ins Journal, gelöscht wird nach dem Commit.
+        MediaJournal.addIn(c, row.key());
         ctx.events().later(new MediaProcessed(row.id(), row.owner(), false));
         return true;
     }
@@ -602,6 +612,7 @@ final class MediaTranscoder implements Transcoder {
     private void safeDelete(String key) {
         try {
             ctx.storage().delete(key);
+            journal.remove(key);
         } catch (RuntimeException e) {
             LOG.warn("media: Datei {} nach Fehler nicht gelöscht ({})", key, e.getClass().getSimpleName());
         }

@@ -27,10 +27,12 @@ final class MediaUploads {
 
     private final ModuleContext ctx;
     private final MediaConfig cfg;
+    private final MediaJournal journal;
 
-    MediaUploads(ModuleContext ctx, MediaConfig cfg) {
+    MediaUploads(ModuleContext ctx, MediaConfig cfg, MediaJournal journal) {
         this.ctx = ctx;
         this.cfg = cfg;
+        this.journal = journal;
     }
 
     void upload(Context c, InputStream body) throws Exception {
@@ -58,6 +60,8 @@ final class MediaUploads {
         String key = "media/tmp/" + id;
         // Erst speichern, dann reservieren: Die Reservierung hält den Advisory Lock und soll nicht auf einen
         // langsamen Client warten. Scheitert sie, räumt das finally die Datei wieder weg.
+        // Journal vor dem put: Jede Datei steht in files oder im Journal (media.cleanup räumt Waisen).
+        journal.add(key);
         ctx.storage().put(key, new SequenceInputStream(new ByteArrayInputStream(head), body), size, mime);
         boolean reserved = false;
         try {
@@ -80,6 +84,7 @@ final class MediaUploads {
                     }
                 }
                 if ("ok".equals(r)) {
+                    MediaJournal.removeIn(conn, key);
                     ctx.jobs().schedule("media.transcode", id.toString(), new Transcode(id), Instant.now());
                 }
                 return r;
@@ -90,6 +95,7 @@ final class MediaUploads {
             if (!reserved) {
                 try {
                     ctx.storage().delete(key);
+                    journal.remove(key);
                 } catch (RuntimeException e) {
                     // Die eigentliche Ausnahme zählt, die Datei bleibt als Waise in media/tmp.
                     LOG.warn("media: tmp-Datei {} nach Fehler nicht gelöscht ({})", id, e.getClass().getSimpleName());

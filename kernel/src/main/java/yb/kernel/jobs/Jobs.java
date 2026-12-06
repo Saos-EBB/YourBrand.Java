@@ -120,10 +120,20 @@ public final class Jobs {
         List<RecurringTask<Void>> startTasks = new ArrayList<>();
         for (Recurring r : recurring.values()) {
             RecurringTask<Void> task = Tasks.recurring(r.job().name(), schedule(r.job()))
-                    .execute((instance, ctx) -> inTx(db, r.module(), c -> {
-                        r.job().handler().run(c);
-                        return null;
-                    }));
+                    .execute((instance, ctx) -> {
+                        if (r.job().withoutTx()) {
+                            try {
+                                r.job().handler().run(null);
+                            } catch (SQLException e) {
+                                throw new DbException("Job " + r.job().name() + " fehlgeschlagen: " + e.getMessage(), e);
+                            }
+                            return;
+                        }
+                        inTx(db, r.module(), c -> {
+                            r.job().handler().run(c);
+                            return null;
+                        });
+                    });
             startTasks.add(task); // startTasks() trägt sie selbst als bekannte Tasks ein
         }
         scheduler = Scheduler.create(db.kernelDataSource(), known)

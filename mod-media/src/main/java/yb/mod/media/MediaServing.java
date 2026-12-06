@@ -26,8 +26,11 @@ final class MediaServing {
 
     private final ModuleContext ctx;
 
-    MediaServing(ModuleContext ctx) {
+    private final MediaJournal journal;
+
+    MediaServing(ModuleContext ctx, MediaJournal journal) {
         this.ctx = ctx;
+        this.journal = journal;
     }
 
     void serve(Context c) throws Exception {
@@ -52,6 +55,9 @@ final class MediaServing {
         // Sonst 404, nie 403: Existenz bleibt geheim.
         boolean open = "approved".equals(row == null ? null : row.status()) && "profile".equals(row.purpose());
         if (row == null || (!open && !row.owner().equals(p.userId()) && !privileged(p))) {
+            throw new ApiError(404, "media.not_found");
+        }
+        if (row.key() == null) {
             throw new ApiError(404, "media.not_found");
         }
         if (row.expired()) {
@@ -101,23 +107,37 @@ final class MediaServing {
     void delete(Context c) {
         Principal p = yb.kernel.http.Http.requirePrincipal(c);
         UUID id = parseId(c.pathParam("id"));
-        String key = ctx.db().tx(p.userId(), conn -> {
+        String[] found = ctx.db().tx(p.userId(), conn -> {
             try (PreparedStatement s = conn.prepareStatement(
                     "DELETE FROM media.files WHERE id = ? AND owner_id = ? RETURNING storage_key")) {
                 s.setObject(1, id);
                 s.setObject(2, p.userId());
                 try (ResultSet rs = s.executeQuery()) {
-                    return rs.next() ? rs.getString(1) : null;
+                    if (!rs.next()) {
+                        return null;
+                    }
+                    String k = rs.getString(1);
+                    if (k != null) {
+                        MediaJournal.addIn(conn, k);
+                    }
+                    return new String[]{k};
                 }
             }
         });
-        if (key == null) {
+        if (found == null) {
             throw new ApiError(404, "media.not_found");
         }
+        String key = found[0];
+        if (key == null) {
+            // Abgelehnte Datei: die Datei ist schon weg, nur die Zeile war noch da.
+            c.status(204);
+            return;
+        }
         // Erst die Zeile (Commit), dann die Datei: Scheitert das Löschen, ist das Budget frei und eine Waise bleibt
-        // in media/tmp, die das Aufräumen (PR C) entfernt. Umgekehrt gäbe es eine Zeile ohne Datei.
+        // in media/tmp, die media.cleanup entfernt. Umgekehrt gäbe es eine Zeile ohne Datei.
         try {
             ctx.storage().delete(key);
+            journal.remove(key);
         } catch (RuntimeException e) {
             LOG.warn("media: Datei {} nach dem Löschen der Zeile nicht entfernt ({})", id, e.getClass().getSimpleName());
         }

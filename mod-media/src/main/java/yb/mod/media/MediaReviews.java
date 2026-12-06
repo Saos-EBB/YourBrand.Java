@@ -36,7 +36,9 @@ final class MediaReviews {
         }
         String key = null;
         try (PreparedStatement p = c.prepareStatement(
-                "UPDATE media.files SET status = 'rejected' WHERE id = ? AND status = 'pending' RETURNING storage_key")) {
+                "UPDATE media.files f SET status = 'rejected', storage_key = NULL "
+                        + "FROM (SELECT id, storage_key AS old_key FROM media.files WHERE id = ? FOR UPDATE) o "
+                        + "WHERE f.id = o.id AND f.status = 'pending' RETURNING o.old_key")) {
             p.setObject(1, e.fileId());
             try (ResultSet rs = p.executeQuery()) {
                 if (rs.next()) {
@@ -45,7 +47,15 @@ final class MediaReviews {
             }
         }
         if (key != null) {
-            storage.delete(key);
+            // Journal in derselben tx, Löschen danach: Scheitert es, bleibt der Eintrag und media.cleanup räumt auf.
+            MediaJournal.addIn(c, key);
+            try {
+                storage.delete(key);
+                MediaJournal.removeIn(c, key);
+            } catch (RuntimeException ex) {
+                org.slf4j.LoggerFactory.getLogger(MediaReviews.class)
+                        .warn("media: abgelehnte Datei {} nicht gelöscht ({})", e.fileId(), ex.getClass().getSimpleName());
+            }
         }
     }
 }
