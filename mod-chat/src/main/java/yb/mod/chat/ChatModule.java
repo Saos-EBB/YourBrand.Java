@@ -31,13 +31,13 @@ public final class ChatModule implements Module {
     }
 
     /**
-     * {@code media.share} gibt der Gegenseite Zugriff auf eine eigene Chat-Datei (nur chat darf es nennen, Review-Regel),
+     * {@code media.share} und {@code media.unshare} geben der Gegenseite Zugriff auf eine eigene Chat-Datei oder nehmen ihn zurück (nur chat darf sie nennen, Review-Regel),
      * {@code media.file_info} liefert die Art der Datei für die Anzeige. Die security-Einträge gelten nur mit aktivem security.
      */
     @Override
     public Set<String> dbUses() {
         return Set.of("connections.is_accepted(uuid, uuid)", "profile.card", "media.claim(uuid, uuid, text)",
-                "media.file_info(uuid)", "media.share(uuid, uuid)", "security.is_blocked(uuid, uuid)",
+                "media.file_info(uuid)", "media.share(uuid, uuid)", "media.unshare(uuid, uuid)", "security.is_blocked(uuid, uuid)",
                 "security.create_case(text, text, text, uuid, uuid, uuid, jsonb)");
     }
 
@@ -45,6 +45,7 @@ public final class ChatModule implements Module {
     public void start(ModuleContext ctx) {
         ChatConfig cfg = ChatConfig.parse(ctx.config());
         ChatRoutes routes = new ChatRoutes(ctx, cfg);
+        ctx.events().on(yb.ports.security.UserBlocked.class, (e, c) -> routes.onBlocked(c, e.blocker(), e.blocked()));
         ctx.gdpr(new ChatGdpr(ctx.crypto().fields()));
         ctx.nav("chat.nav", "/chat", Access.USER, 650);
 

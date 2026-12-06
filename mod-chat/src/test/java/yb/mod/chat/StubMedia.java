@@ -15,7 +15,7 @@ public final class StubMedia implements Module {
 
     @Override
     public Set<String> dbPorts() {
-        return Set.of("media.claim(uuid, uuid, text)", "media.file_info(uuid)", "media.share(uuid, uuid)");
+        return Set.of("media.claim(uuid, uuid, text)", "media.file_info(uuid)", "media.share(uuid, uuid)", "media.unshare(uuid, uuid)");
     }
 
     @Override

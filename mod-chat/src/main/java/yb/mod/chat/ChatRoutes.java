@@ -20,6 +20,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -57,7 +58,8 @@ final class ChatRoutes {
         this.cfg = cfg;
         this.crypto = ctx.crypto().fields();
         this.security = ctx.tenant().isModuleActive("security");
-        this.filter = security ? ctx.optionalPort(ContentFilter.class).orElse(null) : null;
+        this.filter = security ? ctx.optionalPort(ContentFilter.class).orElseThrow(() -> new yb.kernel.module.ModuleException(
+                "chat: security ist aktiv, bietet aber keinen ContentFilter an")) : null;
     }
 
     static String aad(UUID messageId) {
@@ -102,7 +104,7 @@ final class ChatRoutes {
 
     /** Text prüfen: Zeilenenden vereinheitlichen, strip, Länge in Code Points, keine Steuerzeichen außer Zeilenumbruch. */
     private String clean(String raw, boolean emptyAllowed) {
-        String text = raw == null ? "" : raw.replace("\r\n", "\n").replace('\r', '\n').strip();
+        String text = raw == null ? "" : stripInvisible(raw.replace("\r\n", "\n").replace('\r', '\n')).strip();
         int len = text.codePointCount(0, text.length());
         if ((len == 0 && !emptyAllowed) || len > cfg.maxLength()) {
             throw new ApiError(400, "chat.invalid");
@@ -115,6 +117,24 @@ final class ChatRoutes {
             i += Character.charCount(cp);
         }
         return text;
+    }
+
+    /**
+     * Entfernt Bidi-Steuerzeichen (U+202A bis U+202E, U+2066 bis U+2069: Text rückwärts darstellen, Trojan Source) und
+     * Zero-Width-Zeichen (U+200B, U+200C, U+2060, U+FEFF, Soft Hyphen). U+200D (Zero Width Joiner) bleibt, ohne ihn
+     * zerfielen Emoji-Sequenzen; der Wortfilter entfernt ihn vor dem Vergleich selbst.
+     */
+    static String stripInvisible(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if ((ch >= 0x202A && ch <= 0x202E) || (ch >= 0x2066 && ch <= 0x2069) || ch == 0x200B || ch == 0x200C
+                    || ch == 0x2060 || ch == 0xFEFF || ch == 0x00AD) {
+                continue;
+            }
+            b.append(ch);
+        }
+        return b.toString();
     }
 
     private void rateLimit(UUID me) {
@@ -304,6 +324,9 @@ final class ChatRoutes {
         if (!m.sender().equals(me) || m.deleted()) {
             throw new ApiError(403, "chat.forbidden");
         }
+        if (Uuid7.instant(id).plus(Duration.ofMinutes(cfg.editMinutes())).isBefore(Instant.now())) {
+            throw new ApiError(403, "chat.edit_expired");
+        }
         if (!ctx.db().tx(me, conn -> connected(conn, me, m.other()))) {
             throw new ApiError(403, "chat.not_connected");
         }
@@ -368,13 +391,31 @@ final class ChatRoutes {
             throw new ApiError(403, "chat.forbidden");
         }
         boolean changed = ctx.db().tx(me, conn -> {
+            UUID file = null;
+            try (PreparedStatement p = conn.prepareStatement(
+                    "SELECT media_id FROM chat.messages WHERE id = ? AND sender_id = ? AND deleted_at IS NULL FOR UPDATE")) {
+                p.setObject(1, id);
+                p.setObject(2, me);
+                try (ResultSet rs = p.executeQuery()) {
+                    if (!rs.next()) {
+                        return false;
+                    }
+                    file = rs.getObject(1, UUID.class);
+                }
+            }
             try (PreparedStatement p = conn.prepareStatement(
                     "UPDATE chat.messages SET body_enc = NULL, media_id = NULL, deleted_at = now() "
                             + "WHERE id = ? AND sender_id = ? AND deleted_at IS NULL")) {
                 p.setObject(1, id);
                 p.setObject(2, me);
-                return p.executeUpdate() == 1;
+                if (p.executeUpdate() != 1) {
+                    return false;
+                }
             }
+            if (file != null) {
+                unshareIfUnused(conn, me, m.other(), file);
+            }
+            return true;
         });
         if (changed) {
             Map<String, Object> data = new LinkedHashMap<>();
@@ -384,6 +425,97 @@ final class ChatRoutes {
             publish(me, m.other(), "chat.message.deleted", data);
         }
         done(c, m.other(), id);
+    }
+
+    /** Nimmt die Freigabe zurück, wenn keine andere nicht gelöschte Nachricht von mir die Datei in dieser Unterhaltung nutzt. */
+    private static void unshareIfUnused(Connection conn, UUID me, UUID other, UUID file) throws SQLException {
+        try (PreparedStatement p = conn.prepareStatement(
+                "SELECT 1 FROM chat.messages WHERE media_id = ? AND sender_id = ? AND deleted_at IS NULL "
+                        + "AND a_id = least(?::uuid, ?::uuid) AND b_id = greatest(?::uuid, ?::uuid)")) {
+            p.setObject(1, file);
+            p.setObject(2, me);
+            p.setObject(3, me);
+            p.setObject(4, other);
+            p.setObject(5, me);
+            p.setObject(6, other);
+            try (ResultSet rs = p.executeQuery()) {
+                if (rs.next()) {
+                    return;
+                }
+            }
+        }
+        try (PreparedStatement p = conn.prepareStatement("SELECT media.unshare(?, ?)")) {
+            p.setObject(1, file);
+            p.setObject(2, other);
+            p.execute();
+        }
+    }
+
+    /**
+     * Nach einer Blockierung (später, ohne User in der tx): alle Dateien, die einer der beiden dem anderen freigegeben
+     * hat, wieder entziehen. Gegen security geprüft, ein gefälschtes Event entzieht nichts. Läuft jeweils unter dem
+     * Besitzer (media.unshare prüft ihn).
+     */
+    void onBlocked(Connection conn, UUID blocker, UUID blocked) throws SQLException {
+        if (!security || blocker == null || blocked == null || blocker.equals(blocked)) {
+            return;
+        }
+        try (PreparedStatement p = conn.prepareStatement("SELECT nullif(current_setting('app.user_id', true), '')")) {
+            try (ResultSet rs = p.executeQuery()) {
+                rs.next();
+                if (rs.getString(1) != null) {
+                    LOG.warn("chat: UserBlocked über emit wird nicht unterstützt, ignoriert");
+                    return;
+                }
+            }
+        }
+        try (PreparedStatement p = conn.prepareStatement("SELECT security.is_blocked(?, ?)")) {
+            p.setObject(1, blocker);
+            p.setObject(2, blocked);
+            try (ResultSet rs = p.executeQuery()) {
+                rs.next();
+                if (!rs.getBoolean(1)) {
+                    return;
+                }
+            }
+        }
+        try {
+            unshareAll(conn, blocker, blocked);
+            unshareAll(conn, blocked, blocker);
+        } finally {
+            try (PreparedStatement p = conn.prepareStatement("SELECT set_config('app.user_id', '', true)")) {
+                p.execute();
+            }
+        }
+    }
+
+    private static void unshareAll(Connection conn, UUID owner, UUID viewer) throws SQLException {
+        try (PreparedStatement p = conn.prepareStatement("SELECT set_config('app.user_id', ?, true)")) {
+            p.setString(1, owner.toString());
+            p.execute();
+        }
+        List<UUID> files = new ArrayList<>();
+        try (PreparedStatement p = conn.prepareStatement(
+                "SELECT DISTINCT media_id FROM chat.messages WHERE sender_id = ? AND media_id IS NOT NULL "
+                        + "AND a_id = least(?::uuid, ?::uuid) AND b_id = greatest(?::uuid, ?::uuid)")) {
+            p.setObject(1, owner);
+            p.setObject(2, owner);
+            p.setObject(3, viewer);
+            p.setObject(4, owner);
+            p.setObject(5, viewer);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    files.add(rs.getObject(1, UUID.class));
+                }
+            }
+        }
+        for (UUID f : files) {
+            try (PreparedStatement p = conn.prepareStatement("SELECT media.unshare(?, ?)")) {
+                p.setObject(1, f);
+                p.setObject(2, viewer);
+                p.execute();
+            }
+        }
     }
 
     // ---------------------------------------------------------------- Seiten

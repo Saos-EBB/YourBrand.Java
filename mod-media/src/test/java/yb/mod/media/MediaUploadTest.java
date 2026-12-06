@@ -829,4 +829,45 @@ class MediaUploadTest extends PostgresTest {
         assertEquals("0", one("SELECT count(*) FROM media.shares"));
         assertEquals("1", one("SELECT count(*) FROM media.files"), "Datei des Besitzers bleibt");
     }
+
+    private boolean unshare(UUID owner, String file, UUID viewer) throws Exception {
+        try (Connection c = superuser()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement p = c.prepareStatement("SELECT set_config('app.user_id', ?, true)")) {
+                p.setString(1, owner == null ? "" : owner.toString());
+                p.execute();
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT media.unshare(?, ?)")) {
+                p.setObject(1, UUID.fromString(file));
+                p.setObject(2, viewer);
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    boolean r = rs.getBoolean(1);
+                    c.commit();
+                    return r;
+                }
+            }
+        }
+    }
+
+    @Test
+    void unshareOnlyByOwnerAndShareExpiryIsChecked() throws Exception {
+        start(null);
+        String chat = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        exec("UPDATE media.files SET status = 'approved' WHERE id = '" + chat + "'");
+        assertTrue(share(alice, chat, bob));
+        assertNotNull(one("SELECT expires_at::text FROM media.shares"), "Share erbt den Ablauf der Datei");
+        assertEquals(200, get(bob, chat, null).statusCode());
+        assertFalse(unshare(bob, chat, bob), "nicht der Besitzer");
+        assertFalse(unshare(null, chat, bob), "kein User in der tx");
+        assertEquals(200, get(bob, chat, null).statusCode());
+        assertTrue(unshare(alice, chat, bob));
+        assertFalse(unshare(alice, chat, bob), "zweites Mal nichts");
+        assertEquals(404, get(bob, chat, null).statusCode());
+        assertTrue(share(alice, chat, bob));
+        exec("UPDATE media.shares SET expires_at = now() - interval '1 minute'");
+        assertEquals(404, get(bob, chat, null).statusCode(), "Share abgelaufen");
+        assertTrue(share(alice, chat, bob), "erneutes Freigeben setzt den Ablauf neu");
+        assertEquals(200, get(bob, chat, null).statusCode());
+    }
 }

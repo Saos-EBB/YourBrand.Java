@@ -1,4 +1,4 @@
--- Test-Attrappe von media. Testtabellen: files(id, owner_id, kind, purpose, status, expires_at), shares(file_id, viewer_id); Ports claim, file_info, share
+-- Test-Attrappe von media. Testtabellen: files(id, owner_id, kind, purpose, status, expires_at), shares(file_id, viewer_id, expires_at); Ports claim, file_info, share, unshare
 CREATE TABLE files (
     id         uuid PRIMARY KEY DEFAULT uuidv7(),
     owner_id   uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
@@ -10,6 +10,7 @@ CREATE TABLE files (
 CREATE TABLE shares (
     file_id   uuid NOT NULL REFERENCES files (id) ON DELETE CASCADE,
     viewer_id uuid NOT NULL,
+    expires_at timestamptz,
     PRIMARY KEY (file_id, viewer_id)
 );
 
@@ -36,11 +37,24 @@ RETURNS boolean
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, media, pg_temp
 AS $$
     WITH ok AS (
-        SELECT f.id FROM media.files f
+        SELECT f.id, f.expires_at AS exp FROM media.files f
         WHERE f.id = p_file AND f.owner_id = kernel.current_user_id() AND f.purpose = 'chat' AND f.status = 'approved'
           AND (f.expires_at IS NULL OR f.expires_at > now())),
     ins AS (
-        INSERT INTO media.shares (file_id, viewer_id) SELECT id, p_viewer FROM ok ON CONFLICT DO NOTHING RETURNING 1)
+        INSERT INTO media.shares (file_id, viewer_id, expires_at) SELECT id, p_viewer, exp FROM ok
+        ON CONFLICT (file_id, viewer_id) DO UPDATE SET expires_at = excluded.expires_at RETURNING 1)
     SELECT EXISTS (SELECT 1 FROM ok)
 $$;
 REVOKE EXECUTE ON FUNCTION share(uuid, uuid) FROM PUBLIC;
+
+CREATE FUNCTION unshare(p_file uuid, p_viewer uuid)
+RETURNS boolean
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, media, pg_temp
+AS $$
+    WITH d AS (
+        DELETE FROM media.shares s USING media.files f
+        WHERE s.file_id = p_file AND s.viewer_id = p_viewer AND f.id = s.file_id AND f.owner_id = kernel.current_user_id()
+        RETURNING 1)
+    SELECT EXISTS (SELECT 1 FROM d)
+$$;
+REVOKE EXECUTE ON FUNCTION unshare(uuid, uuid) FROM PUBLIC;

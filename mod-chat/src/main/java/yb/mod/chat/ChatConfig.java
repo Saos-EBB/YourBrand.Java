@@ -6,10 +6,10 @@ import yb.kernel.module.ModuleException;
 import java.util.Iterator;
 import java.util.Set;
 
-/** Config-Block {@code config.chat}: {@code maxLength} (Code Points) und {@code ratePerMinute}. Alles optional. */
-record ChatConfig(int maxLength, int ratePerMinute) {
+/** Config-Block {@code config.chat}: {@code maxLength} (Code Points), {@code ratePerMinute} und {@code editMinutes} (Frist zum Bearbeiten). Alles optional. */
+record ChatConfig(int maxLength, int ratePerMinute, int editMinutes) {
 
-    private static final Set<String> KEYS = Set.of("maxLength", "ratePerMinute");
+    private static final Set<String> KEYS = Set.of("maxLength", "ratePerMinute", "editMinutes");
 
     static ChatConfig parse(JsonNode cfg) {
         if (cfg != null && !cfg.isNull() && !cfg.isMissingNode()) {
@@ -23,7 +23,8 @@ record ChatConfig(int maxLength, int ratePerMinute) {
                 }
             }
         }
-        return new ChatConfig(number(cfg, "maxLength", 2000), number(cfg, "ratePerMinute", 30));
+        return new ChatConfig(number(cfg, "maxLength", 2000), number(cfg, "ratePerMinute", 30),
+                number(cfg, "editMinutes", 15));
     }
 
     private static int number(JsonNode cfg, String key, int def) {

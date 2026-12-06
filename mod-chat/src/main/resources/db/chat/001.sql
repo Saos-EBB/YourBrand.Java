@@ -41,9 +41,9 @@ CREATE TABLE settings (
     online        boolean NOT NULL DEFAULT true
 );
 
--- Rechte: so wenig wie möglich. Geändert werden nur Lesemarken, Text, Bild und Löschmarke einer Nachricht.
+-- Rechte: so wenig wie möglich. Geändert werden nur Text, Bild und Löschmarke einer Nachricht.
 GRANT SELECT, INSERT ON conversations TO chat;
-GRANT UPDATE (a_read_upto, b_read_upto) ON conversations TO chat;
+-- Lesemarken ändert nur mark_read (unten), die Rolle hat kein UPDATE auf conversations.
 GRANT SELECT, INSERT ON messages TO chat;
 GRANT UPDATE (body_enc, media_id, edited_at, deleted_at) ON messages TO chat;
 GRANT SELECT, INSERT, DELETE ON hidden TO chat;
@@ -55,8 +55,6 @@ CREATE POLICY conversations_select ON conversations FOR SELECT TO chat
     USING (kernel.current_user_id() IN (a_id, b_id));
 CREATE POLICY conversations_insert ON conversations FOR INSERT TO chat
     WITH CHECK (kernel.current_user_id() IN (a_id, b_id));
-CREATE POLICY conversations_update ON conversations FOR UPDATE TO chat
-    USING (kernel.current_user_id() IN (a_id, b_id)) WITH CHECK (kernel.current_user_id() IN (a_id, b_id));
 
 ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
 CREATE POLICY messages_select ON messages FOR SELECT TO chat
@@ -79,3 +77,40 @@ CREATE POLICY settings_insert ON settings FOR INSERT TO chat WITH CHECK (user_id
 CREATE POLICY settings_update ON settings FOR UPDATE TO chat
     USING (user_id = kernel.current_user_id()) WITH CHECK (user_id = kernel.current_user_id());
 CREATE POLICY settings_delete ON settings FOR DELETE TO chat USING (user_id = kernel.current_user_id());
+
+-- media_id darf nur auf NULL gesetzt werden (Löschen für alle, DSGVO). Sonst könnte ein Fehler im Modul eine fremde
+-- Datei an eine Nachricht hängen und so an die Gegenseite freigeben (die Prüfung media.claim läge dann nicht davor).
+CREATE FUNCTION messages_media_only_null() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    IF NEW.media_id IS NOT NULL AND NEW.media_id IS DISTINCT FROM OLD.media_id THEN
+        RAISE EXCEPTION 'chat: media_id darf nur auf NULL gesetzt werden' USING ERRCODE = 'YB030';
+    END IF;
+    RETURN NEW;
+END
+$$;
+CREATE TRIGGER messages_media_only_null BEFORE UPDATE OF media_id ON messages
+    FOR EACH ROW EXECUTE FUNCTION messages_media_only_null();
+
+-- Lesemarke setzen: Spalte nach dem User der tx (a oder b), p_upto muss eine Nachricht dieser Unterhaltung sein, die
+-- Marke geht nie zurück. Intern (kein Port): nur die Rolle chat darf sie ausführen. Ergebnis: true, wenn gesetzt.
+CREATE FUNCTION mark_read(p_other uuid, p_upto uuid)
+RETURNS boolean
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, chat, pg_temp
+AS $$
+    WITH me AS (SELECT kernel.current_user_id() AS id),
+    upd AS (
+        UPDATE chat.conversations c SET
+            a_read_upto = CASE WHEN (SELECT id FROM me) = c.a_id AND (c.a_read_upto IS NULL OR c.a_read_upto < p_upto)
+                               THEN p_upto ELSE c.a_read_upto END,
+            b_read_upto = CASE WHEN (SELECT id FROM me) = c.b_id AND (c.b_read_upto IS NULL OR c.b_read_upto < p_upto)
+                               THEN p_upto ELSE c.b_read_upto END
+        WHERE (SELECT id FROM me) IS NOT NULL AND p_other IS NOT NULL AND p_other <> (SELECT id FROM me)
+          AND c.a_id = least((SELECT id FROM me), p_other) AND c.b_id = greatest((SELECT id FROM me), p_other)
+          AND EXISTS (SELECT 1 FROM chat.messages m WHERE m.id = p_upto AND m.a_id = c.a_id AND m.b_id = c.b_id)
+        RETURNING 1)
+    SELECT EXISTS (SELECT 1 FROM upd)
+$$;
+REVOKE EXECUTE ON FUNCTION mark_read(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION mark_read(uuid, uuid) TO chat;

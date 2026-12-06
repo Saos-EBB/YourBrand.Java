@@ -11,6 +11,8 @@ import yb.kernel.TestKernel;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.gdpr.DeleteOptions;
 import yb.kernel.module.Module;
+import yb.kernel.module.ModuleContext;
+import yb.ports.security.UserBlocked;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -69,19 +71,57 @@ class ChatTest extends PostgresTest {
         http.close();
     }
 
+    /** Löst UserBlocked per later aus (security ist nur eine Attrappe). */
+    private static final class Probe implements Module {
+        ModuleContext ctx;
+
+        @Override
+        public String name() {
+            return "probe";
+        }
+
+        @Override
+        public void start(ModuleContext c) {
+            this.ctx = c;
+        }
+    }
+
+    /** security ohne ContentFilter: der Start von chat muss scheitern. */
+    private static final class NoFilterSecurity implements Module {
+        @Override
+        public String name() {
+            return "security";
+        }
+
+        @Override
+        public Set<String> dbPorts() {
+            return Set.of("security.is_blocked(uuid, uuid)", "security.create_case(text, text, text, uuid, uuid, uuid, jsonb)");
+        }
+
+        @Override
+        public void start(ModuleContext c) {
+        }
+    }
+
+    Probe probe = new Probe();
+
     private void start(String chatJson, boolean security) throws Exception {
-        List<String> names = new ArrayList<>(List.of("auth", "connections", "profile", "media", "chat"));
+        start(chatJson, security, new StubSecurity());
+    }
+
+    private void start(String chatJson, boolean security, Module securityModule) throws Exception {
+        List<String> names = new ArrayList<>(List.of("auth", "connections", "profile", "media", "chat", "probe"));
         List<Module> mods = new ArrayList<>(List.of(new StubAuth(), new StubConnections(), new StubProfile(),
-                new StubMedia(), new ChatModule()));
+                new StubMedia(), new ChatModule(), probe));
         if (security) {
             names.add(1, "security");
         }
-        mods.add(new StubSecurity());   // der Kernel kennt uses()-Module immer, aktiv nur mit Eintrag in names
+        mods.add(securityModule);   // der Kernel kennt uses()-Module immer, aktiv nur mit Eintrag in names
         TenantConfig base = tenant("dev", names);
         Map<String, JsonNode> cfg = chatJson == null ? Map.of() : Map.of("chat", JSON.readTree(chatJson));
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
                 base.texts(), base.modules(), cfg);
-        kernel = TestKernel.start(t, secrets(), crypto(), null, mods);
+        kernel = TestKernel.startFastJobs(t, secrets(), crypto(), null, mods);
         alice = user("alice");
         bob = user("bob");
         carol = user("carol");
@@ -635,7 +675,7 @@ class ChatTest extends PostgresTest {
 
     @Test
     void badConfigIsStartupError() throws Exception {
-        for (String json : List.of("{\"maxLength\": 0}", "{\"ratePerMinute\": \"x\"}", "{\"nope\": 1}", "{\"maxLength\": 1.5}")) {
+        for (String json : List.of("{\"maxLength\": 0}", "{\"ratePerMinute\": \"x\"}", "{\"nope\": 1}", "{\"maxLength\": 1.5}", "{\"editMinutes\": 0}")) {
             assertThrows(Exception.class, () -> start(json, true), json);
             if (kernel != null) {
                 kernel.stop();
@@ -683,5 +723,155 @@ class ChatTest extends PostgresTest {
         assertNull(one("SELECT encode(body_enc, 'hex') FROM chat.messages WHERE id = ?::uuid", own));
         assertNotNull(one("SELECT deleted_at::text FROM chat.messages WHERE id = ?::uuid", own));
         assertEquals("seins", plain(foreign), "Nachrichten der Gegenseite bleiben");
+    }
+
+    // ---------------------------------------------------------------- Review-Fixes
+
+    @Test
+    void deleteForAllUnsharesUnlessAnotherMessageStillUsesTheFile() throws Exception {
+        start();
+        UUID file = file(alice, "chat", "approved");
+        assertEquals(303, post(alice, "/chat/" + bob + "/send", "text", "eins", "media_id", file.toString()).statusCode());
+        String first = one("SELECT id FROM chat.messages ORDER BY id DESC LIMIT 1");
+        assertEquals(303, post(alice, "/chat/" + bob + "/send", "text", "zwei", "media_id", file.toString()).statusCode());
+        String second = one("SELECT id FROM chat.messages ORDER BY id DESC LIMIT 1");
+        assertEquals(1, count("SELECT count(*) FROM media.shares WHERE viewer_id = ?", bob));
+        post(alice, "/chat/messages/" + first + "/delete", "scope", "all");
+        assertEquals(1, count("SELECT count(*) FROM media.shares WHERE viewer_id = ?", bob), "zweite Nachricht nutzt die Datei noch");
+        post(alice, "/chat/messages/" + second + "/delete", "scope", "all");
+        assertEquals(0, count("SELECT count(*) FROM media.shares"));
+    }
+
+    private void waitFor(String sql, int expected) throws Exception {
+        long end = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < end && count(sql) != expected) {
+            Thread.sleep(100);
+        }
+        assertEquals(expected, count(sql));
+    }
+
+    @Test
+    void blockUnsharesFilesBothWaysAndForgedEventDoesNothing() throws Exception {
+        start();
+        UUID fa = file(alice, "chat", "approved");
+        UUID fb = file(bob, "chat", "approved");
+        assertEquals(303, post(alice, "/chat/" + bob + "/send", "text", "x", "media_id", fa.toString()).statusCode());
+        assertEquals(303, post(bob, "/chat/" + alice + "/send", "text", "y", "media_id", fb.toString()).statusCode());
+        assertEquals(2, count("SELECT count(*) FROM media.shares"));
+        // gefälschtes Event ohne Blockierung in security
+        probe.ctx.db().tx(carol, c -> {
+            probe.ctx.events().later(new UserBlocked(alice, bob));
+            return null;
+        });
+        Thread.sleep(1500);
+        assertEquals(2, count("SELECT count(*) FROM media.shares"));
+        exec("INSERT INTO security.blocks (blocker_id, blocked_id) VALUES ('" + bob + "', '" + alice + "')");
+        probe.ctx.db().tx(carol, c -> {
+            probe.ctx.events().later(new UserBlocked(bob, alice));
+            return null;
+        });
+        waitFor("SELECT count(*) FROM media.shares", 0);
+    }
+
+    @Test
+    void markReadSetsOwnColumnNeverBackwardsAndOnlyForRealMessages() throws Exception {
+        start();
+        String m1 = send(alice, bob, "eins");
+        String m2 = send(alice, bob, "zwei");
+        try (Connection c = module("chat")) {
+            c.setAutoCommit(false);
+            asUser(c, bob);
+            assertTrue(markRead(c, alice, m2));
+            assertTrue(markRead(c, alice, m1), "älter: Unterhaltung getroffen, bewegt aber nichts");
+            assertFalse(markRead(c, alice, UUID.randomUUID().toString()), "keine Nachricht der Unterhaltung");
+            assertFalse(markRead(c, carol, m2), "keine Unterhaltung mit carol");
+            assertFalse(markRead(c, bob, m2), "mit sich selbst");
+            c.commit();
+            asUser(c, bob);
+            try (PreparedStatement p = c.prepareStatement("UPDATE chat.conversations SET a_read_upto = NULL, b_read_upto = NULL")) {
+                assertEquals("42501", assertThrows(SQLException.class, p::executeUpdate).getSQLState());
+            }
+        }
+        String mine = one("SELECT CASE WHEN b_id = ?::uuid THEN b_read_upto::text ELSE a_read_upto::text END FROM chat.conversations", bob);
+        assertEquals(m2, mine, "nie rückwärts");
+        String other = one("SELECT CASE WHEN b_id = ?::uuid THEN a_read_upto::text ELSE b_read_upto::text END FROM chat.conversations", bob);
+        assertNull(other, "Spalte der Gegenseite unberührt");
+    }
+
+    private static boolean markRead(Connection c, UUID other, String upto) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("SELECT chat.mark_read(?, ?::uuid)")) {
+            p.setObject(1, other);
+            p.setString(2, upto);
+            try (ResultSet rs = p.executeQuery()) {
+                rs.next();
+                return rs.getBoolean(1);
+            }
+        }
+    }
+
+    @Test
+    void roleCannotSetMediaIdExceptToNull() throws Exception {
+        start();
+        UUID file = file(alice, "chat", "approved");
+        UUID foreign = file(carol, "chat", "approved");
+        assertEquals(303, post(alice, "/chat/" + bob + "/send", "text", "bild", "media_id", file.toString()).statusCode());
+        String id = one("SELECT id FROM chat.messages");
+        try (Connection c = module("chat")) {
+            c.setAutoCommit(false);
+            asUser(c, alice);
+            try (PreparedStatement p = c.prepareStatement("UPDATE chat.messages SET media_id = ? WHERE id = ?::uuid")) {
+                p.setObject(1, foreign);
+                p.setString(2, id);
+                assertEquals("YB030", assertThrows(SQLException.class, p::executeUpdate).getSQLState());
+            }
+        }
+        try (Connection c = module("chat")) {
+            c.setAutoCommit(false);
+            asUser(c, alice);
+            try (PreparedStatement p = c.prepareStatement(
+                    "UPDATE chat.messages SET media_id = NULL, body_enc = NULL, deleted_at = now() WHERE id = ?::uuid")) {
+                p.setString(1, id);
+                assertEquals(1, p.executeUpdate());
+            }
+            c.commit();
+        }
+    }
+
+    @Test
+    void editWindowEndsAndInvisibleCharactersAreStripped() throws Exception {
+        start();
+        // Nachricht von vor 20 Minuten (uuidv7 mit altem Zeitstempel, gültige AAD)
+        long ms = System.currentTimeMillis() - 20 * 60_000L;
+        UUID old = new UUID((ms << 16) | 0x7000L | 1, 0x8000000000000001L);
+        byte[] enc = crypto().fields().encrypt("alt".getBytes(StandardCharsets.UTF_8), ChatRoutes.aad(old));
+        exec("INSERT INTO chat.conversations (a_id, b_id) VALUES (least('" + alice + "'::uuid, '" + bob + "'::uuid), greatest('"
+                + alice + "'::uuid, '" + bob + "'::uuid))");
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
+                "INSERT INTO chat.messages (id, a_id, b_id, sender_id, body_enc) VALUES (?, least(?::uuid, ?::uuid), "
+                        + "greatest(?::uuid, ?::uuid), ?, ?)")) {
+            p.setObject(1, old);
+            p.setObject(2, alice);
+            p.setObject(3, bob);
+            p.setObject(4, alice);
+            p.setObject(5, bob);
+            p.setObject(6, alice);
+            p.setBytes(7, enc);
+            p.executeUpdate();
+        }
+        HttpResponse<String> r = post(alice, "/chat/messages/" + old + "/edit", "text", "neu");
+        assertEquals(403, r.statusCode());
+        assertEquals("chat.edit_expired", code(r));
+        assertEquals("alt", plain(old.toString()));
+        // frische Nachricht bleibt bearbeitbar; unsichtbare Zeichen verschwinden
+        String id = send(alice, bob, "a‮b​c⁦d﻿");
+        assertEquals("abcd", plain(id));
+        assertEquals(303, post(alice, "/chat/messages/" + id + "/edit", "text", "x‮y").statusCode());
+        assertEquals("xy", plain(id));
+        assertEquals(400, post(alice, "/chat/" + bob + "/send", "text", "‮​").statusCode());
+    }
+
+    @Test
+    void startFailsWhenSecurityOffersNoContentFilter() {
+        assertThrows(Exception.class, () -> start("{}", true, new NoFilterSecurity()));
     }
 }

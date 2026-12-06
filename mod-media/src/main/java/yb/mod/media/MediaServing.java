@@ -41,7 +41,7 @@ final class MediaServing {
                     "SELECT owner_id, status, purpose, mime, bytes, storage_key, (expires_at IS NOT NULL AND expires_at <= now()), "
                             + "expires_at IS NOT NULL, "
                             + "(purpose = 'chat' AND status = 'approved' AND (expires_at IS NULL OR expires_at > now()) "
-                            + "AND EXISTS (SELECT 1 FROM media.shares s WHERE s.file_id = files.id AND s.viewer_id = ?)) "
+                            + "AND EXISTS (SELECT 1 FROM media.shares s WHERE s.file_id = files.id AND s.viewer_id = ? AND (s.expires_at IS NULL OR s.expires_at > now()))) "
                             + "FROM media.files WHERE id = ?")) {
                 s.setObject(1, p.userId());
                 s.setObject(2, id);
