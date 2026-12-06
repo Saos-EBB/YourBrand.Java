@@ -39,6 +39,10 @@
         </dependency>
         <dependency>
             <groupId>yb</groupId>
+            <artifactId>mod-profile</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>yb</groupId>
             <artifactId>mod-connections</artifactId>
         </dependency>
         <dependency>
