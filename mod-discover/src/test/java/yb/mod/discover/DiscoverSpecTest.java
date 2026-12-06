@@ -45,11 +45,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>Annahmen über die Attrappen des Builders (alles in den Helfern unter "Stub-Daten" anpassbar):
  * {@code profile.cards(user_id, display_name, city, age, main_photo_id)} und
- * {@code profile.places(user_id, distance_km, age, interests smallint[])} als Quelle von nearby/interests_of
+ * {@code profile.cards}, {@code profile.near(viewer_id, user_id, distance_km)}, {@code profile.interests(user_id, interest_id)} (Attrappe des Builders)
  * (Entfernung pro Kandidat, unabhängig vom Viewer; der Viewer braucht ebenfalls eine Zeile),
- * {@code connections.connections(a_id < b_id, requested_by, status, accepted_at)},
+ * {@code connections.links(a_id < b_id, requested_by, status)},
  * {@code security.blocks(blocker_id, blocked_id)}, {@code auth.users(id, handle, role)}.
- * Java-Annahmen: {@code DiscoverModule.discovery()} und {@code Discovery.Candidate} (userId, displayName, age,
+ * Java-Annahmen: {@code DiscoverModule.discovery()} und {@code Candidate} (userId, displayName, age,
  * distanceKm, sharedInterestSlugs).
  */
 class DiscoverSpecTest extends PostgresTest {
@@ -112,23 +112,23 @@ class DiscoverSpecTest extends PostgresTest {
 
     // ---- Stub-Daten (hier anpassen, falls die Attrappen anders heißen) ----
 
+    // Die Attrappe profile kennt Entfernungen pro (viewer, user) in profile.near. Der Test gibt jedem Profil eine
+    // feste Entfernung "vom Rest" und trägt sie für alle schon vorhandenen Profile in beide Richtungen ein.
+    private final java.util.Map<UUID, Integer> distances = new java.util.LinkedHashMap<>();
+
     private UUID addProfile(int age, int distanceKm, short... interests) throws Exception {
         UUID id = UUID.randomUUID();
         update("INSERT INTO auth.users (id, handle, role) VALUES (?, ?, 'user')", id, "u_" + id.toString().substring(0, 8));
         update("INSERT INTO profile.cards (user_id, display_name, city, age, main_photo_id) VALUES (?, ?, 'Wien', ?, NULL)",
                 id, "Name " + id.toString().substring(0, 4), age);
-        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
-                "INSERT INTO profile.places (user_id, distance_km, age, interests) VALUES (?, ?, ?, ?)")) {
-            p.setObject(1, id);
-            p.setInt(2, distanceKm);
-            p.setInt(3, age);
-            Short[] arr = new Short[interests.length];
-            for (int i = 0; i < arr.length; i++) {
-                arr[i] = interests[i];
-            }
-            p.setArray(4, c.createArrayOf("int2", arr));
-            p.executeUpdate();
+        for (short i : interests) {
+            update("INSERT INTO profile.interests (user_id, interest_id) VALUES (?, ?)", id, i);
         }
+        for (var e : distances.entrySet()) {
+            update("INSERT INTO profile.near (viewer_id, user_id, distance_km) VALUES (?, ?, ?)", e.getKey(), id, distanceKm);
+            update("INSERT INTO profile.near (viewer_id, user_id, distance_km) VALUES (?, ?, ?)", id, e.getKey(), e.getValue());
+        }
+        distances.put(id, distanceKm);
         return id;
     }
 
@@ -137,9 +137,8 @@ class DiscoverSpecTest extends PostgresTest {
     }
 
     private void connect(UUID x, UUID y, String status, UUID requestedBy) throws Exception {
-        update("INSERT INTO connections.connections (a_id, b_id, requested_by, status, accepted_at) "
-                        + "VALUES (?, ?, ?, ?, CASE WHEN ? = 'accepted' THEN now() END)",
-                lo(x, y), hi(x, y), requestedBy, status, status);
+        update("INSERT INTO connections.links (a_id, b_id, requested_by, status) VALUES (?, ?, ?, ?)",
+                lo(x, y), hi(x, y), requestedBy, status);
     }
 
     private void block(UUID blocker, UUID blocked) throws Exception {
@@ -148,7 +147,7 @@ class DiscoverSpecTest extends PostgresTest {
 
     private String connStatus(UUID x, UUID y) throws Exception {
         try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
-                "SELECT status FROM connections.connections WHERE a_id = ? AND b_id = ?")) {
+                "SELECT status FROM connections.links WHERE a_id = ? AND b_id = ?")) {
             p.setObject(1, lo(x, y));
             p.setObject(2, hi(x, y));
             try (ResultSet rs = p.executeQuery()) {
@@ -245,7 +244,7 @@ class DiscoverSpecTest extends PostgresTest {
     }
 
     private List<UUID> nextIds(UUID viewer, int n) {
-        return discover.discovery().next(viewer, n).stream().map(Discovery.Candidate::userId).toList();
+        return discover.discovery().next(viewer, n).stream().map(Candidate::userId).toList();
     }
 
     private HttpResponse<String> post(UUID as, String path, boolean fetch, boolean origin) throws Exception {
@@ -550,7 +549,7 @@ class DiscoverSpecTest extends PostgresTest {
         assertEquals(403, post(v, "/discover/like/" + t, true, false).statusCode());
         assertEquals(401, post(null, "/discover/skip/" + t, true, true).statusCode());
         assertEquals(403, post(v, "/discover/skip/" + t, true, false).statusCode());
-        assertEquals(0, count("SELECT count(*) FROM connections.connections"));
+        assertEquals(0, count("SELECT count(*) FROM connections.links"));
         assertEquals(0, count("SELECT count(*) FROM discover.skips"));
     }
 
@@ -599,7 +598,7 @@ class DiscoverSpecTest extends PostgresTest {
         assertError(like(a, "not-a-uuid"), 404, "discover.not_found");
         HttpResponse<String> self = like(a, a);
         assertTrue(self.statusCode() == 400 || self.statusCode() == 404, self.body());
-        assertEquals(0, count("SELECT count(*) FROM connections.connections"));
+        assertEquals(0, count("SELECT count(*) FROM connections.links"));
     }
 
     @Test
@@ -614,7 +613,7 @@ class DiscoverSpecTest extends PostgresTest {
         assertError(like(a, c), 404, "discover.not_found");
         HttpResponse<String> unknown = like(a, UUID.randomUUID());
         assertEquals(JSON.readTree(unknown.body()).path("title").asText(), JSON.readTree(r.body()).path("title").asText());
-        assertEquals(0, count("SELECT count(*) FROM connections.connections"));
+        assertEquals(0, count("SELECT count(*) FROM connections.links"));
     }
 
     @Test
@@ -649,9 +648,9 @@ class DiscoverSpecTest extends PostgresTest {
     void nextReturnsCandidateFields() throws Exception {
         UUID v = viewer((short) 1);
         UUID c = addProfile(33, 15, (short) 1);
-        List<Discovery.Candidate> r = discover.discovery().next(v, 5);
+        List<Candidate> r = discover.discovery().next(v, 5);
         assertEquals(1, r.size());
-        Discovery.Candidate cand = r.get(0);
+        Candidate cand = r.get(0);
         assertEquals(c, cand.userId());
         assertEquals(33, cand.age());
         assertEquals(15, cand.distanceKm());
@@ -721,7 +720,8 @@ class DiscoverSpecTest extends PostgresTest {
         UUID v2 = viewer();
         UUID c = addProfile(30, 10);
         skip(v1, c, 0);
-        assertEquals(List.of(), nextIds(v1, 10));
+        // v2 ist selbst ein Profil in v1s Umgebung, darum nur prüfen, dass c fehlt
+        assertFalse(nextIds(v1, 10).contains(c));
         assertTrue(nextIds(v2, 10).contains(c));
     }
 
@@ -893,7 +893,9 @@ class DiscoverSpecTest extends PostgresTest {
         assertTrue(s.contains(t1.toString()), s);
         assertTrue(s.contains(t2.toString()), s);
         assertFalse(s.contains(t3.toString()), "fremder Skip im Export: " + s);
-        assertFalse(s.contains("88"), "fremde Praeferenz im Export: " + s);
+        // genau die eigene Präferenz (ein Substring "88" kann auch in einer UUID stehen)
+        assertEquals(77, json.path("preferences").path("radius_km").asInt(), s);
+        assertFalse(s.contains("\"radius_km\":88"), "fremde Praeferenz im Export: " + s);
         assertFalse(s.contains(b.toString()), "fremder Viewer im Export: " + s);
     }
 
