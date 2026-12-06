@@ -108,6 +108,83 @@ class LegalTest extends PostgresTest {
         }
     }
 
+    /** Modul, das nur record_own_consent nennt (wie profile) und seinen Kontext herausgibt. */
+    record OwnUser(java.util.concurrent.atomic.AtomicReference<ModuleContext> ctx) implements Module {
+        @Override
+        public String name() {
+            return "legalown";
+        }
+
+        @Override
+        public Set<String> requires() {
+            return Set.of("legal");
+        }
+
+        @Override
+        public Set<String> dbUses() {
+            return Set.of("legal.record_own_consent(text[])");
+        }
+
+        @Override
+        public void start(ModuleContext c) {
+            ctx.set(c);
+        }
+    }
+
+    private void own(ModuleContext c, UUID user, String... kinds) {
+        c.db().tx(user, con -> {
+            try (PreparedStatement p = con.prepareStatement("SELECT legal.record_own_consent(?)")) {
+                p.setArray(1, con.createArrayOf("text", kinds));
+                p.execute();
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void recordOwnConsentTakesUserFromTxAndOnlyArt9Kinds() throws Exception {
+        allDocs(" v1");
+        doc("art9_health.de.md", "Einwilligung Gesundheit");
+        var ctx = new java.util.concurrent.atomic.AtomicReference<ModuleContext>();
+        start("legaltest", new OwnUser(ctx));
+        UUID user = UUID.randomUUID();
+        own(ctx.get(), user, "art9_health");
+        assertEquals(List.of("art9_health:1"), query("SELECT kind || ':' || version FROM legal.consents WHERE user_id = '" + user + "'"));
+        // Keine anderen Arten, auch nicht gemischt, nichts wird geschrieben.
+        assertThrows(RuntimeException.class, () -> own(ctx.get(), user, "terms"));
+        assertThrows(RuntimeException.class, () -> own(ctx.get(), user, "art9_health", "privacy"));
+        // Ohne Dokument, ohne User in der tx, ohne Arten.
+        assertThrows(RuntimeException.class, () -> own(ctx.get(), user, "art9_religion"));
+        assertThrows(RuntimeException.class, () -> own(ctx.get(), null, "art9_health"));
+        assertThrows(RuntimeException.class, () -> own(ctx.get(), user));
+        assertEquals(List.of("1"), query("SELECT count(*) FROM legal.consents WHERE user_id = '" + user + "'"));
+        // Nicht für PUBLIC ausführbar.
+        assertEquals(List.of("f"), query("SELECT has_function_privilege('public', 'legal.record_own_consent(text[])', 'EXECUTE')"));
+    }
+
+    @Test
+    void art9KindsAreOptionalDocumentsWithOwnPage() throws Exception {
+        allDocs(" v1");
+        start("legaltest");
+        assertEquals(List.of(), query("SELECT kind FROM legal.documents WHERE kind LIKE 'art9\\_%'"));
+        assertEquals(404, status("/legal/art9_health"));
+        kernel.stop();
+        doc("art9_health.de.md", "Einwilligung Gesundheit");
+        doc("art9_religion.en.md", "Consent religion");
+        start("legaltest");
+        assertEquals(List.of("art9_health:de:1", "art9_religion:en:1"),
+                query("SELECT kind || ':' || lang || ':' || version FROM legal.documents WHERE kind LIKE 'art9\\_%' ORDER BY 1"));
+        assertEquals(200, status("/legal/art9_health"));
+        assertEquals(404, status("/legal/art9_orientation"));
+        // Die CHECK-Constraints lassen die neuen Arten für Einwilligungen zu, unbekannte weiterhin nicht.
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("INSERT INTO legal.consents (user_id, document_id, kind, version) "
+                    + "SELECT gen_random_uuid(), id, kind, version FROM legal.documents WHERE kind = 'art9_health'");
+            assertThrows(SQLException.class, () -> s.execute("INSERT INTO legal.consents (user_id, document_id, kind, version) "
+                    + "SELECT gen_random_uuid(), id, 'art9_other', version FROM legal.documents LIMIT 1"));
+        }
+    }
+
     @Test
     void newFileMakesNewVersionSameFileDoesNot() throws Exception {
         allDocs(" v1");

@@ -1,5 +1,11 @@
 # Build-Log
 
+## 2026-12-06 — feat(profile): Schema, nearby, card, DSGVO
+**Was:** Neues Modul `mod-profile` (`001.sql`: `profiles`, `sensitive` mit RLS und Triggern, `interests` mit 40 Einträgen, `user_interests`; Ports `card`, `nearby` (gerasterte Positionen, 5-km-Stufen), `interests_of`), `Profiles` (Schreib-API mit Prüfungen), `ProfileGdpr` (Export, Anonymisieren), Texte de/en. Art.-9-Felder verschlüsselt (AAD pro Feld und User). legal: `002.sql` und Import für `art9_orientation|religion|health` (optional), neuer Port `legal.record_own_consent(text[])`, Platzhalter in `tenants/dev/legal`, Seiten `/legal/art9_*`. `profile` ist in `tenants/dev` aktiv.
+**Review-Fixes:** Raster gegen Trilateration, Standort-Limit als Trigger, kein `DELETE` für die Rolle `profile` (DSGVO anonymisiert), Viewer-Prüfung und Sperren in den Ports, 18+ per Trigger und in `card`, Radius mindestens 5, `record_own_consent` statt `record_consent`, Verschlüsselung der Art.-9-Felder.
+**Tests:** `ProfileSchemaTest` und `ProfileSpecTest` laufen gegen Attrappen für auth, media und legal (`StubAuth`, `StubMedia`, `StubLegal`). Der echte Port `record_own_consent` ist in `LegalTest` abgedeckt (echtes legal, Modul wie profile).
+**Nicht gebaut:** Seiten, `/u/{id}`, Standort löschen, Prüfen der Dateiart beim Hauptfoto, `distance_between`, Matching, Widerruf der Einwilligung.
+
 ## 2026-12-06 — feat(media): cleanup and notice
 **Was:** Kernel: `RecurringJob.everyWithoutTx` (Handler ohne Verbindung, Test in `JobsTest`). `004.sql` (`storage_journal`), `MediaJournal` (Eintrag vor jedem `put`: Upload, Transkodierung, Löschen, DSGVO), Job `media.cleanup` (abgelaufene Chat-Medien, Journal-Waisen, hängende pending-Dateien ohne Job, `chat_daily`), DSGVO-Export mit allen Metadaten, `NOTICE.md`. Tests `MediaCleanupTest`.
 **Nicht gebaut:** Verzeichnis-Listing im Storage-Port, Metriken für das Aufräumen.
