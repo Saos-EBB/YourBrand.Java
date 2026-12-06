@@ -432,3 +432,14 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Doppelter Strike ist 409 `security.already_struck`.** Vorher war er still ein No-op mit 303, der Admin hätte einen Erfolg gesehen. `Moderation.strike` selbst bleibt idempotent. Eine befristete Sperre, die kürzer ist als eine bestehende, wird als Event protokolliert, verkürzt die Sperre aber nie (`greatest` in `security.ban`).
 
 **Offene Frage für Kevin:** Dürfen Admins andere Admins verwarnen und sperren? Heute ja, nur der Owner ist geschützt. Soll ein Admin vor anderen Admins geschützt sein (nur der Owner darf Admins sperren)?
+
+## 2026-12-06 — connections
+**`from` muss der User der tx sein.** `connections.request` und `remove` prüfen `kernel.current_user_id()` (SQLSTATE `YB020`). Ein Modul mit SQL-Injection kann so keine Anfragen im Namen anderer stellen. Restrisiko: ein Modul kann `app.user_id` selbst setzen (wie jede Rolle mit Zugriff auf `set_config`), das schützt nur gegen Codefehler, nicht gegen eine übernommene Modul-Rolle. Der `UserBlocked`-Handler setzt `app.user_id` deshalb nur transaktionslokal auf den Blocker.
+
+**Blockiert ergibt 404, nicht 403.** `request` liefert `blocked`, die Route antwortet 404 `connections.not_found`, damit der Blockierte nicht erfährt, dass er blockiert ist. Eine bestehende Verbindung wird dabei gelöscht.
+
+**Lock pro Paar auch in der Route.** `request`, `accept`, `decline` und `withdraw` nehmen denselben Advisory Lock. Sonst könnte ein `decline` zwischen Prüfung und `request` eines `accept` laufen und der Klick würde eine neue Anfrage in Gegenrichtung anlegen. Der Zustand vor dem Aufruf wird unter dem Lock gelesen, damit die WebSocket-Hinweise zum Ergebnis passen.
+
+**Hinweis-Skript nur auf `/connections`.** `notify.js` wird vom Template der Seite geladen. Ein Hinweis auf allen Seiten braucht einen Layout-Hook im Kernel (Module liefern Skripte für das Layout), das ist nicht Teil dieses Schritts. Offene Frage für Kevin.
+
+**`profile` in `uses()` heißt: das JAR muss mod-profile enthalten.** Der Kernel verlangt, dass jeder Name in `uses()` bekannt ist. Auf einem Stand ohne mod-profile startet die App mit aktivem connections nicht. Der PR gehört im Stack hinter das Modul profile.
