@@ -21,6 +21,35 @@
 
 **Rate-Limit für Meldungen in der DB.** 10 pro User in 24 h werden aus `cases` gezählt statt aus einem Zähler im Speicher: es überlebt Neustarts, gilt für mehrere JVMs und braucht keine zweite Quelle der Wahrheit. Ein Advisory-Lock pro User serialisiert parallele Requests.
 
+## 2026-12-06 — media Upload: HEIC abgelehnt, Dauer vorläufig 0, 404 statt 403, Transcoder zuerst ein No-op
+**HEIC/HEIF wird mit 415 abgelehnt.** `vips` liest HEIC nur mit libheif (HEVC, Patente), das wollen wir nicht mitliefern. Der Fehlertext sagt, dass JPEG oder PNG hochgeladen werden sollen. Preis: iPhone-Nutzer müssen "Kompatibel" statt "Effizient" wählen oder der Browser wandelt um.
+
+**Die Dauer ist beim Upload 0.** Die Angabe des Clients zählt nicht, und vor dem Transkodieren gibt es keine verlässliche. Das Profil-Budget prüft deshalb im Upload nur Bytes. Die gemessene Dauer prüft PR B nach dem Transkodieren erneut und lehnt dort ab, was das Audio- oder Video-Limit sprengt. Bis dahin ist der Upload-Pfad nur bei Bytes dicht.
+
+**Nicht sichtbare Dateien geben 404, nie 403.** Ein 403 verriete, dass die Id existiert. Ein abgelaufener Eintrag, den der User nicht sehen darf, ist ebenfalls 404, 410 gibt es nur für Berechtigte.
+
+**Der Transcoder ist bis PR B ein No-op.** Der Job `media.transcode` ist schon da und ruft ein Interface, damit PR A und PR B getrennt gebaut werden können. Folge: Jede Datei bleibt `pending` und ist nur für Besitzer und Admin sichtbar. Im Betrieb ist `media` also erst mit PR B nutzbar.
+
+**Erst speichern, dann reservieren.** Der Upload schreibt in den Storage, bevor die tx mit dem Advisory Lock beginnt. Sonst hielte ein langsamer Client den Lock und eine Pool-Verbindung während des ganzen Uploads. Preis: Ein Absturz zwischen beiden lässt eine Waise in `media/tmp`, die das Aufräumen (PR C) entfernt.
+
+**Eigene Range-Auslieferung statt `writeSeekableStream`.** Javalins Methode antwortet nur für Audio und Video mit 206, bei Bildern mit 200, und läuft über `ctx.async`. Der Vertrag verlangt 206 für alle Arten, die Handler sollen synchron bleiben.
+
+**Das Tageslimit zählt Uploads in `media.chat_daily`, nicht Zeilen.** Löschen zählt nicht zurück, sonst ließe sich das Limit mit Upload und Löschen umgehen. Ein "Tag" ist der UTC-Tag (Mitternacht UTC), nicht der des Users.
+
+**Chat-Dateien sind vorerst privat.** Nur Besitzer und `admin`/`owner` lesen sie, auch freigegebene (sonst 404). Profil-Dateien sehen nach Freigabe alle eingeloggten User. Mit H18 liefert chat die Mitgliedschaft über einen Port.
+
+**Nicht freigegebene und ablaufende Dateien: `Cache-Control: private, no-store`.** Nur Freigegebenes ohne Ablauf hat `max-age=3600`: Ablehnung und Ablauf sollen sofort wirken.
+
+**Löschen: Zeile zuerst, Datei danach.** Scheitert das Löschen der Datei, bleibt eine Waise in `media/tmp` (WARN mit Datei-Id), PR C räumt auf. Der GDPR-Hook bleibt in einer tx mit Rollback, weil sein Retry das braucht.
+
+**WebM gilt für Audio und Video.** Der Container verrät den Inhalt nicht, PR B muss die Streams per `ffprobe` prüfen. Ebenso ist die MP3-Erkennung schwach (zwei Bytes Frame-Sync): Die Transkodierung ist die eigentliche Prüfung, Magic Bytes sind nur der Vorfilter.
+
+**`file_info` liefert `owner_id` und `status` für jede Id.** Das ist so spezifiziert. Nur geprüfte Konsumenten (profile, chat) dürfen es in `dbUses` nennen.
+
+**Der FK `owner_id` auf `auth.users` kommt aus dem Entwurf.** Die DSGVO-Löschung von auth ist ein Grabstein, die Zeile bleibt, der FK (`ON DELETE CASCADE`) greift also nie. Das Löschen der Dateien übernimmt der media-Hook.
+
+**`uses()` ist leer.** Der Entwurf nennt `security`, das Modul gibt es noch nicht, und `ModuleLoader` lehnt unbekannte Namen ab (auch in `uses`). Der Eintrag kommt mit PR B, wenn `security` existiert.
+
 ## 2026-12-06 — security Blocks und Wortfilter
 **Der Wortfilter vergleicht Tokens, keine Teilstrings.** Text und Filterwörter werden normalisiert und an allem, was kein Buchstabe ist, in Tokens zerlegt. Ein Filterwort ist eine Token-Folge. So trifft "ass" nicht "class" und "Scunthorpe" bleibt unbehelligt. Preis: "um-bringen" und "um bringen" umgehen "umbringen". Ein Filter ist Hilfe und keine Garantie, Meldungen und Admins fangen den Rest. Leetspeak steht vor der Zerlegung, deshalb zählen Ziffern in Wörtern als Buchstaben (4bstech3n), aber "ß" und "ss" sind verschieden.
 
