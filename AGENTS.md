@@ -30,7 +30,7 @@ mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.s
 mod-legal/             yb.mod.legal – Dokumente (terms/privacy/imprint, versioniert), Einwilligungen (nur anhängen), Seiten /legal/*
 mod-auth/              yb.mod.auth – Konten: Registrierung, E-Mail-Bestätigung, Setup-Token, Login, Geräte, Sessions, PrincipalResolver, Passwort-Reset, Konto-Seite, DSGVO, Admin-Rolle, Argon2id, Leak-Prüfung
 mod-security/          yb.mod.security – Blockieren (Port is_blocked, Event UserBlocked), Wortfilter (Port ContentFilter), Seite /security/blocks
-mod-media/             yb.mod.media – Fotos, Audio, Video: Upload (Magic Bytes, Budget, Tageslimit), Auslieferung mit Range, Löschen, Ports file_info und claim
+mod-media/             yb.mod.media – Fotos, Audio, Video: Upload (Magic Bytes, Budget, Tageslimit), Transkodierung (vips, ffmpeg), Auslieferung mit Range, Löschen, Ports file_info und claim
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
@@ -50,6 +50,8 @@ curl localhost:7070/health
 ```
 
 Lokal braucht Maven ein vollständiges JDK 25 mit `javac`. Fehlt `javac`, ist nur die JRE installiert (siehe `docs/errors.md`).
+
+Für das Modul media (Tests und Betrieb) müssen `vipsthumbnail`, `vipsheader`, `ffmpeg` und `ffprobe` im `PATH` liegen (ffmpeg mit libvpx-vp9 und libopus): `sudo apt-get install libvips-tools ffmpeg` (Fedora: `vips-tools ffmpeg`). Die CI installiert sie vor `mvn -B verify`.
 
 ## Neues Modul anlegen
 
@@ -286,14 +288,17 @@ Blockieren und Wortfilter (Fälle, Strikes und Sperren folgen). `requires()` ist
 
 ## Modul media
 
-Fotos, Audio und Video (PR A: Upload, Budget, Auslieferung; Transkodierung und Aufräumen folgen). `requires()` ist `auth`, `dbPorts` sind `media.file_info(uuid)` und `media.claim(uuid, uuid, text)`. Braucht `storage` in `tenant.json` (sonst Startfehler). `uses()` ist leer, bis `security` existiert (der Kernel verlangt, dass jedes genannte Modul geladen ist).
+Fotos, Audio und Video (Upload, Budget, Transkodierung, Auslieferung; Aufräumen folgt). `requires()` ist `auth`, `uses()` ist `security`, `dbPorts` sind `media.file_info(uuid)` und `media.claim(uuid, uuid, text)`. Braucht `storage` in `tenant.json` (sonst Startfehler).
 
 ```json
 "media": { "maxUploadBytes": 26214400, "profileBudgetBytes": 10485760, "profileAudioMaxMs": 60000,
-           "profileVideoMaxMs": 15000, "chatDailyUploads": 20, "chatRetentionDays": 7 }
+           "profileVideoMaxMs": 15000, "chatDailyUploads": 20, "chatRetentionDays": 7,
+           "photoMaxPx": 1600, "photoQuality": 80, "videoBitrateKbps": 1500, "videoMaxHeight": 720,
+           "audioBitrateKbps": 64, "processTimeoutSeconds": 60, "maxParallelTranscodes": 2,
+           "maxPixels": 50000000, "autoApprove": false }
 ```
 
-Alles optional (Werte oben sind die Defaults), Werte ganzzahlig und > 0, `maxUploadBytes` höchstens 4 GiB, sonst Startfehler. `profileAudioMaxMs` und `profileVideoMaxMs` braucht erst die Transkodierung.
+Alles optional (Werte oben sind die Defaults), Werte ganzzahlig und > 0, `maxUploadBytes` höchstens 4 GiB, `photoQuality` höchstens 100, sonst Startfehler. `autoApprove` ist ein Boolean und **nur im Mandanten `dev` erlaubt** (sonst Startfehler), `tenants/dev/tenant.json` setzt es auf `true`.
 
 - **Upload:** `POST /media/upload?kind=photo|audio|video&purpose=profile|chat`, Body = rohe Datei (kein Multipart), `Content-Length` (> 0, sonst 400 `media.bad_request`) und `Origin` Pflicht, `Access.USER`, `HEAVY`. Falsche oder fehlende Parameter: 400 `media.bad_request`. Der `Content-Type` des Clients wird ignoriert, die ersten 64 Bytes bestimmen den Container (`MagicBytes`), er muss zur `kind` passen, sonst 415 `media.unsupported_type`. Erlaubt: Foto JPEG, PNG, WebP. Audio MP3, Ogg, M4A, WebM. Video MP4/MOV, WebM. **HEIC/HEIF ist nicht erlaubt** (415).
 - **Ablauf:** Billige Vorprüfung (Budget bzw. Tageslimit, eine kurze Lese-tx ohne Lock: bei Verstoß sofort 413/429, nichts wird gespeichert), Original nach `media/tmp/<uuidv7>` (gestreamt, nie ganz im Speicher), dann **eine** tx: `media.reserve(...)` (maßgeblich: Advisory Lock pro Owner, dann Prüfung und INSERT; nur für die Rolle `media` ausführbar), Job `media.transcode` einplanen. Schlägt die Reservierung fehl, löscht der Handler die Datei wieder. Antwort 201 `{"id":"…","status":"pending"}`.
@@ -303,7 +308,16 @@ Alles optional (Werte oben sind die Defaults), Werte ganzzahlig und > 0, `maxUpl
 - **Range:** ein Bereich (`a-b`, `a-`, `-n`) gibt 206 mit `Content-Range` für **alle** Arten (Javalins `writeSeekableStream` tut das nur für Audio/Video und läuft async, darum eigene Auslieferung). Hinter dem Ende: 416 `media.range_invalid` mit `Content-Range: bytes */<n>`. Mehrere Bereiche, andere Einheit oder kaputte Syntax: ignoriert, 200 mit allem.
 - **Löschen:** `POST /media/{id}/delete`, nur der Besitzer (sonst 404), löscht erst die Zeile (Commit, gibt das Budget frei), dann die Datei. Scheitert das Löschen der Datei, steht WARN mit der Datei-Id im Log und eine Waise bleibt in `media/tmp` (Aufräumen: PR C). 204.
 - **Ports** (SECURITY DEFINER): `media.file_info(uuid)` liefert `owner_id, kind, purpose, status, expires_at` (leer für unbekannt). `media.claim(file, user, purpose)` ist wahr, wenn die Datei `user` gehört, `purpose` passt, nicht `rejected` und nicht abgelaufen ist. Ein anderes Modul ruft `claim` auf, bevor es eine Datei-Id speichert. **`file_info` liefert `owner_id` und `status` für jede Id**: nur geprüfte Konsumenten (profile, chat) dürfen es in `dbUses` nennen.
-- **`Transcoder`:** Der Job `media.transcode` ruft `Transcoder.process(fileId, c)` (idempotent). In PR A tut die Implementierung nichts, die Datei bleibt `pending` (also nur für Besitzer und Admin sichtbar). `new MediaModule(Transcoder)` für Tests und PR B.
+- **Werkzeuge:** `vipsthumbnail`, `vipsheader`, `ffmpeg`, `ffprobe` (Install-Hinweis unter „Befehle“). Fehlt eins, ist das ein Startfehler mit dem Hinweis. Sie laufen als externe Prozesse, nie in der JVM.
+- **Transkodierung (Job `media.transcode`, `Transcode(fileId)`):** `MediaTranscoder.process` ist idempotent und tut nichts, wenn die Zeile fehlt, nicht `pending` ist oder der `storage_key` nicht `media/tmp/…` ist. Ablauf: Original in einen Arbeitsordner kopieren, prüfen, umwandeln, messen, Budget neu prüfen, speichern, Original löschen, `later(MediaProcessed(fileId, ownerId, ok))`.
+  - **Prüfen:** Foto: Lader `jpegload`/`pngload`/`webpload`, `Breite*Höhe <= maxPixels`. Audio: `format_name` aus mp3, ogg, mov/mp4/m4a, matroska/webm, mindestens ein Audio-Stream, **kein** Video-Stream außer einem Cover (`attached_pic`). Video: `format_name` mov/mp4 oder matroska/webm und mindestens ein Video-Stream. Alles andere: `rejected`.
+  - **Umwandeln:** Foto: `vipsthumbnail -s <max>x<max>>` nach `image/webp`, nur verkleinern, EXIF-Drehung angewendet, `keep=none` (kein EXIF/GPS). Video: VP9 + Opus in WebM (`video/webm`), höchstens `videoMaxHeight`, `-b:v videoBitrateKbps`, `-map_metadata -1`. Audio: Opus in Ogg (`audio/ogg`) mit `audioBitrateKbps`. `-t` ist das Restbudget (`profile`: Maximum minus die Dauer der eigenen anderen `pending`/`approved`-Dateien gleicher Art, `chat`: das Maximum), bei 0 `rejected`. Die gemessene Dauer (ffprobe auf dem Ergebnis) steht in `duration_ms`, `width`/`height` und `bytes` ebenso.
+  - **Budget neu:** Unter dem Advisory Lock von `media.reserve` werden Bytes und Dauer (100 ms Toleranz) mit den echten Werten gegen das Profil-Budget geprüft, sonst `rejected`.
+  - **Ergebnis:** Datei unter `media/<owner>/<id>.<webp|webm|ogg>`, Original weg. Status `approved` bei `autoApprove`. **Übergang:** ohne `autoApprove` wird auch `approved` gesetzt (WARN „media_review ohne security.create_case“), bis security den Fall `media_review` liefert.
+  - **Fehler:** kaputte Datei, falscher Typ, Zeitlimit, Budget: `rejected`, Original gelöscht, `MediaProcessed(ok=false)`, WARN mit Id und Grund-Code, **kein Throw** (kein Retry-Loop). Nur DB- und Storage-I/O-Fehler werfen.
+  - **Prozesse (`Proc`):** Argumentliste ohne Shell, stdin geschlossen, stdout/stderr in Dateien (höchstens 64 KiB gelesen), `processTimeoutSeconds` pro Aufruf, danach `destroyForcibly` (auch Kindprozesse), **leere Umgebung** (keine Secrets), Arbeitsordner pro Job (`yb-media-*`) wird gelöscht, höchstens `maxParallelTranscodes` Jobs gleichzeitig. Neue Aufrufe nur mit Konstanten, Config-Zahlen und Pfaden aus dem Arbeitsordner, **nie mit Eingaben von Clients**.
+- **`MediaReviewed`:** media abonniert `yb.ports.security.MediaReviewed(fileId, approved)`: `approved` setzt `pending` auf `approved`, sonst `rejected` und die Datei wird gelöscht. Nur `pending` wirkt. Eine noch nicht transkodierte Datei (`media/tmp/…`) wird nie freigegeben. **Nur das Modul security darf `MediaReviewed` auslösen**: Das Abo prüft den Auslöser nicht, jedes andere Modul mit diesem Event gehört in den Review.
+- **`Transcoder`:** Schnittstelle des Jobs. `new MediaModule()` nimmt den echten `MediaTranscoder`, `new MediaModule(Transcoder.NOOP)` ist für Tests ohne externe Programme (Dateien bleiben `pending`). Tests brauchen ein leeres Modul `security` in der Modulliste (`StubSecurity`), weil der Kernel jedes `uses()`-Modul kennen muss.
 - **GDPR:** Export: Metadaten (`id, kind, purpose, status, bytes, created_at`, kein Storage-Key). Löschen: Zähler, alle eigenen Zeilen und Dateien, idempotent. **Anders als beim HTTP-Löschen** löscht der Hook die Dateien innerhalb der tx (Zeilen zuerst, dann Storage): Scheitert ein Storage-Delete, rollt die tx zurück und der Job wird wiederholt (Retry-Semantik des Kernels).
 - **Tests:** `mod-media` testet gegen `StubAuth` (`X-Test-User: <uuid>` macht den User aus `auth.users` zum Principal, Tabelle in `src/test/resources/db/auth/001.sql`), weil ein Modul kein anderes `mod-*` kennen darf.
 

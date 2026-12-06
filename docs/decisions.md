@@ -1,5 +1,22 @@
 # Entscheidungen
 
+## 2026-12-06 — media Transkodierung: externe Programme, Ablehnung statt Retry, Übergang ohne security.create_case
+**Externe Prozesse auf fremden Dateien.** `Proc` startet vips, ffmpeg und ffprobe nur mit Argumentliste (keine Shell), stdin ist `/dev/null`, stdout und stderr gehen in Dateien des Arbeitsordners (höchstens 64 KiB werden gelesen), Zeitlimit mit `destroyForcibly` auch für Kindprozesse, **leere Umgebung** (nur `PATH`, `LANG`, `HOME`, `VIPS_CONCURRENCY`, `VIPS_BLOCK_UNTRUSTED`): Die Secrets des Kernels (`YB_*`) kommen nie in den Kindprozess. Argumente sind Konstanten, Zahlen aus der Config und Pfade im Arbeitsordner. Ein Arbeitsordner pro Job (`yb-media-*`), danach rekursiv gelöscht. Eine Semaphore (`maxParallelTranscodes`) um jeden Job.
+
+**Erst prüfen, dann umwandeln.** ffprobe (mit `-protocol_whitelist file`) muss ein erwartetes `format_name` und die richtigen Streams melden, Fotos müssen einen der Lader `jpegload`, `pngload`, `webpload` haben (kein SVG, PDF, Magick) und höchstens `maxPixels` Pixel (Dekompressionsbombe). `vipsthumbnail` bekommt `-s 1600x1600>`: nur verkleinern, nie vergrößern. `keep=none` entfernt EXIF/GPS und alle Metadaten, die EXIF-Drehung wird vorher angewendet. ffmpeg bekommt zusätzlich `-fs <maxUploadBytes>` als Obergrenze der Ausgabedatei.
+
+**Kaputt heißt `rejected`, nie Exception.** Ein Fehler des Programms, ein falscher Typ, zu viele Pixel, ein Zeitlimit oder ein gesprengtes Budget setzen die Zeile auf `rejected`, löschen das Original und lösen `MediaProcessed(ok=false)` aus, mit WARN aus Id und festem Grund-Code (kein Inhalt). Würde der Job werfen, versuchte db-scheduler es alle 5 min ohne Ende. Nur DB- und Storage-I/O-Fehler werfen und werden wiederholt.
+
+**Budget mit echten Werten.** Nach dem Transkodieren nimmt der Job denselben Advisory Lock wie `media.reserve`, sperrt die Zeile (`FOR UPDATE`, nur noch `pending`, sonst nichts tun: Löschen während der Arbeit und ein doppelter Job laufen so ins Leere) und prüft Bytes und gemessene Dauer gegen das Profil-Budget. Die Dauer hat 100 ms Toleranz (Container und Opus-Frames runden). Das Restbudget für `-t` ist das Maximum minus die Dauer der eigenen anderen Profil-Dateien gleicher Art, bei 0 wird abgelehnt. **Preis:** Die Job-tx und ihre Verbindung bleiben während der Umwandlung offen (bis zu `processTimeoutSeconds` pro Programm), sie hält aber keine Zeilensperre.
+
+**Übergang: Status ohne `security.create_case`.** `autoApprove` (nur Mandant `dev`, sonst Startfehler) gibt frei. Ohne `autoApprove` sollte ein Fall `media_review` angelegt werden und die Datei `pending` bleiben. `security.create_case` gibt es erst mit security PR B, ein `dbUses` auf eine fehlende Funktion wäre ein Startfehler. Bis dahin wird die Datei auch ohne `autoApprove` **mit WARN freigegeben**. Das ist eine bewusst lockere Zwischenstufe, die PR B von security schließt (dann `pending` + Fall).
+
+**`MediaReviewed` darf nur security auslösen.** Das Abo läuft bei `later` unter der Rolle media, prüft also nicht, wer das Event ausgelöst hat: Jedes Modul könnte es mit beliebigem Inhalt auslösen und so Dateien freigeben oder ablehnen. Review-Regel wie bei `legal.record_consent`: Kein anderes Modul als security löst `MediaReviewed` aus. Zusätzlich gibt das Abo eine Datei, deren Original noch in `media/tmp/` liegt (noch nicht transkodiert), nie frei: sonst läge das ungeprüfte Original mit Metadaten im Netz. Ablehnen geht immer.
+
+**Lücke:** Scheitert der Commit der Job-tx nach dem Löschen des Originals, findet der Retry das Original nicht mehr und lehnt die Datei ab (`original_missing`). Das Fenster ist ein Commit-Fehler groß und die Datei lässt sich neu hochladen.
+
+**VP9 und Opus ohne `-deadline`/`-cpu-used`.** Die Parameter stehen so im Vertrag (Standardqualität). Ein langsamer Encoder ist durch `processTimeoutSeconds` begrenzt, nicht durch Tuning.
+
 ## 2026-12-06 — media Upload: HEIC abgelehnt, Dauer vorläufig 0, 404 statt 403, Transcoder zuerst ein No-op
 **HEIC/HEIF wird mit 415 abgelehnt.** `vips` liest HEIC nur mit libheif (HEVC, Patente), das wollen wir nicht mitliefern. Der Fehlertext sagt, dass JPEG oder PNG hochgeladen werden sollen. Preis: iPhone-Nutzer müssen "Kompatibel" statt "Effizient" wählen oder der Browser wandelt um.
 
