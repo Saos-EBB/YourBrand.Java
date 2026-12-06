@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -101,6 +102,15 @@ class KernelRoutesTest extends PostgresTest {
     void roleWithWrongRoleIs403() throws Exception {
         assertProblem(get("/t/admin", USER, "editor"), 403, "http.forbidden");
         assertProblem(get("/t/admin", USER, null), 403, "http.forbidden");
+    }
+
+    @Test
+    void ownerSatisfiesAdminButNotOtherRoles() throws Exception {
+        assertEquals(200, get("/t/admin", USER, "owner").statusCode());
+        assertProblem(get("/t/admin", USER, "editor,moderator"), 403, "http.forbidden");
+        assertFalse(new Access.Role("owner").allows(java.util.Set.of("admin")));
+        assertFalse(new Access.Role("editor").allows(java.util.Set.of("owner")));
+        assertTrue(new Access.Role("admin").allows(java.util.Set.of("owner")));
     }
 
     @Test

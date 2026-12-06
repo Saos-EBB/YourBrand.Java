@@ -72,6 +72,7 @@ public final class SecurityModule implements Module {
         ctx.provide(ContentFilter.class, WordFilter.parse(ctx.config()));
         ctx.gdpr(new SecurityGdpr());
         ctx.nav("security.nav.blocks", "/security/blocks", Access.USER, 800);
+        AdminCases.register(ctx, moderation);
 
         ctx.route(HandlerType.POST, "/security/report", RouteClass.NORMAL, Access.USER, c -> report(ctx, policy, c));
         ctx.route(HandlerType.POST, "/security/block/{userId}", RouteClass.NORMAL, Access.USER, c -> block(ctx, c));

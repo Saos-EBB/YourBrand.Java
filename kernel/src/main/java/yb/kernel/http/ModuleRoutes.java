@@ -243,7 +243,7 @@ public final class ModuleRoutes {
                 if (principal.isEmpty()) {
                     throw new ApiError(401, "http.unauthorized");
                 }
-                if (!principal.get().roles().contains(role.name())) {
+                if (!role.allows(principal.get().roles())) {
                     throw new ApiError(403, "http.forbidden");
                 }
             }
