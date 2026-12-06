@@ -90,11 +90,15 @@ public final class MediaModule implements Module {
         // Ohne storage soll der Start scheitern, nicht der erste Upload.
         ctx.storage();
 
+        boolean dev = "dev".equals(ctx.tenant().slug());
         MediaJournal journal = new MediaJournal(ctx.db());
         MediaUploads uploads = new MediaUploads(ctx, cfg, journal);
+        if (dev) {
+            // Nur dev: Foto-Import für das Modul devseed (Review-Regel: nur devseed nutzt den Port).
+            ctx.provide(yb.ports.devseed.SeedMedia.class, new MediaSeed(ctx, uploads));
+        }
         MediaServing serving = new MediaServing(ctx, journal);
 
-        boolean dev = "dev".equals(ctx.tenant().slug());
         if (cfg.autoApprove() && !dev) {
             throw new ModuleException("media.autoApprove ist nur im Mandanten dev erlaubt");
         }

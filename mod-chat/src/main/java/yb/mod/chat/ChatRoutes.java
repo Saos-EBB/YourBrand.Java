@@ -211,7 +211,16 @@ final class ChatRoutes {
             }
             media = UUID.fromString(mediaRaw.strip());
         }
-        String text = clean(c.formParam("text"), media != null);
+        UUID id = deliver(me, other, media, c.formParam("text"));
+        done(c, other, id);
+    }
+
+    /**
+     * Prüft und speichert eine Nachricht (Text, Rate-Limit, Filter, Medien) und schickt den WebSocket-Hinweis.
+     * Die Verbindung muss schon geprüft sein, die tx prüft sie noch einmal. Gemeinsam für die Route und den Dev-Seed.
+     */
+    UUID deliver(UUID me, UUID other, UUID media, String rawText) {
+        String text = clean(rawText, media != null);
         rateLimit(me);
         String list = filterList(text);
 
@@ -261,7 +270,7 @@ final class ChatRoutes {
         data.put("mediaId", media == null ? null : media.toString());
         data.put("at", Uuid7.instant(id).toString());
         publish(me, other, "chat.message.new", data);
-        done(c, other, id);
+        return id;
     }
 
     /** Eigene, nicht abgelehnte Chat-Datei (claim), und die Gegenseite darf sie sehen: share verlangt zusätzlich freigegeben und nicht abgelaufen. */
