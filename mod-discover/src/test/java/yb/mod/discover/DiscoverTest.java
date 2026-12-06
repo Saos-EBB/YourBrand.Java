@@ -497,7 +497,7 @@ class DiscoverTest extends PostgresTest {
             assertFalse(body.toLowerCase().matches(".*(lat|lon|coord).*"), body);
         }
         // rank liefert genau diese Spalten, die Tabellen und der Vorschlag haben keine Standortfelder
-        assertEquals(List.of("user_id", "distance_km", "age", "shared", "score"), asDiscover(alice, c -> {
+        assertEquals(List.of("user_id", "distance_km", "age", "shared", "score", "interests"), asDiscover(alice, c -> {
             try (PreparedStatement p = c.prepareStatement("SELECT * FROM discover.rank(?, 1, 10, 1)")) {
                 p.setObject(1, alice);
                 try (ResultSet rs = p.executeQuery()) {

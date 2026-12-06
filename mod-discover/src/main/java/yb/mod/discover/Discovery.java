@@ -32,7 +32,7 @@ final class Discovery {
     static final int MAX_NEXT = 100;
 
     /** Ein Eintrag der gecachten Rangliste: Entfernung in Stufen und die gemeinsamen Interessen-Ids. */
-    record Ranked(UUID userId, int distanceKm, int[] shared) {
+    record Ranked(UUID userId, int distanceKm, int[] shared, int[] all) {
     }
 
     private final ModuleDb db;
@@ -89,7 +89,7 @@ final class Discovery {
                 Card card = valid.get(r.userId());
                 if (card != null && out.size() < want) {
                     out.add(new Candidate(r.userId(), card.name(), card.age(), r.distanceKm(), card.photo(),
-                            Interests.slugs(r.shared())));
+                            Interests.slugs(r.shared()), Interests.slugs(r.all())));
                 }
             }
             if (valid.size() < cached.size()) {
@@ -118,14 +118,15 @@ final class Discovery {
                 return List.<Ranked>of();
             }
             try (PreparedStatement p = c.prepareStatement(
-                    "SELECT user_id, distance_km, shared FROM discover.rank(?, ?, ?, ?)")) {
+                    "SELECT user_id, distance_km, shared, interests FROM discover.rank(?, ?, ?, ?)")) {
                 p.setObject(1, viewer);
                 p.setInt(2, LIST_SIZE);
                 p.setInt(3, cfg.wInterest());
                 p.setInt(4, cfg.wDistance());
                 try (ResultSet rs = p.executeQuery()) {
                     while (rs.next()) {
-                        out.add(new Ranked(rs.getObject(1, UUID.class), rs.getInt(2), ids(rs.getArray(3))));
+                        out.add(new Ranked(rs.getObject(1, UUID.class), rs.getInt(2), ids(rs.getArray(3)),
+                                ids(rs.getArray(4))));
                     }
                 }
             }

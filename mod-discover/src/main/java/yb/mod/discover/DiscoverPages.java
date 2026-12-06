@@ -117,8 +117,8 @@ final class DiscoverPages {
                 if (k.age() < minAge || k.age() > maxAge || k.distanceKm() > maxRadius) {
                     continue;
                 }
-                // Gemeinsame Interessen sind die einzigen, die das Modul kennt: es genügt eines der gewählten.
-                if (!slugs.isEmpty() && k.sharedInterestSlugs().stream().noneMatch(slugs::contains)) {
+                // Filter: der Kandidat hat mindestens eines der gewählten Interessen (egal, ob der Viewer es teilt).
+                if (!slugs.isEmpty() && k.interestSlugs().stream().noneMatch(slugs::contains)) {
                     continue;
                 }
                 tiles.add(new DiscoverViews.Tile(k.userId().toString(), k.displayName(), k.age(), k.distanceKm(),
