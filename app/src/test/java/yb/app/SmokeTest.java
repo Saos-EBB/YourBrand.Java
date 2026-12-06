@@ -264,7 +264,12 @@ class SmokeTest extends PostgresTest {
         // B antwortet (Text der Gegenseite, darf nie im Export von A stehen)
         String reply = "Antwort von Bob, bob-geheim-9";
         b.expect(200, b.post("/chat/" + ida + "/send", Map.of("text", reply)));
-        assertEquals(reply, wsA.await("chat.message.new").path("text").asText());
+        // Auch A bekommt seine eigene frühere Nachricht als Frame: bis zur Antwort überspringen.
+        JsonNode got = wsA.await("chat.message.new");
+        if (text.equals(got.path("text").asText())) {
+            got = wsA.await("chat.message.new");
+        }
+        assertEquals(reply, got.path("text").asText());
         assertNoPlaintext(reply);
 
         // 5. B blockiert A
