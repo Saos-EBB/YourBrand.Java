@@ -30,18 +30,17 @@ public final class ProfileModule implements Module {
     }
 
     /**
-     * {@code record_consent} nur für {@code art9_*} (die Prüfung steckt in {@link Profiles#saveSensitive}, neue Aufrufer
-     * gehören in den Review) und {@code claim} für das Hauptfoto.
+     * {@code record_own_consent} (nur eigener User, nur {@code art9_*}, erzwingt der Port) und {@code claim} für das Hauptfoto.
      */
     @Override
     public Set<String> dbUses() {
-        return Set.of("legal.record_consent(uuid, text[])", "media.claim(uuid, uuid, text)");
+        return Set.of("legal.record_own_consent(text[])", "media.claim(uuid, uuid, text)");
     }
 
     @Override
     public void start(ModuleContext ctx) {
-        this.profiles = new Profiles(ctx.db());
-        ctx.gdpr(new ProfileGdpr());
+        this.profiles = new Profiles(ctx.db(), ctx.crypto().fields());
+        ctx.gdpr(new ProfileGdpr(ctx.crypto().fields()));
     }
 
     /** Paket-privat: für die Seiten (nächster PR) und Tests, erst nach {@code start}. */

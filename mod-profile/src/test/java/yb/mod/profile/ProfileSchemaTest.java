@@ -44,7 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ProfileSchemaTest extends PostgresTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final double LAT = 48.0;
+    /** Mittelpunkt einer Rasterzelle (0,05 Grad), damit Kilometer-Versätze nicht über eine Zellgrenze laufen. */
+    private static final double LAT = 48.025;
     private static final double LON = 16.0;
     /** Grad Breite pro Kilometer. */
     private static final double DEG_PER_KM = 1 / 111.195;
@@ -85,7 +86,7 @@ class ProfileSchemaTest extends PostgresTest {
         module = new ProfileModule();
         probe = new Probe();
         kernel = TestKernel.start(tenant("dev", List.of("auth", "media", "legal", "profile", "probe")), secrets(),
-                crypto(), null, List.<Module>of(Stubs.auth(), Stubs.media(), Stubs.legal(), module, probe));
+                crypto(), null, List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), module, probe));
         profiles = module.profiles();
     }
 
@@ -247,7 +248,6 @@ class ProfileSchemaTest extends PostgresTest {
             try (Statement s = c.createStatement()) {
                 assertEquals(0, s.executeUpdate("UPDATE profile.sensitive SET lat = 0, lon = 0 WHERE user_id = '" + b + "'"));
                 assertEquals(0, s.executeUpdate("UPDATE profile.profiles SET display_name = 'x' WHERE user_id = '" + b + "'"));
-                assertEquals(0, s.executeUpdate("DELETE FROM profile.sensitive WHERE user_id = '" + b + "'"));
                 assertEquals(0, s.executeUpdate("DELETE FROM profile.user_interests WHERE user_id = '" + b + "'"));
             }
             try (Statement s = c.createStatement()) {
@@ -309,7 +309,8 @@ class ProfileSchemaTest extends PostgresTest {
             got.put(n.user(), n.km());
             assertEquals(30, n.age());
         }
-        assertEquals(Map.of(d1, 5, d7, 10, d9, 10, d12, 15), got);
+        // Raster: 1 km bleibt in der Zelle (5), 7 km eine Zelle weiter (5,6 km -> 10), 9,9 und 12 km zwei Zellen (11,1 km -> 15).
+        assertEquals(Map.of(d1, 5, d7, 10, d9, 15, d12, 15), got);
         // Sortiert nach Stufe, dann user_id.
         List<Near> list = nearby(viewer, 50);
         for (int i = 1; i < list.size(); i++) {
@@ -321,7 +322,7 @@ class ProfileSchemaTest extends PostgresTest {
 
     @Test
     void nearbyFiltersOnSteppedDistanceNotOnExactDistance() throws Exception {
-        UUID viewer = person(LAT, LON, false);
+        UUID viewer = person(LAT, LON, true);
         UUID d7 = north(7, true);
         // 7 km liegen in der Stufe 10: Radius 9 enthält es nicht, auch wenn 7 < 9 gilt.
         assertEquals(List.of(), nearby(viewer, 9));
@@ -335,7 +336,11 @@ class ProfileSchemaTest extends PostgresTest {
         UUID ok = north(2, true);
         UUID unpublished = north(2, false);
         UUID young = north(2, true);
-        exec("UPDATE profile.sensitive SET birth_date = current_date - interval '17 years' WHERE user_id = '" + young + "'");
+        // Altbestand: minderjährig und veröffentlicht, nur ohne Trigger herstellbar.
+        try (Connection c = superuser(); Statement st = c.createStatement()) {
+            st.execute("SET session_replication_role = replica");
+            st.execute("UPDATE profile.sensitive SET birth_date = current_date - interval '17 years' WHERE user_id = '" + young + "'");
+        }
         UUID deleted = north(2, true);
         exec("UPDATE auth.users SET deleted_at = now() WHERE id = '" + deleted + "'");
         UUID requested = north(2, true);
@@ -358,17 +363,17 @@ class ProfileSchemaTest extends PostgresTest {
         north(1, true);
         assertEquals(List.of(), nearby(noLoc, 50));
         assertEquals(List.of(), nearby(UUID.randomUUID(), 50));
-        UUID viewer = person(LAT, LON, false);
-        for (int bad : new int[] {0, -1, 501}) {
+        UUID viewer = person(LAT, LON, true);
+        for (int bad : new int[] {0, 1, 4, -1, 501}) {
             assertThrows(SQLException.class, () -> nearby(viewer, bad), "Radius " + bad);
         }
-        nearby(viewer, 1);
+        nearby(viewer, 5);
         nearby(viewer, 500);
     }
 
     @Test
     void nearbyListsInterestsOfOthers() throws Exception {
-        UUID viewer = person(LAT, LON, false);
+        UUID viewer = person(LAT, LON, true);
         UUID other = north(1, true);
         profiles.setInterests(other, Set.of("music", "books"));
         List<Near> n = nearby(viewer, 10);
@@ -379,8 +384,8 @@ class ProfileSchemaTest extends PostgresTest {
 
     @Test
     void consumerModuleUsesPortsButCannotReadProfileTables() throws Exception {
-        UUID viewer = person(LAT, LON, false);
-        UUID other = north(3, true);
+        UUID viewer = person(LAT, LON, true);
+        UUID other = north(2, true);
         profiles.setInterests(other, Set.of("music"));
         probe.ctx.get().db().tx(viewer, c -> {
             try (Statement s = c.createStatement()) {
@@ -484,6 +489,15 @@ class ProfileSchemaTest extends PostgresTest {
     // ---- Art. 9 ----
 
     private String sensitiveColumn(UUID u, String col) throws Exception {
+        if (Set.of("orientation", "religion", "health").contains(col)) {
+            try (Connection c = superuser(); Statement st = c.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT " + col + " FROM profile.sensitive WHERE user_id = '" + u + "'")) {
+                byte[] raw = rs.next() ? rs.getBytes(1) : null;
+                return raw == null ? null
+                        : new String(crypto().fields().decrypt(raw, "profile.sensitive." + col + ":" + u),
+                                java.nio.charset.StandardCharsets.UTF_8);
+            }
+        }
         return one("SELECT " + col + " FROM profile.sensitive WHERE user_id = '" + u + "'");
     }
 
@@ -673,28 +687,92 @@ class ProfileSchemaTest extends PostgresTest {
         assertFalse(zip.get("profile.json").contains("P" + b.toString().substring(0, 4)));
     }
 
-    @Test
-    void gdprDeleteRemovesOwnDataIdempotentlyAndKeepsOthers() throws Exception {
-        UUID a = person(LAT, LON, true);
-        UUID b = person(LAT, LON, true);
-        profiles.setInterests(a, Set.of("music"));
-        profiles.setInterests(b, Set.of("music"));
+    private void deleteAndWait(UUID u) throws Exception {
         GdprService gdpr = probe.ctx.get().port(GdprService.class);
-        assertNotNull(gdpr.requestDelete(a, DeleteOptions.defaults()));
+        UUID req = gdpr.requestDelete(u, DeleteOptions.defaults());
+        assertNotNull(req);
         long end = System.currentTimeMillis() + 20_000;
         while (System.currentTimeMillis() < end
-                && !"0".equals(one("SELECT count(*) FROM profile.profiles WHERE user_id = '" + a + "'"))) {
+                && !"done".equals(one("SELECT status FROM kernel.gdpr_requests WHERE id = '" + req + "'"))) {
             Thread.sleep(100);
         }
-        for (String t : List.of("profiles", "sensitive", "user_interests")) {
-            assertEquals("0", one("SELECT count(*) FROM profile." + t + " WHERE user_id = '" + a + "'"), t);
-            assertEquals("1", one("SELECT count(*) FROM profile." + t + " WHERE user_id = '" + b + "'"), t);
+        assertEquals("done", one("SELECT status FROM kernel.gdpr_requests WHERE id = '" + req + "'"));
+    }
+
+    @Test
+    void gdprDeleteAnonymizesIdempotentlyAndKeepsOthers() throws Exception {
+        exec("INSERT INTO legal.documents (kind) VALUES ('art9_health')");
+        UUID a = person(LAT, LON, true);
+        UUID b = person(LAT, LON, true);
+        profiles.saveSensitive(a, "health", "Allergie", true);
+        profiles.setInterests(a, Set.of("music"));
+        profiles.setInterests(b, Set.of("music"));
+        deleteAndWait(a);
+        // Hülle: Zeilen bleiben (Standort-Limit), alles Persönliche ist weg.
+        assertEquals("-", one("SELECT display_name FROM profile.profiles WHERE user_id = '" + a + "'"));
+        assertEquals("f", one("SELECT is_published FROM profile.profiles WHERE user_id = '" + a + "'"));
+        assertNull(one("SELECT bio FROM profile.profiles WHERE user_id = '" + a + "'"));
+        assertNull(one("SELECT city FROM profile.profiles WHERE user_id = '" + a + "'"));
+        for (String col : List.of("birth_date", "lat", "lon", "orientation", "religion", "health")) {
+            assertNull(sensitiveColumn(a, col), col);
         }
-        // Der Hook selbst ist idempotent.
-        ProfileGdpr hook = new ProfileGdpr();
+        assertNotNull(sensitiveColumn(a, "location_changed_at"), "Zeitstempel bleibt");
+        assertEquals("0", one("SELECT count(*) FROM profile.user_interests WHERE user_id = '" + a + "'"));
+        assertEquals("1", one("SELECT count(*) FROM profile.user_interests WHERE user_id = '" + b + "'"));
+        assertEquals("1", one("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + b + "' AND lat IS NOT NULL"));
+        // Zweiter Lauf: kein Fehler, kein Unterschied.
+        ProfileGdpr hook = new ProfileGdpr(crypto().fields());
         kernelTx(a, hook);
         kernelTx(a, hook);
-        assertEquals("1", one("SELECT count(*) FROM profile.profiles WHERE user_id = '" + b + "'"));
+        assertEquals("-", one("SELECT display_name FROM profile.profiles WHERE user_id = '" + a + "'"));
+        assertEquals("Wien", one("SELECT city FROM profile.profiles WHERE user_id = '" + b + "'"));
+    }
+
+    @Test
+    void roleProfileCanNeverDeleteProfilesOrSensitive() throws Exception {
+        UUID a = person(LAT, LON, true);
+        try (Connection c = asProfile(a); Statement s = c.createStatement()) {
+            assertThrows(SQLException.class, () -> s.executeUpdate("DELETE FROM profile.profiles WHERE user_id = '" + a + "'"));
+        }
+        try (Connection c = asProfile(a); Statement s = c.createStatement()) {
+            assertThrows(SQLException.class, () -> s.executeUpdate("DELETE FROM profile.sensitive WHERE user_id = '" + a + "'"));
+        }
+        try (Connection c = asProfile(a); Statement s = c.createStatement()) {
+            assertThrows(SQLException.class, () -> s.executeUpdate(
+                    "UPDATE profile.sensitive SET location_changed_at = now() - interval '1 day' WHERE user_id = '" + a + "'"));
+        }
+        assertEquals("1", one("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + a + "'"));
+    }
+
+    @Test
+    void locationLimitSurvivesGdprDelete() throws Exception {
+        UUID a = person(LAT, LON, true);
+        deleteAndWait(a);
+        // Der Zeitstempel blieb stehen: ein neuer Standort innerhalb von 10 Minuten wird abgelehnt.
+        assertApi(429, "profile.location_rate_limited", () -> profiles.saveLocation(a, 10, 10));
+        exec("UPDATE profile.sensitive SET location_changed_at = now() - interval '11 minutes' WHERE user_id = '" + a + "'");
+        profiles.saveLocation(a, 10, 10);
+    }
+
+    @Test
+    void locationTriggerIgnoresCallerTimestampAndClearingKeepsIt() throws Exception {
+        UUID a = person(LAT, LON, false);
+        String t0 = one("SELECT location_changed_at FROM profile.sensitive WHERE user_id = '" + a + "'");
+        assertNotNull(t0);
+        // Auch per SQL (Superuser) bleibt das Limit: Standortwechsel innerhalb von 10 Minuten scheitert mit YB030.
+        SQLException e = assertThrows(SQLException.class,
+                () -> exec("UPDATE profile.sensitive SET lat = 1, lon = 1 WHERE user_id = '" + a + "'"));
+        assertEquals("YB030", e.getSQLState());
+        exec("UPDATE profile.sensitive SET location_changed_at = now() - interval '1 hour' WHERE user_id = '" + a + "'");
+        // Der mitgeschickte Zeitstempel zählt nicht, der Trigger setzt now().
+        exec("UPDATE profile.sensitive SET lat = 1, lon = 1, location_changed_at = now() - interval '1 year' WHERE user_id = '" + a + "'");
+        assertEquals("1", one("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + a
+                + "' AND location_changed_at > now() - interval '1 minute'"));
+        // Leeren ist erlaubt und ändert den Zeitstempel nicht, Neusetzen danach bleibt gesperrt.
+        exec("UPDATE profile.sensitive SET lat = NULL, lon = NULL WHERE user_id = '" + a + "'");
+        assertEquals("1", one("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + a
+                + "' AND location_changed_at > now() - interval '1 minute'"));
+        assertApi(429, "profile.location_rate_limited", () -> profiles.saveLocation(a, 2, 2));
     }
 
     private void kernelTx(UUID user, ProfileGdpr hook) {
@@ -709,5 +787,149 @@ class ProfileSchemaTest extends PostgresTest {
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    // ---- Raster, Viewer, Sperren, 18+, Verschlüsselung ----
+
+    /** Standort per SQL setzen und das 10-Minuten-Limit vorher zurückdrehen (Test-Hilfe, Superuser). */
+    private static void moveTo(UUID u, double lat, double lon) throws Exception {
+        exec("UPDATE profile.sensitive SET location_changed_at = now() - interval '1 hour' WHERE user_id = '" + u + "'");
+        exec("UPDATE profile.sensitive SET lat = " + lat + ", lon = " + lon + " WHERE user_id = '" + u + "'");
+    }
+
+    /** Länge einer Rasterzelle in Grad Länge auf der Breite {@code lat} (wie profile.snap). */
+    private static double lonStep(double lat) {
+        double slat = (Math.floor(lat / 0.05) + 0.5) * 0.05;
+        return 0.05 / Math.cos(Math.toRadians(Math.min(Math.abs(slat), 89.9)));
+    }
+
+    private static double lonCenter(double lat, double lon) {
+        double step = lonStep(lat);
+        return (Math.floor(lon / step) + 0.5) * step;
+    }
+
+    @Test
+    void nearbyDistanceDoesNotRefineBelowCellSize() throws Exception {
+        // Ziel zwei Zellen nördlich des Viewers, jeweils im Zellmittelpunkt plus Versatz innerhalb der Zelle.
+        double targetLat = LAT + 0.10;
+        double targetLon = lonCenter(targetLat, LON);
+        double viewerLon = lonCenter(LAT, LON);
+        UUID target = person(targetLat, targetLon, true);
+        List<UUID> viewers = new ArrayList<>();
+        double[][] viewerOffsets = {{0, 0}, {0.02, 0.3}, {-0.02, -0.3}, {0.02, -0.3}, {-0.02, 0.3}, {0.01, 0}};
+        for (double[] o : viewerOffsets) {
+            viewers.add(person(LAT + o[0], viewerLon + o[1] * lonStep(LAT), true));
+        }
+        double[][] targetOffsets = {{0, 0}, {0.02, 0.3}, {-0.02, -0.3}, {1 * DEG_PER_KM, 0}, {0, 1 * DEG_PER_KM}};
+        Set<Integer> seen = new java.util.HashSet<>();
+        for (double[] t : targetOffsets) {
+            moveTo(target, targetLat + t[0], targetLon + t[1] * (Math.abs(t[1]) > 0.1 ? lonStep(targetLat) : 1));
+            for (UUID v : viewers) {
+                List<Near> n = nearby(v, 100).stream().filter(x -> x.user().equals(target)).toList();
+                assertEquals(1, n.size());
+                seen.add(n.get(0).km());
+            }
+        }
+        assertEquals(1, seen.size(), "gleiche Stufe für jede Position innerhalb der Zellen: " + seen);
+        assertEquals(15, seen.iterator().next(), "zwei Zellen = 11,1 km = Stufe 15");
+    }
+
+    @Test
+    void nearbyNeedsAQualifiedViewer() throws Exception {
+        UUID other = north(2, true);
+        assertEquals(List.of(other), ids(nearby(person(LAT, LON, true), 50)));
+        // nicht veröffentlicht
+        assertEquals(List.of(), nearby(person(LAT, LON, false), 50));
+        // gelöscht, Löschung beantragt, gesperrt
+        UUID deleted = person(LAT, LON, true);
+        exec("UPDATE auth.users SET deleted_at = now() WHERE id = '" + deleted + "'");
+        UUID requested = person(LAT, LON, true);
+        exec("UPDATE auth.users SET delete_requested_at = now() WHERE id = '" + requested + "'");
+        UUID banned = person(LAT, LON, true);
+        exec("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = '" + banned + "'");
+        for (UUID v : List.of(deleted, requested, banned)) {
+            assertEquals(List.of(), nearby(v, 50), v.toString());
+        }
+        // Eine abgelaufene Sperre zählt nicht.
+        UUID expired = person(LAT, LON, true);
+        exec("UPDATE auth.users SET banned_until = now() - interval '1 day' WHERE id = '" + expired + "'");
+        assertFalse(nearby(expired, 50).isEmpty());
+        // Minderjähriger Viewer (Altbestand per SQL ohne Trigger).
+        UUID minor = person(LAT, LON, true);
+        try (Connection c = superuser(); Statement st = c.createStatement()) {
+            st.execute("SET session_replication_role = replica");
+            st.execute("UPDATE profile.sensitive SET birth_date = current_date - interval '17 years' WHERE user_id = '" + minor + "'");
+        }
+        assertEquals(List.of(), nearby(minor, 50));
+    }
+
+    @Test
+    void bannedUsersAreHiddenInNearbyCardAndInterestsOf() throws Exception {
+        UUID viewer = person(LAT, LON, true);
+        UUID banned = north(1, true);
+        UUID ok = north(1, true);
+        profiles.setInterests(banned, Set.of("music"));
+        profiles.setInterests(ok, Set.of("music"));
+        exec("UPDATE auth.users SET banned_until = now() + interval '1 day' WHERE id = '" + banned + "'");
+        assertEquals(List.of(ok), ids(nearby(viewer, 50)));
+        assertEquals("0", one("SELECT count(*) FROM profile.card WHERE user_id = '" + banned + "'"));
+        assertEquals("1", one("SELECT count(*) FROM profile.card WHERE user_id = '" + ok + "'"));
+        assertNull(one("SELECT profile.interests_of('" + banned + "')"));
+        assertNotNull(one("SELECT profile.interests_of('" + ok + "')"));
+        exec("UPDATE auth.users SET banned_until = now() - interval '1 minute' WHERE id = '" + banned + "'");
+        assertEquals("1", one("SELECT count(*) FROM profile.card WHERE user_id = '" + banned + "'"));
+    }
+
+    @Test
+    void publishedProfileKeepsAnAdultBirthDate() throws Exception {
+        UUID u = person(LAT, LON, true);
+        assertThrows(SQLException.class, () -> exec(
+                "UPDATE profile.sensitive SET birth_date = current_date - interval '17 years' WHERE user_id = '" + u + "'"));
+        assertThrows(SQLException.class, () -> exec("UPDATE profile.sensitive SET birth_date = NULL WHERE user_id = '" + u + "'"));
+        exec("UPDATE profile.sensitive SET birth_date = current_date - interval '19 years' WHERE user_id = '" + u + "'");
+        // Unveröffentlicht ist es nicht die Aufgabe des Triggers (Java prüft trotzdem).
+        UUID v = person(LAT, LON, false);
+        exec("UPDATE profile.sensitive SET birth_date = NULL WHERE user_id = '" + v + "'");
+    }
+
+    @Test
+    void cardHidesMinorsAndMissingBirthDates() throws Exception {
+        UUID adult = person(LAT, LON, true);
+        UUID minor = person(LAT, LON, true);
+        UUID noBirth = person(LAT, LON, true);
+        try (Connection c = superuser(); Statement st = c.createStatement()) {
+            st.execute("SET session_replication_role = replica");
+            st.execute("UPDATE profile.sensitive SET birth_date = current_date - interval '17 years' WHERE user_id = '" + minor + "'");
+            st.execute("UPDATE profile.sensitive SET birth_date = NULL WHERE user_id = '" + noBirth + "'");
+        }
+        assertEquals("1", one("SELECT count(*) FROM profile.card WHERE user_id = '" + adult + "'"));
+        assertEquals("0", one("SELECT count(*) FROM profile.card WHERE user_id IN ('" + minor + "', '" + noBirth + "')"));
+    }
+
+    @Test
+    void art9ColumnsHoldNoPlaintext() throws Exception {
+        UUID u = person(LAT, LON, false);
+        exec("INSERT INTO legal.documents (kind) VALUES ('art9_orientation'), ('art9_religion'), ('art9_health')");
+        for (String f : List.of("orientation", "religion", "health")) {
+            profiles.saveSensitive(u, f, "KLARTEXT-" + f, true);
+        }
+        try (Connection c = superuser(); Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT orientation, religion, health, sensitive::text FROM profile.sensitive sensitive WHERE user_id = '" + u + "'")) {
+            assertTrue(rs.next());
+            for (int i = 1; i <= 3; i++) {
+                String raw = new String(rs.getBytes(i), java.nio.charset.StandardCharsets.ISO_8859_1);
+                assertFalse(raw.contains("KLARTEXT"), "Spalte " + i);
+            }
+            assertFalse(rs.getString(4).contains("KLARTEXT"));
+        }
+        // Falsche AAD (anderes Feld, anderer User) entschlüsselt nicht.
+        byte[] raw;
+        try (Connection c = superuser(); Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT health FROM profile.sensitive WHERE user_id = '" + u + "'")) {
+            rs.next();
+            raw = rs.getBytes(1);
+        }
+        assertThrows(RuntimeException.class, () -> crypto().fields().decrypt(raw, "profile.sensitive.religion:" + u));
+        assertEquals("KLARTEXT-health", sensitiveColumn(u, "health"));
     }
 }

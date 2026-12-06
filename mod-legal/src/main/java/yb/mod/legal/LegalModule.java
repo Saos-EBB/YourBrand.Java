@@ -32,6 +32,7 @@ public final class LegalModule implements Module {
 
     static final String CURRENT_VERSIONS = "legal.current_versions()";
     static final String RECORD_CONSENT = "legal.record_consent(uuid, text[])";
+    static final String RECORD_OWN_CONSENT = "legal.record_own_consent(text[])";
 
     @Override
     public String name() {
@@ -40,7 +41,7 @@ public final class LegalModule implements Module {
 
     @Override
     public Set<String> dbPorts() {
-        return Set.of(CURRENT_VERSIONS, RECORD_CONSENT);
+        return Set.of(CURRENT_VERSIONS, RECORD_CONSENT, RECORD_OWN_CONSENT);
     }
 
     @Override

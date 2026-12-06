@@ -194,7 +194,7 @@ class ProfileSpecTest extends PostgresTest {
         UUID b = user();
         seed(a, true, adult(), 48.0, 16.0);
         seed(b, true, adult(), 49.0, 17.0);
-        exec("UPDATE profile.sensitive SET orientation = 'geheim' WHERE user_id = '" + b + "'");
+        exec("UPDATE profile.sensitive SET orientation = decode('0102', 'hex') WHERE user_id = '" + b + "'");
         try (Connection c = asProfile(a); Statement s = c.createStatement()) {
             try (ResultSet rs = s.executeQuery("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + b + "'")) {
                 rs.next();
@@ -204,12 +204,15 @@ class ProfileSpecTest extends PostgresTest {
                 rs.next();
                 assertEquals(1, rs.getLong(1), "nur die eigene Zeile sichtbar");
             }
-            assertEquals(0, s.executeUpdate("UPDATE profile.sensitive SET orientation = 'x' WHERE user_id = '" + b + "'"));
-            assertEquals(0, s.executeUpdate("DELETE FROM profile.sensitive WHERE user_id = '" + b + "'"));
-            assertEquals(1, s.executeUpdate("UPDATE profile.sensitive SET orientation = 'x' WHERE user_id = '" + a + "'"));
+            assertEquals(0, s.executeUpdate("UPDATE profile.sensitive SET orientation = decode('0a0b', 'hex') WHERE user_id = '" + b + "'"));
+            assertEquals(1, s.executeUpdate("UPDATE profile.sensitive SET orientation = decode('0a0b', 'hex') WHERE user_id = '" + a + "'"));
         }
-        assertEquals("geheim", one("SELECT orientation FROM profile.sensitive WHERE user_id = '" + b + "'"));
-        assertEquals("x", one("SELECT orientation FROM profile.sensitive WHERE user_id = '" + a + "'"));
+        // Loeschen ist fuer die Rolle profile gar nicht erlaubt (Standort-Limit), also Fehler statt 0 Zeilen.
+        try (Connection c = asProfile(a); Statement s = c.createStatement()) {
+            assertThrows(SQLException.class, () -> s.executeUpdate("DELETE FROM profile.sensitive WHERE user_id = '" + b + "'"));
+        }
+        assertEquals("0102", one("SELECT encode(orientation, 'hex') FROM profile.sensitive WHERE user_id = '" + b + "'"));
+        assertEquals("0a0b", one("SELECT encode(orientation, 'hex') FROM profile.sensitive WHERE user_id = '" + a + "'"));
     }
 
     @Test
@@ -258,32 +261,44 @@ class ProfileSpecTest extends PostgresTest {
         }
     }
 
+    /** Mittelpunkt der Rasterzelle (0,05 Grad) um LAT0 = 48.0, die Zelle 48,00 bis 48,05. */
+    private static final double CELL0 = 48.025;
+    private static final double CELL = 0.05;
+
     @Test
     void nearbyDistanceSteps() throws Exception {
+        // nearby rechnet mit Zellmittelpunkten (0,05 Grad = rund 5,57 km): Verschiebungen innerhalb der Zelle aendern
+        // nichts, jede Zelle weiter nach Norden sind 5,57 km mehr (1 Zelle -> 10, 2 -> 15, 3 -> 20).
         UUID viewer = user();
-        seed(viewer, true, adult(), LAT0, LON0);
-        UUID km1 = user();
-        UUID km7 = user();
-        UUID km95 = user();
-        UUID km12 = user();
+        seed(viewer, true, adult(), CELL0, LON0);
         UUID same = user();
-        seed(km1, true, adult(), lat(1), LON0);
-        seed(km7, true, adult(), lat(7), LON0);
-        seed(km95, true, adult(), lat(9.5), LON0);
-        seed(km12, true, adult(), lat(12), LON0);
-        seed(same, true, adult(), LAT0, LON0);
+        UUID km1 = user();
+        UUID inCell = user();
+        UUID cell1 = user();
+        UUID cell1b = user();
+        UUID cell2 = user();
+        UUID cell3 = user();
+        seed(same, true, adult(), CELL0, LON0);
+        seed(km1, true, adult(), CELL0 + 1 / KM_PER_DEG, LON0);
+        seed(inCell, true, adult(), CELL0 + 0.02, LON0);
+        seed(cell1, true, adult(), CELL0 + CELL, LON0);
+        seed(cell1b, true, adult(), CELL0 + CELL + 0.02, LON0);
+        seed(cell2, true, adult(), CELL0 + 2 * CELL, LON0);
+        seed(cell3, true, adult(), CELL0 + 3 * CELL, LON0);
 
         Map<UUID, Integer> got = new HashMap<>();
         List<Row> rows = nearby(viewer, 100);
         for (Row r : rows) {
             got.put(r.user(), r.distance());
         }
-        assertEquals(5, got.size());
-        assertEquals(5, got.get(km1), "1 km -> 5");
+        assertEquals(7, got.size());
         assertEquals(5, got.get(same), "0 km -> mindestens 5");
-        assertEquals(10, got.get(km7), "7 km -> 10");
-        assertEquals(10, got.get(km95), "9,5 km -> 10");
-        assertEquals(15, got.get(km12), "12 km -> 15");
+        assertEquals(5, got.get(km1), "1 km, gleiche Zelle -> 5");
+        assertEquals(5, got.get(inCell), "gleiche Zelle -> 5");
+        assertEquals(10, got.get(cell1), "1 Zelle = 5,6 km -> 10");
+        assertEquals(10, got.get(cell1b), "1 Zelle, anderer Punkt in der Zelle -> 10");
+        assertEquals(15, got.get(cell2), "2 Zellen = 11,1 km -> 15");
+        assertEquals(20, got.get(cell3), "3 Zellen = 16,7 km -> 20");
         for (int i = 1; i < rows.size(); i++) {
             Row p = rows.get(i - 1);
             Row q = rows.get(i);
@@ -360,9 +375,10 @@ class ProfileSpecTest extends PostgresTest {
         UUID viewer = user();
         seed(viewer, true, adult(), LAT0, LON0);
         assertThrows(SQLException.class, () -> nearby(viewer, 0));
+        assertThrows(SQLException.class, () -> nearby(viewer, 4), "kleinste Stufe ist 5");
         assertThrows(SQLException.class, () -> nearby(viewer, 501));
         assertThrows(SQLException.class, () -> nearby(viewer, -1));
-        nearby(viewer, 1);
+        nearby(viewer, 5);
         nearby(viewer, 500);
     }
 
@@ -467,6 +483,15 @@ class ProfileSpecTest extends PostgresTest {
     }
 
     private static String sens(UUID u, String field) throws Exception {
+        if (Set.of("orientation", "religion", "health").contains(field)) {
+            // Art.-9-Felder liegen als AES-GCM-Ciphertext (AAD profile.sensitive.<feld>:<user>) in der Spalte.
+            try (Connection c = superuser(); Statement st = c.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT " + field + " FROM profile.sensitive WHERE user_id = '" + u + "'")) {
+                byte[] raw = rs.next() ? rs.getBytes(1) : null;
+                return raw == null ? null : new String(crypto().fields().decrypt(raw, "profile.sensitive." + field + ":" + u),
+                        StandardCharsets.UTF_8);
+            }
+        }
         return one("SELECT " + field + " FROM profile.sensitive WHERE user_id = '" + u + "'");
     }
 
@@ -782,7 +807,7 @@ class ProfileSpecTest extends PostgresTest {
     }
 
     @Test
-    void gdprDeleteRemovesOwnDataAndIsIdempotent() throws Exception {
+    void gdprDeleteAnonymizesOwnDataAndIsIdempotent() throws Exception {
         allowArt9(true);
         UUID a = user();
         UUID b = user();
@@ -793,15 +818,20 @@ class ProfileSpecTest extends PostgresTest {
             profiles.setInterests(u, Set.copyOf(slugs(2)));
         }
         deleteAndWait(a);
-        assertEquals(0, count("SELECT count(*) FROM profile.profiles WHERE user_id = '" + a + "'"));
-        assertEquals(0, count("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + a + "'"));
+        // Die Zeilen bleiben als leere Huelle (Schutz des Standort-Limits), alles Persoenliche ist weg.
+        assertEquals("-", one("SELECT display_name FROM profile.profiles WHERE user_id = '" + a + "'"));
+        assertEquals("false", one("SELECT is_published FROM profile.profiles WHERE user_id = '" + a + "'"));
+        assertEquals(1, count("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + a + "'"));
+        for (String f : List.of("birth_date", "lat", "lon", "orientation", "religion", "health")) {
+            assertNull(sens(a, f), f);
+        }
         assertEquals(0, count("SELECT count(*) FROM profile.user_interests WHERE user_id = '" + a + "'"));
-        assertEquals(1, count("SELECT count(*) FROM profile.profiles WHERE user_id = '" + b + "'"));
-        assertEquals(1, count("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + b + "'"));
+        assertEquals("N" + b.toString().substring(0, 4), one("SELECT display_name FROM profile.profiles WHERE user_id = '" + b + "'"));
+        assertEquals(1, count("SELECT count(*) FROM profile.sensitive WHERE user_id = '" + b + "' AND lat IS NOT NULL"));
         assertEquals(2, count("SELECT count(*) FROM profile.user_interests WHERE user_id = '" + b + "'"));
         // zweiter Lauf: kein Fehler, keine Wirkung
         deleteAndWait(a);
-        assertEquals(0, count("SELECT count(*) FROM profile.profiles WHERE user_id = '" + a + "'"));
-        assertEquals(1, count("SELECT count(*) FROM profile.profiles WHERE user_id = '" + b + "'"));
+        assertEquals("-", one("SELECT display_name FROM profile.profiles WHERE user_id = '" + a + "'"));
+        assertEquals("N" + b.toString().substring(0, 4), one("SELECT display_name FROM profile.profiles WHERE user_id = '" + b + "'"));
     }
 }

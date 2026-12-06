@@ -1,5 +1,6 @@
 package yb.mod.profile;
 
+import yb.kernel.crypto.FieldCrypto;
 import yb.kernel.db.ModuleDb;
 import yb.kernel.http.ApiError;
 
@@ -8,6 +9,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.nio.charset.StandardCharsets;
 import java.time.Period;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -34,9 +36,16 @@ final class Profiles {
             Map.of("orientation", "orientation", "religion", "religion", "health", "health");
 
     private final ModuleDb db;
+    private final FieldCrypto crypto;
 
-    Profiles(ModuleDb db) {
+    Profiles(ModuleDb db, FieldCrypto crypto) {
         this.db = db;
+        this.crypto = crypto;
+    }
+
+    /** AAD der Art.-9-Felder: Ort und Zeile, ein Ciphertext lässt sich nicht in ein anderes Feld oder eine andere Zeile kopieren. */
+    static String aad(String field, UUID user) {
+        return "profile.sensitive." + field + ":" + user;
     }
 
     // ---- Texte ----
@@ -136,8 +145,8 @@ final class Profiles {
 
     /**
      * Speichert den genauen Standort (ungerundet, gerundet wird erst bei der Ausgabe in {@code nearby}). Eine
-     * Änderung höchstens alle {@value #LOCATION_MINUTES} Minuten: das Prüfen und Schreiben ist ein Statement, zwei
-     * parallele Aufrufe können das Limit also nicht umgehen.
+     * Änderung höchstens alle {@value #LOCATION_MINUTES} Minuten, durchgesetzt vom Trigger der DB (Zeilensperre, zwei
+     * parallele Aufrufe können das Limit nicht umgehen).
      */
     void saveLocation(UUID user, double lat, double lon) {
         if (user == null || !Double.isFinite(lat) || !Double.isFinite(lon)
@@ -146,20 +155,19 @@ final class Profiles {
         }
         db.tx(user, c -> {
             requireProfile(c, user);
-            int changed;
+            // Das Limit steckt im Trigger guard_location (SQLSTATE YB030), location_changed_at setzt nur er.
             try (PreparedStatement p = c.prepareStatement("""
-                    INSERT INTO profile.sensitive (user_id, lat, lon, location_changed_at) VALUES (?, ?, ?, now())
-                    ON CONFLICT (user_id) DO UPDATE SET lat = EXCLUDED.lat, lon = EXCLUDED.lon, location_changed_at = now()
-                    WHERE profile.sensitive.location_changed_at IS NULL
-                       OR profile.sensitive.location_changed_at <= now() - make_interval(mins => ?)""")) {
+                    INSERT INTO profile.sensitive (user_id, lat, lon) VALUES (?, ?, ?)
+                    ON CONFLICT (user_id) DO UPDATE SET lat = EXCLUDED.lat, lon = EXCLUDED.lon""")) {
                 p.setObject(1, user);
                 p.setDouble(2, lat);
                 p.setDouble(3, lon);
-                p.setInt(4, LOCATION_MINUTES);
-                changed = p.executeUpdate();
-            }
-            if (changed == 0) {
-                throw new ApiError(429, "profile.location_rate_limited");
+                p.executeUpdate();
+            } catch (SQLException e) {
+                if ("YB030".equals(e.getSQLState())) {
+                    throw new ApiError(429, "profile.location_rate_limited");
+                }
+                throw e;
             }
             return null;
         });
@@ -167,7 +175,7 @@ final class Profiles {
 
     /**
      * Art.-9-Feld ({@code orientation}, {@code religion}, {@code health}). Nur mit {@code consent = true} wird
-     * gespeichert, und nur wenn {@code legal.record_consent} die Einwilligung für {@code art9_<field>} in derselben
+     * gespeichert (verschlüsselt, AAD {@code profile.sensitive.<feld>:<user>}), und nur wenn {@code legal.record_own_consent} die Einwilligung für {@code art9_<field>} in derselben
      * tx aufgezeichnet hat. Ohne Einwilligung (oder mit leerem Wert) wird das Feld geleert.
      */
     void saveSensitive(UUID user, String field, String value, boolean consent) {
@@ -187,9 +195,9 @@ final class Profiles {
                 }
                 return null;
             }
-            try (PreparedStatement p = c.prepareStatement("SELECT legal.record_consent(?, ?)")) {
-                p.setObject(1, user);
-                p.setArray(2, c.createArrayOf("text", new String[] {"art9_" + field}));
+            // Der Port nimmt den User aus der tx (kernel.current_user_id()) und nur art9_*-Arten.
+            try (PreparedStatement p = c.prepareStatement("SELECT legal.record_own_consent(?)")) {
+                p.setArray(1, c.createArrayOf("text", new String[] {"art9_" + field}));
                 p.execute();
             } catch (SQLException e) {
                 // P0001 = RAISE EXCEPTION der Funktion: für diese Art gibt es kein Dokument. Alles andere ist ein Fehler.
@@ -202,7 +210,7 @@ final class Profiles {
                     "INSERT INTO profile.sensitive (user_id, " + column + ") VALUES (?, ?) "
                             + "ON CONFLICT (user_id) DO UPDATE SET " + column + " = EXCLUDED." + column)) {
                 p.setObject(1, user);
-                p.setString(2, clean);
+                p.setBytes(2, crypto.encrypt(clean.getBytes(StandardCharsets.UTF_8), aad(field, user)));
                 p.executeUpdate();
             }
             return null;
