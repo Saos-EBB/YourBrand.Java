@@ -134,7 +134,7 @@ public final class WebRuntime {
         return switch (access) {
             case Access.Public p -> true;
             case Access.User u -> principal.isPresent();
-            case Access.Role r -> principal.isPresent() && principal.get().roles().contains(r.name());
+            case Access.Role r -> principal.isPresent() && r.allows(principal.get().roles());
             case Access.Guest g -> principal.isEmpty();
         };
     }

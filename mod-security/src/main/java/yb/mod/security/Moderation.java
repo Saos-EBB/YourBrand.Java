@@ -57,56 +57,67 @@ final class Moderation {
 
     /** Strike für den Fall. Gibt das Ende einer ausgelösten Sperre zurück (bei dauerhaft {@link Instant#MAX}). */
     Optional<Instant> strike(UUID user, UUID caseId, UUID actor, String reason) {
-        Optional<Instant> until = ctx.db().tx(actor, c -> {
-            String category;
-            try (PreparedStatement p = c.prepareStatement("SELECT category FROM security.cases WHERE id = ?")) {
-                p.setObject(1, caseId);
-                try (ResultSet rs = p.executeQuery()) {
-                    if (!rs.next()) {
-                        throw new ApiError(404, "security.not_found");
-                    }
-                    category = rs.getString(1);
-                }
-            }
-            try (PreparedStatement p = c.prepareStatement(
-                    "SELECT security.add_strike(?, ?, ?, ?, ?, ?, ?, ?)")) {
-                p.setObject(1, user);
-                p.setObject(2, caseId);
-                p.setObject(3, actor);
-                p.setString(4, reason);
-                p.setBoolean(5, category != null && policy.isPerma(category));
-                p.setInt(6, policy.count());
-                p.setInt(7, policy.days());
-                p.setInt(8, policy.banDays());
-                try (ResultSet rs = p.executeQuery()) {
-                    rs.next();
-                    return Optional.ofNullable(rs.getObject(1, OffsetDateTime.class)).map(Moderation::instant);
-                }
-            } catch (SQLException e) {
-                throw mapped(e);
-            }
-        });
+        Optional<Instant> until = ctx.db().tx(actor, c -> strike(c, user, caseId, actor, reason));
         if (until.isPresent()) {
             ctx.wsHub().disconnect(user);
         }
         return until;
     }
 
+    /** Wie {@link #strike(UUID, UUID, UUID, String)} in der tx des Aufrufers. Trennt die WebSockets nicht: das macht der Aufrufer nach dem Commit. */
+    Optional<Instant> strike(Connection c, UUID user, UUID caseId, UUID actor, String reason) throws SQLException {
+        String category;
+        try (PreparedStatement p = c.prepareStatement("SELECT category FROM security.cases WHERE id = ?")) {
+            p.setObject(1, caseId);
+            try (ResultSet rs = p.executeQuery()) {
+                if (!rs.next()) {
+                    throw new ApiError(404, "security.not_found");
+                }
+                category = rs.getString(1);
+            }
+        }
+        try (PreparedStatement p = c.prepareStatement("SELECT security.add_strike(?, ?, ?, ?, ?, ?, ?, ?)")) {
+            p.setObject(1, user);
+            p.setObject(2, caseId);
+            p.setObject(3, actor);
+            p.setString(4, reason);
+            p.setBoolean(5, category != null && policy.isPerma(category));
+            p.setInt(6, policy.count());
+            p.setInt(7, policy.days());
+            p.setInt(8, policy.banDays());
+            try (ResultSet rs = p.executeQuery()) {
+                rs.next();
+                return Optional.ofNullable(rs.getObject(1, OffsetDateTime.class)).map(Moderation::instant);
+            }
+        } catch (SQLException e) {
+            throw mapped(e);
+        }
+    }
+
     /** Sperrt sofort. {@code untilOrNull == null} heißt dauerhaft. */
     void ban(UUID user, UUID caseId, Instant untilOrNull, UUID actor, String reason) {
         ctx.db().tx(actor, c -> {
-            try (PreparedStatement p = c.prepareStatement("SELECT security.ban(?, ?::uuid, ?, ?::uuid, ?)")) {
-                p.setObject(1, user);
-                p.setObject(2, caseId);
-                p.setObject(3, untilOrNull == null ? null : untilOrNull.atOffset(java.time.ZoneOffset.UTC));
-                p.setObject(4, actor);
-                p.setString(5, reason);
-                p.execute();
-                return null;
-            } catch (SQLException e) {
-                throw mapped(e);
-            }
+            ban(c, user, caseId, untilOrNull, actor, reason);
+            return null;
         });
+        ctx.wsHub().disconnect(user);
+    }
+
+    /** Wie {@link #ban(UUID, UUID, Instant, UUID, String)} in der tx des Aufrufers, ohne WebSocket-Trennung. */
+    void ban(Connection c, UUID user, UUID caseId, Instant untilOrNull, UUID actor, String reason) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("SELECT security.ban(?, ?::uuid, ?, ?::uuid, ?)")) {
+            p.setObject(1, user);
+            p.setObject(2, caseId);
+            p.setObject(3, untilOrNull == null ? null : untilOrNull.atOffset(java.time.ZoneOffset.UTC));
+            p.setObject(4, actor);
+            p.setString(5, reason);
+            p.execute();
+        } catch (SQLException e) {
+            throw mapped(e);
+        }
+    }
+
+    void disconnect(UUID user) {
         ctx.wsHub().disconnect(user);
     }
 

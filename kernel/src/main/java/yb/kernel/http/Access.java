@@ -15,7 +15,7 @@ public sealed interface Access permits Access.Public, Access.User, Access.Role, 
      */
     Access GUEST = new Guest();
 
-    /** Nur mit Principal (sonst 401) und dieser Rolle (sonst 403). */
+    /** Nur mit Principal (sonst 401) und dieser Rolle (sonst 403). {@code role("admin")} erfüllt auch die Rolle {@code owner}. */
     static Access role(String name) {
         return new Role(name);
     }
@@ -34,6 +34,11 @@ public sealed interface Access permits Access.Public, Access.User, Access.Role, 
             if (name == null || name.isBlank()) {
                 throw new IllegalArgumentException("Access.role: Name darf nicht leer sein");
             }
+        }
+
+        /** Rolle vorhanden. Als einzige Ausnahme erfüllt {@code owner} auch {@code admin} (keine allgemeine Hierarchie). */
+        public boolean allows(java.util.Set<String> roles) {
+            return roles.contains(name) || ("admin".equals(name) && roles.contains("owner"));
         }
     }
 }

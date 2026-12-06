@@ -119,6 +119,8 @@ class WebPagesTest extends PostgresTest {
 
         String admin = send(req("/").header("X-Test-User", USER.toString()).header("X-Test-Roles", "admin")).body();
         assertTrue(admin.contains("Verwaltung"), admin);
+        String owner = send(req("/").header("X-Test-User", USER.toString()).header("X-Test-Roles", "owner")).body();
+        assertTrue(owner.contains("Verwaltung"), owner);   // owner erfüllt Access.role("admin")
         // Reihenfolge nach order: öffentlich (10), Mein Bereich (20), Verwaltung (30)
         assertTrue(admin.indexOf("Öffentlich") < admin.indexOf("Mein Bereich"));
         assertTrue(admin.indexOf("Mein Bereich") < admin.indexOf("Verwaltung"));
