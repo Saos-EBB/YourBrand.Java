@@ -1,5 +1,20 @@
 # Entscheidungen
 
+## 2026-12-06 — profile Schema, Ports, Art. 9
+**Der Radius von `nearby` filtert auf der gestuften Entfernung.** Würde er auf der genauen Entfernung filtern, ließe sich mit Radius 1, 2, 3 … die Entfernung eines Profils auf 1 km eingrenzen, obwohl die Ausgabe nur 5-km-Stufen zeigt. Jetzt gilt `distance_km <= radius`: ein Profil in 7 km (Stufe 10) fehlt bei Radius 9. Der Index (`earth_box`) ist nur der grobe Vorfilter. Restrisiko: Wer seinen eigenen Standort alle 10 Minuten ändert, kann sich weiter an eine Position herantasten (Stufe 5 km). Das Limit bremst das, verhindert es nicht.
+
+**RLS auch auf `profiles` und `user_interests`, nicht nur auf `sensitive`.** `sensitive` und `user_interests` sind nur für die eigene Zeile sichtbar, `profiles` fremd nur wenn veröffentlicht und nur für den Besitzer änderbar. So scheitert ein vergessener `WHERE user_id = ?` in den Seiten (IDOR) an der DB. Mit `FORCE` gilt die RLS auch für `yb_migrator`, den Eigentümer der Port-Funktionen und der View: eine Lese-Policy `TO yb_migrator` gibt den Ports den Blick, sonst lieferten sie nichts. Fremde Interessen gibt es nur über `interests_of`.
+
+**Art.-9-Felder im Klartext, Schutz über RLS und Einwilligung.** Keine Feldverschlüsselung: die Felder sind kurz, werden nie durchsucht, und der Nutzen gegen einen DB-Zugriff ist gering, solange Schlüssel und DB beim selben Betreiber liegen. Offene Frage für Kevin. Einwilligung pro Feld über `legal.record_consent` mit den Arten `art9_orientation`, `art9_religion`, `art9_health` (optional, `legal/002.sql`). Ohne Dokument keine Speicherung.
+
+**`legal.record_consent` für profile.** profile nennt den Port wie auth, obwohl er für jede UUID schreibt. Die Beschränkung auf `art9_<feld>` und den eigenen User steckt nur in `Profiles.saveSensitive`. Eine DB-Regel dafür gäbe es erst mit einer eigenen Port-Funktion pro Modul. Review-Regel in AGENTS.md.
+
+**Zweite Absicherung in der DB.** Ein Trigger lässt `is_published` nur mit Geburtsdatum ab 18 zu (zusätzlich zu Java). Das Alter in Java rechnet mit `current_date` der DB, damit beide denselben Tag meinen.
+
+**`profile.uses` ist leer.** Der Kernel lehnt in `uses()` Namen ab, die nicht im JAR liegen, und ein Modul darf mod-security nicht kennen. `security` kommt mit den Seiten (PR B) dazu.
+
+**`media.claim` prüft nicht die Art der Datei.** `setMainPhoto` akzeptiert jede eigene, nicht abgelehnte Datei mit `purpose = profile`, auch Audio oder Video. PR B soll die Art prüfen (Port `media.file_info`).
+
 ## 2026-12-06 — security Fälle, Strikes, Sperren
 **`cases.source` ist `session_user`, kein Parameter.** `create_case` ist ein Port, jedes Modul mit Eintrag in `dbUses` kann Fälle gegen beliebige User anlegen. Damit man später sieht, wer es war, schreibt die SECURITY-DEFINER-Funktion die Rolle des Aufrufers selbst hinein. Es gibt kein `SET ROLE`, also ist der Wert nicht fälschbar. Der Port ist trotzdem nur für geprüfte Module gedacht (Review-Regel in AGENTS.md).
 
