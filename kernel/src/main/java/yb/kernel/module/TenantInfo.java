@@ -3,6 +3,7 @@ package yb.kernel.module;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Was ein Modul über seinen Mandanten wissen darf: Slug, Sprachen und sein eigener Ordner
@@ -16,6 +17,7 @@ public final class TenantInfo {
     private final Path moduleDir;
     private final String origin;
     private final List<String> trustedProxies;
+    private final Set<String> activeModules;
 
     /** {@code moduleDir} darf null sein (Tests ohne Ordner). Wird nur vom Kernel erzeugt. */
     public TenantInfo(String slug, String defaultLanguage, List<String> languages, Path moduleDir) {
@@ -30,6 +32,13 @@ public final class TenantInfo {
     /** Zusätzlich mit {@code http.trustedProxies} (nur zur Information, z. B. für Warnungen beim Start). */
     public TenantInfo(String slug, String defaultLanguage, List<String> languages, Path moduleDir, String origin,
                       List<String> trustedProxies) {
+        this(slug, defaultLanguage, languages, moduleDir, origin, trustedProxies, Set.of());
+    }
+
+    /** Zusätzlich mit den Namen aller aktiven Module (für {@link #isModuleActive}). */
+    public TenantInfo(String slug, String defaultLanguage, List<String> languages, Path moduleDir, String origin,
+                      List<String> trustedProxies, Set<String> activeModules) {
+        this.activeModules = Set.copyOf(activeModules);
         this.trustedProxies = List.copyOf(trustedProxies);
         this.origin = origin;
         this.slug = slug;
@@ -66,5 +75,10 @@ public final class TenantInfo {
     /** Die Einträge aus {@code http.trustedProxies}, leer wenn keine konfiguriert sind. */
     public List<String> trustedProxies() {
         return trustedProxies;
+    }
+
+    /** Ob das Modul in diesem Mandanten aktiv ist (z. B. ein {@code uses()}-Modul). */
+    public boolean isModuleActive(String module) {
+        return activeModules.contains(module);
     }
 }

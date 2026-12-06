@@ -48,6 +48,7 @@ class JobsTest extends PostgresTest {
     /** Ausgeführte Jobs: id → Rolle (current_user) des letzten Laufs. */
     static final Map<String, String> RAN_AS = new ConcurrentHashMap<>();
     static final Map<String, AtomicInteger> RUNS = new ConcurrentHashMap<>();
+    static final Map<String, Boolean> NOTX_CONN_NULL = new ConcurrentHashMap<>();
     static final AtomicInteger TICKS = new AtomicInteger();
     static final AtomicBoolean EVIL_DESERIALIZED = new AtomicBoolean();
     /** id → Kernel-Instanz, die den Job ausgeführt hat. */
@@ -80,6 +81,18 @@ class JobsTest extends PostgresTest {
             ctx.job(new OneTimeJob<>("testa.ping", Ping.class, (data, c) -> {
                 RUNS.computeIfAbsent(data.id(), k -> new AtomicInteger()).incrementAndGet();
                 RAN_AS.put(data.id(), currentUser(c));
+            }));
+            ctx.job(OneTimeJob.withoutTx("testa.notx", Ping.class, (data, c) -> {
+                RUNS.computeIfAbsent(data.id(), k -> new AtomicInteger()).incrementAndGet();
+                NOTX_CONN_NULL.put(data.id(), c == null);
+                String user = ctx.db().tx(null, conn -> currentUser(conn));
+                RAN_AS.put(data.id(), user);
+            }));
+            ctx.job(OneTimeJob.withoutTx("testa.notxflaky", Ping.class, (data, c) -> {
+                if (RUNS.computeIfAbsent(data.id(), k -> new AtomicInteger()).incrementAndGet() == 1) {
+                    throw new IllegalStateException("erster Versuch scheitert absichtlich");
+                }
+                RAN_AS.put(data.id(), "done");
             }));
             ctx.job(new OneTimeJob<>("testa.flaky", Ping.class, (data, c) -> {
                 if (RUNS.computeIfAbsent(data.id(), k -> new AtomicInteger()).incrementAndGet() == 1) {
@@ -303,6 +316,25 @@ class JobsTest extends PostgresTest {
         await(() -> RAN_AS.containsKey(id), "kein erfolgreicher Retry");
         assertEquals(2, RUNS.get(id).get());
         assertEquals("testa", RAN_AS.get(id));
+    }
+
+    @Test
+    void jobWithoutTxGetsNoConnectionButCanOpenShortTxs() {
+        String id = UUID.randomUUID().toString();
+        scheduleInTx("testa.notx", id, false);
+
+        await(() -> RAN_AS.containsKey(id), "Job ohne tx lief nicht");
+        assertTrue(NOTX_CONN_NULL.get(id), "c ist null");
+        assertEquals("testa", RAN_AS.get(id), "eigene tx unter der Rolle des Moduls");
+    }
+
+    @Test
+    void jobWithoutTxIsRetriedOnException() {
+        String id = UUID.randomUUID().toString();
+        scheduleInTx("testa.notxflaky", id, false);
+
+        await(() -> RAN_AS.containsKey(id), "kein erfolgreicher Retry");
+        assertEquals(2, RUNS.get(id).get());
     }
 
     private static void scheduleInTx(String name, String id, boolean rollback) {
