@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import yb.kernel.http.ApiError;
 import yb.kernel.module.ModuleContext;
+import yb.kernel.module.ModuleException;
 import yb.ports.media.MediaProcessed;
 
 import java.io.IOException;
@@ -41,6 +42,14 @@ final class MediaTranscoder implements Transcoder {
     private static final Set<String> PHOTO_LOADERS = Set.of("jpegload", "pngload", "webpload");
     private static final Set<String> AUDIO_FORMATS = Set.of("mp3", "ogg", "mov", "mp4", "m4a", "matroska", "webm");
     private static final Set<String> VIDEO_FORMATS = Set.of("mov", "mp4", "matroska", "webm");
+    private static final int MAX_STREAMS = 8;
+    /**
+     * Erlaubte Demuxer für ffmpeg und ffprobe ({@code -format_whitelist}), geprüft mit {@code ffmpeg -demuxers}:
+     * mov heißt dort "mov,mp4,m4a,3gp,3g2,mj2", matroska "matroska,webm". Ohne die Liste läse ffmpeg auch concat,
+     * hls oder image2 und damit beliebige lokale Dateien, die im Inhalt stehen.
+     */
+    private static final String VIDEO_WHITELIST = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm";
+    private static final String AUDIO_WHITELIST = VIDEO_WHITELIST + ",ogg,mp3";
 
     /** Die Datei wird abgelehnt. {@code code} ist ein fester Grund ohne Inhalt. */
     private static final class Reject extends Exception {
@@ -52,7 +61,7 @@ final class MediaTranscoder implements Transcoder {
         }
     }
 
-    private record Row(UUID id, UUID owner, String kind, String purpose, String key) {
+    private record Row(UUID id, UUID owner, String kind, String purpose, String key, long bytes) {
     }
 
     private record Result(Path file, String mime, String ext, long bytes, Integer durationMs, Integer width,
@@ -62,10 +71,14 @@ final class MediaTranscoder implements Transcoder {
     private final ModuleContext ctx;
     private final MediaConfig cfg;
     private final Proc proc;
+    private final yb.kernel.db.ModuleDb db;
+    private final boolean securityActive;
 
     MediaTranscoder(ModuleContext ctx, MediaConfig cfg) {
         this.ctx = ctx;
         this.cfg = cfg;
+        this.db = ctx.db();
+        this.securityActive = ctx.tenant().isModuleActive("security");
         this.proc = new Proc(cfg.processTimeoutSeconds(), cfg.maxParallelTranscodes());
     }
 
@@ -78,17 +91,26 @@ final class MediaTranscoder implements Transcoder {
             proc.run(dir, List.of("ffprobe", "-version"));
             proc.run(dir, List.of("vipsthumbnail", "--version"));
             proc.run(dir, List.of("vipsheader", "--version"));
-        } catch (Proc.ProcFailed | IOException e) {
-            throw new yb.kernel.module.ModuleException("media: ffmpeg, ffprobe, vipsthumbnail und vipsheader müssen "
+        } catch (Proc.ProcFailed | Proc.ProcInfraException | IOException e) {
+            throw new ModuleException("media: ffmpeg, ffprobe, vipsthumbnail und vipsheader müssen "
                     + "installiert sein (Debian/Ubuntu: apt-get install libvips-tools ffmpeg)");
         } finally {
             deleteTree(dir);
         }
     }
 
+    /** Läuft ohne tx ({@code c} ist null): Prozesse halten keine DB-Verbindung, jede DB-Arbeit ist eine kurze tx. */
     @Override
-    public void process(UUID fileId, Connection c) throws SQLException {
-        Row row = read(c, fileId);
+    public boolean needsTx() {
+        return false;
+    }
+
+    private enum Outcome { DONE, REJECTED, GONE }
+
+    @Override
+    public void process(UUID fileId, Connection c) {
+        // tx 1: lesen, ob es etwas zu tun gibt.
+        Row row = db.tx(null, conn -> read(conn, fileId));
         if (row == null) {
             return;
         }
@@ -98,24 +120,41 @@ final class MediaTranscoder implements Transcoder {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        String finalKey = null;
         try (Proc.Permit ignored = proc.acquire()) {
             Result r;
             try {
-                r = transcode(row, c, work);
+                r = transcode(row, proc.scope(work), work);
             } catch (Reject e) {
-                reject(c, row, e.code);
+                rejectEarly(row, e.code);
                 return;
             }
-            finalKey = finish(c, row, r);
-        } catch (Reject e) {
-            reject(c, row, e.code);
-        } catch (SQLException | RuntimeException e) {
-            // Die Datei im Endschlüssel gehört nicht zu einer committeten Zeile, also wieder weg.
-            if (finalKey != null) {
-                safeDelete(finalKey);
+            String finalKey = "media/" + row.owner() + "/" + row.id() + "." + r.ext();
+            // Ohne Lock und ohne Verbindung: erst die Datei, dann die kurze tx.
+            try (InputStream in = Files.newInputStream(r.file())) {
+                ctx.storage().put(finalKey, in, r.bytes(), r.mime());
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
             }
-            throw e;
+            Outcome o;
+            String why;
+            try {
+                Object[] res = db.tx(row.owner(), conn -> finish(conn, row, r, finalKey));
+                o = (Outcome) res[0];
+                why = (String) res[1];
+            } catch (RuntimeException e) {
+                safeDelete(finalKey);
+                throw e;
+            }
+            // Erst nach dem Commit löschen: Ein Fehler davor lässt das Original für den Retry stehen.
+            switch (o) {
+                case DONE -> safeDelete(row.key());
+                case REJECTED -> {
+                    safeDelete(finalKey);
+                    safeDelete(row.key());
+                    LOG.warn("media: Datei {} abgelehnt ({})", row.id(), why);
+                }
+                case GONE -> safeDelete(finalKey);
+            }
         } finally {
             deleteTree(work);
         }
@@ -125,20 +164,29 @@ final class MediaTranscoder implements Transcoder {
 
     private Row read(Connection c, UUID id) throws SQLException {
         try (PreparedStatement p = c.prepareStatement(
-                "SELECT owner_id, kind, purpose, status, storage_key FROM media.files WHERE id = ?")) {
+                "SELECT owner_id, kind, purpose, status, storage_key, bytes FROM media.files WHERE id = ?")) {
             p.setObject(1, id);
             try (ResultSet rs = p.executeQuery()) {
                 if (!rs.next() || !"pending".equals(rs.getString(4)) || !rs.getString(5).startsWith("media/tmp/")) {
                     return null;
                 }
-                return new Row(id, rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(5));
+                return new Row(id, rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(5),
+                        rs.getLong(6));
             }
         }
     }
 
     /** Original holen, prüfen, umwandeln, messen. Hier ist noch nichts in DB oder Storage geändert. */
-    private Result transcode(Row row, Connection c, Path work) throws Reject, SQLException {
+    private Result transcode(Row row, Proc.Scope scope, Path work) throws Reject {
         Path in = work.resolve("in");
+        try {
+            // Platz für Kopie, Ergebnis und Zwischenstand, sonst später (Retry), nicht ablehnen.
+            if (Files.getFileStore(work).getUsableSpace() < 3 * row.bytes()) {
+                throw new IllegalStateException("media: zu wenig Platz im Arbeitsordner");
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
         try (InputStream src = ctx.storage().get(row.key())) {
             Files.copy(src, in);
         } catch (ApiError e) {
@@ -151,9 +199,9 @@ final class MediaTranscoder implements Transcoder {
         }
         try {
             return switch (row.kind()) {
-                case "photo" -> photo(in, work);
-                case "video" -> video(row, c, in, work);
-                case "audio" -> audio(row, c, in, work);
+                case "photo" -> photo(in, scope);
+                case "video" -> video(row, in, work, scope);
+                case "audio" -> audio(row, in, work, scope);
                 default -> throw new Reject("kind");
             };
         } catch (Proc.ProcFailed e) {
@@ -161,24 +209,24 @@ final class MediaTranscoder implements Transcoder {
         }
     }
 
-    private Result photo(Path in, Path work) throws Reject, Proc.ProcFailed {
+    private Result photo(Path in, Proc.Scope scope) throws Reject, Proc.ProcFailed {
         // Nur die Lader, die der Upload auch zulässt (Magic Bytes): kein SVG, PDF, TIFF, Magick.
-        String loader = proc.run(work, List.of("vipsheader", "-f", "vips-loader", in.toString())).strip();
+        String loader = scope.run(List.of("vipsheader", "-f", "vips-loader", in.toString())).strip();
         if (!PHOTO_LOADERS.contains(loader)) {
             throw new Reject("format");
         }
-        long w = header(work, in, "width");
-        long h = header(work, in, "height");
+        long w = header(scope, in, "width");
+        long h = header(scope, in, "height");
         if (w <= 0 || h <= 0 || w * h > cfg.maxPixels()) {
             throw new Reject("pixels");
         }
-        Path out = work.resolve("out.webp");
+        Path out = scope.workDir().resolve("out.webp");
         int max = cfg.photoMaxPx();
         // Nur verkleinern ('>'), die EXIF-Drehung wendet vipsthumbnail an, keep=none entfernt alle Metadaten.
-        proc.run(work, List.of("vipsthumbnail", "--vips-concurrency=2", "-s", max + "x" + max + ">",
+        scope.run(List.of("vipsthumbnail", "--vips-concurrency=2", "-s", max + "x" + max + ">",
                 "--path=" + out + "[Q=" + cfg.photoQuality() + ",keep=none]", in.toString()));
-        long ow = header(work, out, "width");
-        long oh = header(work, out, "height");
+        long ow = header(scope, out, "width");
+        long oh = header(scope, out, "height");
         long bytes = size(out);
         if (ow <= 0 || oh <= 0 || ow > max || oh > max) {
             throw new Reject("output");
@@ -186,30 +234,35 @@ final class MediaTranscoder implements Transcoder {
         return new Result(out, "image/webp", "webp", bytes, null, (int) ow, (int) oh);
     }
 
-    private long header(Path work, Path file, String field) throws Reject, Proc.ProcFailed {
+    private long header(Proc.Scope scope, Path file, String field) throws Reject, Proc.ProcFailed {
         try {
-            return Long.parseLong(proc.run(work, List.of("vipsheader", "-f", field, file.toString())).strip());
+            return Long.parseLong(scope.run(List.of("vipsheader", "-f", field, file.toString())).strip());
         } catch (NumberFormatException e) {
             throw new Reject("header");
         }
     }
 
-    private Result video(Row row, Connection c, Path in, Path work) throws Reject, SQLException, Proc.ProcFailed {
-        JsonNode probe = probe(work, in);
-        Set<String> formats = formats(probe);
-        if (disjoint(formats, VIDEO_FORMATS) || streams(probe, "video", false) < 1) {
+    private Result video(Row row, Path in, Path work, Proc.Scope scope) throws Reject, Proc.ProcFailed {
+        JsonNode probe = probe(scope, in, VIDEO_WHITELIST);
+        if (disjoint(formats(probe), VIDEO_FORMATS) || streams(probe, "video", false) < 1) {
             throw new Reject("format");
         }
-        long seconds = restMs(row, c, cfg.profileVideoMaxMs());
+        checkStreams(probe);
+        int vIdx = firstIndex(probe, "video", false);
+        int aIdx = firstIndex(probe, "audio", true);
+        long seconds = restMs(row, cfg.profileVideoMaxMs());
         Path out = work.resolve("out.webm");
-        List<String> argv = ffmpegBase(in, seconds);
-        argv.addAll(List.of("-vf", "scale=-2:'min(" + cfg.videoMaxHeight() + ",ih)'",
+        List<String> argv = ffmpegBase(in, seconds, VIDEO_WHITELIST);
+        argv.addAll(List.of("-filter_threads", "2", "-vf", "scale=-2:'min(" + cfg.videoMaxHeight() + ",ih)'",
                 "-c:v", "libvpx-vp9", "-b:v", cfg.videoBitrateKbps() + "k",
-                "-c:a", "libopus", "-b:a", "96k",
-                "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn", "-threads", "2"));
-        argv.addAll(List.of("-fs", Long.toString(cfg.maxUploadBytes()), out.toString()));
-        proc.run(work, argv);
-        JsonNode m = probe(work, out);
+                "-c:a", "libopus", "-b:a", "96k", "-map", "0:" + vIdx));
+        if (aIdx >= 0) {
+            argv.addAll(List.of("-map", "0:" + aIdx));
+        }
+        argv.addAll(List.of("-sn", "-dn"));
+        outputOptions(argv, out);
+        scope.run(argv);
+        JsonNode m = probe(scope, out, VIDEO_WHITELIST);
         int dur = durationMs(m);
         JsonNode v = firstStream(m, "video");
         if (v == null) {
@@ -218,38 +271,60 @@ final class MediaTranscoder implements Transcoder {
         return new Result(out, "video/webm", "webm", size(out), dur, v.path("width").asInt(0), v.path("height").asInt(0));
     }
 
-    private Result audio(Row row, Connection c, Path in, Path work) throws Reject, SQLException, Proc.ProcFailed {
-        JsonNode probe = probe(work, in);
-        Set<String> formats = formats(probe);
+    private Result audio(Row row, Path in, Path work, Proc.Scope scope) throws Reject, Proc.ProcFailed {
+        JsonNode probe = probe(scope, in, AUDIO_WHITELIST);
         // Ein Cover (attached_pic) ist erlaubt, ein echter Video-Stream nicht (sonst wäre es ein Video als Audio).
-        if (disjoint(formats, AUDIO_FORMATS) || streams(probe, "audio", true) < 1 || streams(probe, "video", false) > 0) {
+        if (disjoint(formats(probe), AUDIO_FORMATS) || streams(probe, "audio", true) < 1
+                || streams(probe, "video", false) > 0) {
             throw new Reject("format");
         }
-        long seconds = restMs(row, c, cfg.profileAudioMaxMs());
+        checkStreams(probe);
+        int aIdx = firstIndex(probe, "audio", true);
+        long seconds = restMs(row, cfg.profileAudioMaxMs());
         Path out = work.resolve("out.ogg");
-        List<String> argv = ffmpegBase(in, seconds);
-        argv.addAll(List.of("-vn", "-c:a", "libopus", "-b:a", cfg.audioBitrateKbps() + "k",
-                "-map_metadata", "-1", "-map_chapters", "-1"));
-        argv.addAll(List.of("-fs", Long.toString(cfg.maxUploadBytes()), out.toString()));
-        proc.run(work, argv);
-        JsonNode m = probe(work, out);
+        List<String> argv = ffmpegBase(in, seconds, AUDIO_WHITELIST);
+        argv.addAll(List.of("-vn", "-c:a", "libopus", "-b:a", cfg.audioBitrateKbps() + "k", "-map", "0:" + aIdx));
+        outputOptions(argv, out);
+        scope.run(argv);
+        JsonNode m = probe(scope, out, AUDIO_WHITELIST);
         return new Result(out, "audio/ogg", "ogg", size(out), durationMs(m), null, null);
     }
 
-    private List<String> ffmpegBase(Path in, long ms) {
-        List<String> argv = new ArrayList<>(List.of("ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
-                "-protocol_whitelist", "file", "-i", in.toString(), "-t", ms / 1000 + "." + String.format("%03d", ms % 1000)));
-        return argv;
+    /** Eingabe-Optionen: nur die erlaubten Demuxer (kein concat, hls, image2 …) und nur lokale Dateien. */
+    private List<String> ffmpegBase(Path in, long ms, String whitelist) {
+        return new ArrayList<>(List.of("ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+                "-protocol_whitelist", "file", "-format_whitelist", whitelist, "-fflags", "+bitexact",
+                "-threads", "2", "-i", in.toString(), "-t", ms / 1000 + "." + String.format("%03d", ms % 1000)));
+    }
+
+    /** Ausgabe-Optionen: keine Metadaten (global, pro Stream, Kapitel), bitexact, Größenobergrenze. */
+    private void outputOptions(List<String> argv, Path out) {
+        argv.addAll(List.of("-map_metadata", "-1", "-map_metadata:s:v", "-1", "-map_metadata:s:a", "-1",
+                "-map_chapters", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
+                "-threads", "2", "-fs", Long.toString(cfg.maxUploadBytes()), out.toString()));
+    }
+
+    /** Höchstens 8 Streams, jedes Video höchstens {@code maxPixels} Pixel. */
+    private void checkStreams(JsonNode probe) throws Reject {
+        if (probe.path("streams").size() > MAX_STREAMS) {
+            throw new Reject("streams");
+        }
+        for (JsonNode s : probe.path("streams")) {
+            if ("video".equals(s.path("codec_type").asText())
+                    && (long) s.path("width").asInt(0) * s.path("height").asInt(0) > cfg.maxPixels()) {
+                throw new Reject("pixels");
+            }
+        }
     }
 
     /**
      * Restbudget in ms: bei {@code profile} das Maximum minus die Dauer der eigenen anderen Dateien gleicher Art
-     * (pending/approved), bei {@code chat} das Maximum. Ohne Rest wird die Datei abgelehnt.
+     * (pending/approved), bei {@code chat} das Maximum. Ohne Rest wird die Datei abgelehnt. Kurze eigene tx.
      */
-    private long restMs(Row row, Connection c, int maxMs) throws SQLException, Reject {
+    private long restMs(Row row, int maxMs) throws Reject {
         long rest = maxMs;
         if ("profile".equals(row.purpose())) {
-            rest -= usedDuration(c, row);
+            rest -= db.tx(row.owner(), conn -> usedDuration(conn, row));
         }
         if (rest <= 0) {
             throw new Reject("budget");
@@ -273,9 +348,9 @@ final class MediaTranscoder implements Transcoder {
 
     // ---- ffprobe ----
 
-    private JsonNode probe(Path work, Path file) throws Reject, Proc.ProcFailed {
-        String out = proc.run(work, List.of("ffprobe", "-v", "error", "-print_format", "json", "-show_format",
-                "-show_streams", "-protocol_whitelist", "file", file.toString()));
+    private JsonNode probe(Proc.Scope scope, Path file, String whitelist) throws Reject, Proc.ProcFailed {
+        String out = scope.run(List.of("ffprobe", "-v", "error", "-print_format", "json", "-show_format",
+                "-show_streams", "-protocol_whitelist", "file", "-format_whitelist", whitelist, file.toString()));
         try {
             JsonNode n = JSON.readTree(out);
             if (n == null || !n.path("format").isObject()) {
@@ -307,6 +382,17 @@ final class MediaTranscoder implements Transcoder {
         return n;
     }
 
+    /** Index des ersten Streams der Art (ohne Cover, außer {@code withCover}), -1 wenn keiner. */
+    private static int firstIndex(JsonNode probe, String type, boolean withCover) {
+        for (JsonNode s : probe.path("streams")) {
+            if (type.equals(s.path("codec_type").asText()) && (withCover
+                    || s.path("disposition").path("attached_pic").asInt(0) == 0)) {
+                return s.path("index").asInt(-1);
+            }
+        }
+        return -1;
+    }
+
     private static JsonNode firstStream(JsonNode probe, String type) {
         for (JsonNode s : probe.path("streams")) {
             if (type.equals(s.path("codec_type").asText())) {
@@ -330,11 +416,15 @@ final class MediaTranscoder implements Transcoder {
         }
     }
 
-    private static long size(Path f) throws Reject {
+    private long size(Path f) throws Reject {
         try {
             long n = Files.size(f);
             if (n <= 0) {
                 throw new Reject("output");
+            }
+            // ffmpeg bricht bei -fs ab: eine Ausgabe an der Grenze ist abgeschnitten.
+            if (n >= cfg.maxUploadBytes()) {
+                throw new Reject("output_too_large");
             }
             return n;
         } catch (IOException e) {
@@ -344,35 +434,32 @@ final class MediaTranscoder implements Transcoder {
 
     // ---- Abschluss ----
 
-    /** Budget neu prüfen, Ergebnis speichern, Zeile setzen, Original löschen. Gibt den Endschlüssel zurück. */
-    private String finish(Connection c, Row row, Result r) throws SQLException, Reject {
-        // Gleicher Lock wie media.reserve: Uploads und Transkodierungen desselben Owners laufen nacheinander.
+    /**
+     * Kurze tx 2: Lock wie {@code media.reserve}, Zeile sperren, noch pending?, Budget mit echten Werten, setzen.
+     * Ein gesprengtes Budget wird hier als {@code rejected} festgeschrieben (Commit), nicht per Exception.
+     * Gibt {Outcome, Grund} zurück.
+     */
+    private Object[] finish(Connection c, Row row, Result r, String finalKey) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("SELECT pg_advisory_xact_lock(?, hashtext(?))")) {
             p.setInt(1, LOCK_NS);
             p.setString(2, row.owner().toString());
             p.execute();
         }
-        // Zeile sperren und noch einmal prüfen: gelöscht oder von einem anderen Lauf erledigt heißt nichts tun.
+        // Gelöscht oder von einem anderen Lauf erledigt heißt nichts tun.
         try (PreparedStatement p = c.prepareStatement(
                 "SELECT 1 FROM media.files WHERE id = ? AND status = 'pending' AND storage_key = ? FOR UPDATE")) {
             p.setObject(1, row.id());
             p.setString(2, row.key());
             try (ResultSet rs = p.executeQuery()) {
                 if (!rs.next()) {
-                    return null;
+                    return new Object[]{Outcome.GONE, null};
                 }
             }
         }
-        if ("profile".equals(row.purpose())) {
-            recheckBudget(c, row, r);
+        if ("profile".equals(row.purpose()) && budgetExceeded(c, row, r)) {
+            setRejected(c, row);
+            return new Object[]{Outcome.REJECTED, "budget"};
         }
-        String finalKey = "media/" + row.owner() + "/" + row.id() + "." + r.ext();
-        try (InputStream in = Files.newInputStream(r.file())) {
-            ctx.storage().put(finalKey, in, r.bytes(), r.mime());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-        String status = status();
         try (PreparedStatement p = c.prepareStatement(
                 "UPDATE media.files SET storage_key = ?, mime = ?, bytes = ?, duration_ms = ?, width = ?, height = ?, "
                         + "status = ? WHERE id = ?")) {
@@ -382,25 +469,33 @@ final class MediaTranscoder implements Transcoder {
             p.setObject(4, r.durationMs());
             p.setObject(5, r.width());
             p.setObject(6, r.height());
-            p.setString(7, status);
+            p.setString(7, status());
             p.setObject(8, row.id());
             p.executeUpdate();
         }
-        ctx.storage().delete(row.key());
         ctx.events().later(new MediaProcessed(row.id(), row.owner(), true));
-        return finalKey;
+        return new Object[]{Outcome.DONE, null};
     }
 
+    /**
+     * Status nach der Umwandlung. {@code autoApprove}: freigegeben. Sonst wartet die Datei auf die Prüfung durch
+     * security ({@code pending}), die Zuweisung eines Falls kommt mit {@code security.create_case}. Ohne security
+     * (nur im Mandanten dev möglich, sonst Startfehler): freigegeben mit WARN.
+     */
     private String status() {
-        if (!cfg.autoApprove()) {
-            // Übergang: security.create_case('media_review', …) kommt mit security PR B. Bis dahin gibt es keine Prüfung.
-            LOG.warn("media: media_review ohne security.create_case, Datei wird ohne Prüfung freigegeben");
+        if (cfg.autoApprove()) {
+            return "approved";
         }
+        if (securityActive) {
+            LOG.warn("media: media_review ohne Fall, Datei bleibt pending");
+            return "pending";
+        }
+        LOG.warn("media: security ist nicht aktiv, Datei wird ohne Prüfung freigegeben");
         return "approved";
     }
 
     /** Echte Bytes und Dauer gegen das Profil-Budget, unter dem Lock des Owners. */
-    private void recheckBudget(Connection c, Row row, Result r) throws SQLException, Reject {
+    private boolean budgetExceeded(Connection c, Row row, Result r) throws SQLException {
         try (PreparedStatement p = c.prepareStatement(
                 "SELECT coalesce(sum(bytes), 0), coalesce(sum(duration_ms) FILTER (WHERE kind = ?), 0) "
                         + "FROM media.files WHERE owner_id = ? AND purpose = 'profile' "
@@ -414,27 +509,28 @@ final class MediaTranscoder implements Transcoder {
                 long dur = rs.getLong(2) + (r.durationMs() == null ? 0 : r.durationMs());
                 int max = "audio".equals(row.kind()) ? cfg.profileAudioMaxMs() : cfg.profileVideoMaxMs();
                 boolean timed = !"photo".equals(row.kind());
-                if (bytes > cfg.profileBudgetBytes() || (timed && dur > max + DURATION_SLACK_MS)) {
-                    throw new Reject("budget");
-                }
+                return bytes > cfg.profileBudgetBytes() || (timed && dur > max + DURATION_SLACK_MS);
             }
         }
     }
 
-    /** Abgelehnt: Zeile {@code rejected}, Original weg, Event. Kein Throw. */
-    private void reject(Connection c, Row row, String code) throws SQLException {
-        int n;
+    private void setRejected(Connection c, Row row) throws SQLException {
         try (PreparedStatement p = c.prepareStatement(
                 "UPDATE media.files SET status = 'rejected' WHERE id = ? AND status = 'pending' AND storage_key = ?")) {
             p.setObject(1, row.id());
             p.setString(2, row.key());
-            n = p.executeUpdate();
+            p.executeUpdate();
         }
-        if (n == 0) {
-            return;
-        }
-        ctx.storage().delete(row.key());
         ctx.events().later(new MediaProcessed(row.id(), row.owner(), false));
+    }
+
+    /** Abgelehnt vor dem Speichern: Status festschreiben, danach das Original löschen. Kein Throw. */
+    private void rejectEarly(Row row, String code) {
+        db.tx(row.owner(), conn -> {
+            setRejected(conn, row);
+            return null;
+        });
+        safeDelete(row.key());
         LOG.warn("media: Datei {} abgelehnt ({})", row.id(), code);
     }
 

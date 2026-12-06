@@ -16,12 +16,19 @@ import java.util.concurrent.TimeUnit;
  * stdin geschlossen, stdout und stderr in Dateien des Arbeitsordners (höchstens 64 KiB werden gelesen), Zeitlimit mit
  * {@code destroyForcibly} auch für Kindprozesse, leere Umgebung (keine Secrets des Kernels im Kindprozess).
  * Argumente sind nur Konstanten, Zahlen aus der Config und absolute Pfade im Arbeitsordner.
+ *
+ * <p>Zwei Arten von Fehlern: {@link ProcFailed} heißt, die Eingabe ist schuld (sauberes Exit ungleich 0, Zeitlimit):
+ * Die Datei wird abgelehnt. {@link ProcInfraException} heißt, die Umgebung ist schuld (Programm nicht startbar oder
+ * fehlt, durch ein Signal beendet, z. B. OOM-Killer): Der Job wirft und wird wiederholt.
  */
 final class Proc {
 
     static final int MAX_OUTPUT = 64 * 1024;
+    /** Ein Prozess, der mit Exit 129..159 endet, wurde von einem Signal (1..31) beendet, nicht von sich selbst. */
+    private static final int SIGNAL_MIN = 129;
+    private static final int SIGNAL_MAX = 159;
 
-    /** Das Programm ist gescheitert (Exit ungleich 0, Zeitlimit, nicht startbar). {@code code} enthält nie Inhalt. */
+    /** Die Eingabe ist schuld (Exit ungleich 0, Zeitlimit). {@code code} enthält nie Inhalt. */
     static final class ProcFailed extends Exception {
         private final String code;
 
@@ -35,6 +42,13 @@ final class Proc {
         }
     }
 
+    /** Die Umgebung ist schuld (nicht startbar, Signal): Retry, nicht ablehnen. */
+    static final class ProcInfraException extends RuntimeException {
+        ProcInfraException(String message) {
+            super(message);
+        }
+    }
+
     /** Ein Platz der Semaphore, gehalten für einen ganzen Job. */
     @FunctionalInterface
     interface Permit extends AutoCloseable {
@@ -42,9 +56,27 @@ final class Proc {
         void close();
     }
 
+    /** Arbeitsordner und Gesamtfrist eines Jobs. */
+    final class Scope {
+        private final Path workDir;
+        private final long deadline;
+
+        private Scope(Path workDir, long deadline) {
+            this.workDir = workDir;
+            this.deadline = deadline;
+        }
+
+        Path workDir() {
+            return workDir;
+        }
+
+        String run(List<String> argv) throws ProcFailed {
+            return Proc.this.run(workDir, argv, deadline);
+        }
+    }
+
     private final int timeoutSeconds;
     private final Semaphore permits;
-    private int counter;
 
     Proc(int timeoutSeconds, int maxParallel) {
         this.timeoutSeconds = timeoutSeconds;
@@ -61,14 +93,30 @@ final class Proc {
         return permits::release;
     }
 
-    /** Führt das Programm aus und gibt stdout zurück (höchstens 64 KiB). */
+    /** Ein Job: alle Aufrufe zusammen haben höchstens {@code 3 × processTimeoutSeconds}. */
+    Scope scope(Path workDir) {
+        return new Scope(workDir, System.nanoTime() + TimeUnit.SECONDS.toNanos(3L * timeoutSeconds));
+    }
+
+    /** Ein einzelner Aufruf mit dem Zeitlimit pro Aufruf (ohne Gesamtfrist). */
     String run(Path workDir, List<String> argv) throws ProcFailed {
-        int n;
-        synchronized (this) {
-            n = counter++;
+        return run(workDir, argv, System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds));
+    }
+
+    private String run(Path workDir, List<String> argv, long deadline) throws ProcFailed {
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) {
+            throw new ProcFailed("deadline");
         }
-        Path out = workDir.resolve("stdout-" + n + ".txt");
-        Path err = workDir.resolve("stderr-" + n + ".txt");
+        long limit = Math.min(remaining, TimeUnit.SECONDS.toNanos(timeoutSeconds));
+        Path out;
+        Path err;
+        try {
+            out = Files.createTempFile(workDir, "stdout-", ".txt");
+            err = Files.createTempFile(workDir, "stderr-", ".txt");
+        } catch (IOException e) {
+            throw new ProcInfraException("media: Arbeitsordner nicht beschreibbar");
+        }
         ProcessBuilder pb = new ProcessBuilder(argv);
         pb.directory(workDir.toFile());
         pb.redirectInput(ProcessBuilder.Redirect.from(new File("/dev/null")));
@@ -86,10 +134,11 @@ final class Proc {
         try {
             p = pb.start();
         } catch (IOException e) {
-            throw new ProcFailed("start");
+            // Programm fehlt oder ist nicht ausführbar: kein Fehler der Datei.
+            throw new ProcInfraException("media: Programm " + argv.get(0) + " nicht startbar");
         }
         try {
-            if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            if (!p.waitFor(limit, TimeUnit.NANOSECONDS)) {
                 kill(p);
                 throw new ProcFailed("timeout");
             }
@@ -98,13 +147,17 @@ final class Proc {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("media: unterbrochen");
         }
-        if (p.exitValue() != 0) {
+        int exit = p.exitValue();
+        if (exit >= SIGNAL_MIN && exit <= SIGNAL_MAX) {
+            throw new ProcInfraException("media: " + argv.get(0) + " wurde durch ein Signal beendet (Exit " + exit + ")");
+        }
+        if (exit != 0) {
             throw new ProcFailed("exit");
         }
         try (InputStream in = Files.newInputStream(out)) {
             return new String(in.readNBytes(MAX_OUTPUT), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new ProcFailed("output");
+            throw new ProcInfraException("media: Ausgabe nicht lesbar");
         }
     }
 

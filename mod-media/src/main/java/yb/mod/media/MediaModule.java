@@ -63,8 +63,13 @@ public final class MediaModule implements Module {
         MediaUploads uploads = new MediaUploads(ctx, cfg);
         MediaServing serving = new MediaServing(ctx);
 
-        if (cfg.autoApprove() && !"dev".equals(ctx.tenant().slug())) {
+        boolean dev = "dev".equals(ctx.tenant().slug());
+        if (cfg.autoApprove() && !dev) {
             throw new ModuleException("media.autoApprove ist nur im Mandanten dev erlaubt");
+        }
+        // Fail closed: Ohne autoApprove entscheidet security über die Freigabe, ohne security gäbe es keine Prüfung.
+        if (!cfg.autoApprove() && !dev && !ctx.tenant().isModuleActive("security")) {
+            throw new ModuleException("media braucht security für die Freigabe (oder autoApprove im Mandanten dev)");
         }
         Transcoder tc = transcoder;
         if (tc == null) {
@@ -76,7 +81,10 @@ public final class MediaModule implements Module {
             LOG.warn("media.autoApprove ist an: Dateien werden ohne Prüfung freigegeben");
         }
         Transcoder use = tc;
-        ctx.job(new OneTimeJob<>("media.transcode", Transcode.class, (d, c) -> use.process(d.fileId(), c)));
+        // Der echte Transcoder hält keine Verbindung, solange Prozesse laufen (siehe docs/decisions.md).
+        ctx.job(use.needsTx()
+                ? new OneTimeJob<>("media.transcode", Transcode.class, (d, c) -> use.process(d.fileId(), c))
+                : OneTimeJob.withoutTx("media.transcode", Transcode.class, (d, c) -> use.process(d.fileId(), c)));
         // Nur security darf MediaReviewed auslösen (Review-Regel, siehe AGENTS.md).
         ctx.events().on(MediaReviewed.class, new MediaReviews(ctx.storage())::handle);
         ctx.gdpr(new MediaGdpr(ctx.storage()));
