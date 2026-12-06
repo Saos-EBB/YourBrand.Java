@@ -171,6 +171,19 @@ class WebPagesTest extends PostgresTest {
     }
 
     @Test
+    void navBadgeIsNotComputedForFetchFragments() throws Exception {
+        UUID u = UUID.randomUUID();
+        BADGES.put(u, 3);
+        int before = BADGE_CALLS.get();
+        HttpResponse<String> res = send(req("/").header("X-Test-User", u.toString()).header("X-Requested-With", "fetch"));
+        assertEquals(200, res.statusCode());
+        assertFalse(res.body().contains("data-nav-badge"), res.body());
+        assertEquals(before, BADGE_CALLS.get());
+        assertTrue(send(req("/").header("X-Test-User", u.toString())).body().contains("data-nav-badge>3<"));
+        assertEquals(before + 1, BADGE_CALLS.get());
+    }
+
+    @Test
     void guestNavEntryIsVisibleOnlyWithoutPrincipal() throws Exception {
         String anonymous = send(req("/")).body();
         assertTrue(anonymous.contains("href=\"/w/guest\""), anonymous);

@@ -160,6 +160,38 @@ class ChatPagesTest extends PostgresTest {
     }
 
     @Test
+    void newMessageFrameCarriesMediaKind() throws Exception {
+        UUID file = UUID.randomUUID();
+        exec("INSERT INTO media.files (id, owner_id, kind, purpose, status, expires_at) VALUES ('" + file + "', '" + alice
+                + "', 'audio', 'chat', 'approved', now() + interval '1 hour')");
+        java.util.concurrent.BlockingQueue<String> frames = new java.util.concurrent.LinkedBlockingQueue<>();
+        http.newWebSocketBuilder().header("Origin", ORIGIN).header("X-Test-User", bob.toString())
+                .buildAsync(URI.create("ws://localhost:" + kernel.port() + "/ws"), new java.net.http.WebSocket.Listener() {
+                    @Override
+                    public java.util.concurrent.CompletionStage<?> onText(java.net.http.WebSocket ws, CharSequence d, boolean last) {
+                        frames.add(d.toString());
+                        ws.request(1);
+                        return null;
+                    }
+
+                    @Override
+                    public void onOpen(java.net.http.WebSocket ws) {
+                        ws.request(1);
+                    }
+                }).join();
+        HttpRequest r = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + kernel.port() + "/chat/" + bob + "/send"))
+                .header("Origin", ORIGIN).header("X-Test-User", alice.toString())
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("text=klang&media_id=" + file)).build();
+        assertEquals(303, http.send(r, HttpResponse.BodyHandlers.ofString()).statusCode());
+        String frame = frames.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(frame != null && frame.contains("\"mediaKind\":\"audio\""), frame);
+        assertEquals(303, send(alice, bob, "ohne").statusCode());
+        String plain = frames.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(plain != null && plain.contains("\"mediaKind\":null"), plain);
+    }
+
+    @Test
     void scriptHasNoDangerousSinksAndKeepsContractFeatures() throws Exception {
         Path js = Path.of("src/main/resources/static/chat/chat.js");
         String s = Files.readString(js);

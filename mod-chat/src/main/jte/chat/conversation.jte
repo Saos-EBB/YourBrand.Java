@@ -1,6 +1,6 @@
 @param yb.kernel.web.Page page
 @param yb.mod.chat.ChatViews.Conversation model
-<div data-chat="${model.otherId()}" data-me="${model.me()}" data-text-deleted="${page.t("chat.js.deleted")}" data-text-typing="${page.t("chat.js.typing")}" data-text-uploaded="${page.t("chat.js.uploaded")}" data-text-not_approved="${page.t("chat.js.not_approved")}" data-text-unsupported="${page.t("chat.js.unsupported")}" data-text-failed="${page.t("chat.js.failed")}" data-text-uploading="${page.t("chat.js.uploading")}" data-text-edited="${page.t("chat.edited")}">
+<div data-chat="${model.otherId()}" data-me="${model.me()}" data-text-deleted="${page.t("chat.js.deleted")}" data-text-typing="${page.t("chat.js.typing")}" data-text-uploaded="${page.t("chat.js.uploaded")}" data-text-not_approved="${page.t("chat.js.not_approved")}" data-text-unsupported="${page.t("chat.js.unsupported")}" data-text-failed="${page.t("chat.js.failed")}" data-text-uploading="${page.t("chat.js.uploading")}" data-text-too_large="${page.t("chat.js.too_large")}" data-text-unsupported_type="${page.t("chat.js.unsupported_type")}" data-text-rate_limited="${page.t("chat.js.rate_limited")}">
 <h1>@if(model.name() != null)${model.name()}@else${page.t("chat.deleted_user")}@endif</h1>
 <p><a href="/chat">${page.t("chat.back")}</a> <span data-presence="${model.otherId()}" data-text-online="${page.t("chat.online")}"></span> <span data-typing aria-live="polite"></span></p>
 @if(model.olderBefore() != null)

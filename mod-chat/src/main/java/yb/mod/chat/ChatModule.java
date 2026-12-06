@@ -54,7 +54,7 @@ public final class ChatModule implements Module {
         ChatRoutes routes = new ChatRoutes(ctx, cfg);
         ctx.events().on(yb.ports.security.UserBlocked.class, (e, c) -> routes.onBlocked(c, e.blocker(), e.blocked()));
         ctx.gdpr(new ChatGdpr(ctx.crypto().fields()));
-        
+
         ctx.nav("chat.nav", "/chat", Access.USER, 650, routes::unreadTotal);
         ctx.route(HandlerType.GET, "/chat", RouteClass.NORMAL, Access.USER, routes::overview);
         ChatPresence pr = new ChatPresence();

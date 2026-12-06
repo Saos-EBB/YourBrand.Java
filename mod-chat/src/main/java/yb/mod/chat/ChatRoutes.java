@@ -222,7 +222,7 @@ final class ChatRoutes {
         UUID id = Uuid7.next();
         byte[] enc = crypto.encrypt(text.getBytes(StandardCharsets.UTF_8), aad(id));
         UUID file = media;
-        ctx.db().tx(me, conn -> {
+        String kind = ctx.db().tx(me, conn -> {
             if (!connected(conn, me, other)) {
                 throw new ApiError(403, "chat.not_connected");
             }
@@ -236,8 +236,9 @@ final class ChatRoutes {
                 p.setObject(4, other);
                 p.executeUpdate();
             }
+            String mediaKind = null;
             if (file != null) {
-                checkMedia(conn, me, other, file);
+                mediaKind = checkMedia(conn, me, other, file);
             }
             try (PreparedStatement p = conn.prepareStatement(
                     "INSERT INTO chat.messages (id, a_id, b_id, sender_id, body_enc, media_id) "
@@ -255,7 +256,7 @@ final class ChatRoutes {
             if (list != null) {
                 flag(conn, list, id, me);
             }
-            return null;
+            return mediaKind;
         });
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", id.toString());
@@ -263,13 +264,15 @@ final class ChatRoutes {
         data.put("to", other.toString());
         data.put("text", text);
         data.put("mediaId", media == null ? null : media.toString());
+        data.put("mediaKind", media == null ? null : kind);
         data.put("at", Uuid7.instant(id).toString());
         publish(me, other, "chat.message.new", data);
         done(c, other, id);
     }
 
     /** Eigene, nicht abgelehnte Chat-Datei (claim), und die Gegenseite darf sie sehen: share verlangt zusätzlich freigegeben und nicht abgelaufen. */
-    private static void checkMedia(Connection conn, UUID me, UUID other, UUID file) throws SQLException {
+    /** Prüft und gibt die Datei frei, liefert die Art ({@code photo|audio|video}) aus {@code file_info}. */
+    private static String checkMedia(Connection conn, UUID me, UUID other, UUID file) throws SQLException {
         boolean ok;
         try (PreparedStatement p = conn.prepareStatement(
                 "SELECT media.claim(?, ?, 'chat')")) {
@@ -292,6 +295,12 @@ final class ChatRoutes {
         }
         if (!ok) {
             throw new ApiError(400, "chat.media_invalid");
+        }
+        try (PreparedStatement p = conn.prepareStatement("SELECT kind FROM media.file_info(?)")) {
+            p.setObject(1, file);
+            try (ResultSet rs = p.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
         }
     }
 
@@ -621,10 +630,14 @@ final class ChatRoutes {
         c.header("Cache-Control", "no-store");
     }
 
-    /** Nav-Badge: ungelesene Nachrichten über alle sichtbaren Unterhaltungen (gleiche Regeln wie {@code data-unread}), höchstens 100. */
+    /**
+     * Nav-Badge: ungelesene Nachrichten über die ersten 200 Unterhaltungen (wie die Übersicht, gleiche Regeln wie
+     * {@code data-unread}), höchstens 100, eine mengenbasierte Abfrage. Kein Cache: jede Seite eines Users fragt neu.
+     */
     int unreadTotal(UUID me) {
         return ctx.db().tx(me, conn -> {
-            String sql = "SELECT COALESCE(sum(u.n), 0) FROM chat.conversations c "
+            String sql = "SELECT COALESCE(sum(u.n), 0) FROM (SELECT c.* FROM chat.conversations c WHERE (c.a_id = ? OR c.b_id = ?) "
+                    + "ORDER BY c.a_id, c.b_id LIMIT 200) c "
                     + "CROSS JOIN LATERAL (SELECT CASE WHEN c.a_id = ? THEN c.b_id ELSE c.a_id END AS other, "
                     + "  CASE WHEN c.a_id = ? THEN c.a_read_upto ELSE c.b_read_upto END AS read_upto) o "
                     + "CROSS JOIN LATERAL (SELECT count(*) AS n FROM (SELECT 1 FROM chat.messages m "
@@ -632,7 +645,7 @@ final class ChatRoutes {
                     + "  AND (o.read_upto IS NULL OR m.id > o.read_upto) "
                     + "  AND NOT EXISTS (SELECT 1 FROM chat.hidden h WHERE h.user_id = ? AND h.message_id = m.id) "
                     + "  LIMIT 100) x) u "
-                    + "WHERE (c.a_id = ? OR c.b_id = ?) AND connections.is_accepted(?, o.other) "
+                    + "WHERE connections.is_accepted(?, o.other) "
                     + (security ? "AND NOT security.is_blocked(?, o.other) " : "");
             try (PreparedStatement p = conn.prepareStatement(sql)) {
                 int n = security ? 8 : 7;

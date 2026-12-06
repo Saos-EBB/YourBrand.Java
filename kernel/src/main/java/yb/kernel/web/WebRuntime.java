@@ -91,7 +91,7 @@ public final class WebRuntime {
     }
 
     private void respond(Context ctx, String template, Object model) {
-        Page page = page(ctx, null, true);
+        Page page = page(ctx, null, !Negotiation.isFetch(ctx));
         String body = templates.render(template, params(page, model));
         // Ein fetch von app.js will nur das Fragment, ein normaler Aufruf die ganze Seite.
         String html = Negotiation.isFetch(ctx) ? body : layout(page, body);

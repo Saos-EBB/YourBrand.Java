@@ -27,6 +27,7 @@
   // ---------------------------------------------------------------- WebSocket mit Backoff
   let ws = null;
   let attempt = 0;
+  let stableTimer = null;
   const open = () => ws && ws.readyState === WebSocket.OPEN;
   const send = (type, data) => {
     if (open()) ws.send(JSON.stringify({ type, data }));
@@ -35,13 +36,16 @@
     const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
     ws = new WebSocket(url);
     ws.addEventListener('open', () => {
-      attempt = 0;
+      // Backoff erst zurücksetzen, wenn die Verbindung hält (10 s offen oder erste Nachricht), sonst flattert sie.
+      clearTimeout(stableTimer);
+      stableTimer = setTimeout(() => { attempt = 0; }, 10000);
       askPresence();
       if (other) {
         sendRead();
       }
     });
     ws.addEventListener('message', (ev) => {
+      attempt = 0;
       let frame;
       try {
         frame = JSON.parse(ev.data);
@@ -52,6 +56,7 @@
     });
     // Auch bei 1008/1009 neu verbinden (mit Backoff), nie in einer engen Schleife.
     ws.addEventListener('close', () => {
+      clearTimeout(stableTimer);
       const delay = Math.min(MAX_BACKOFF_MS, 1000 * Math.pow(2, attempt)) + Math.random() * 1000;
       attempt = Math.min(attempt + 1, 16);
       setTimeout(connect, delay);
@@ -95,32 +100,24 @@
     span.className = 'chat-text';
     span.textContent = typeof d.text === 'string' ? d.text : '';
     li.appendChild(span);
-    if (typeof d.mediaId === 'string' && UUID.test(d.mediaId)) {
-      // Die Art kennt der Frame nicht: ein img, das scheitert, wird durch audio/video ersetzt (siehe unten).
-      li.appendChild(mediaElement(d.mediaId));
-    }
+    const el = typeof d.mediaId === 'string' && UUID.test(d.mediaId) ? mediaElement(d.mediaKind, d.mediaId) : null;
+    if (el) li.appendChild(el);
     list.appendChild(li);
   };
 
-  // Ohne Art im Frame zuerst als Bild versuchen, bei Fehler Audio, dann Video, bei Fehler nichts.
-  const mediaElement = (id) => {
-    const src = '/media/' + id;
-    const img = document.createElement('img');
-    img.alt = '';
-    img.src = src;
-    img.addEventListener('error', () => {
-      const audio = document.createElement('audio');
-      audio.controls = true;
-      audio.src = src;
-      audio.addEventListener('error', () => {
-        const video = document.createElement('video');
-        video.controls = true;
-        video.src = src;
-        if (audio.parentNode) audio.parentNode.replaceChild(video, audio);
-      });
-      if (img.parentNode) img.parentNode.replaceChild(audio, img);
-    }, { once: true });
-    return img;
+  // Genau ein Element nach der Art im Frame (photo|audio|video), alles andere wird ignoriert.
+  const mediaElement = (kind, id) => {
+    const tag = { photo: 'img', audio: 'audio', video: 'video' }[kind];
+    if (!tag) return null;
+    const el = document.createElement(tag);
+    if (tag === 'img') {
+      el.alt = '';
+      el.loading = 'lazy';
+    } else {
+      el.controls = true;
+    }
+    el.src = '/media/' + id;
+    return el;
   };
 
   const editMessage = (d) => {
@@ -202,15 +199,16 @@
   // ---------------------------------------------------------------- Senden
   const say = (msg) => { if (status) status.textContent = msg; };
   if (form) {
+    const button = form.querySelector('button[type="submit"]');
+    let sending = false;
     form.addEventListener('submit', async (ev) => {
-      const body = new URLSearchParams(new FormData(form));
-      const hasMedia = !!(mediaField && mediaField.value);
-      const hasText = !!(area && area.value.trim());
-      if (!hasText && !hasMedia) {
-        ev.preventDefault();
-        return;
-      }
       ev.preventDefault();
+      const hasMedia = !!(mediaField && mediaField.value);
+      const sentText = area ? area.value : '';
+      if (sending || (!sentText.trim() && !hasMedia)) return;
+      sending = true;
+      if (button) button.disabled = true;
+      const body = new URLSearchParams(new FormData(form));
       try {
         const res = await fetch(form.action, {
           method: 'POST', credentials: 'same-origin', body, redirect: 'manual',
@@ -220,15 +218,33 @@
           if (area) area.value = '';
           if (mediaField) mediaField.value = '';
           say('');
-          return;
-        }
-        if (hasMedia && res.status === 400) {
+          if (!open()) {
+            // Kein WebSocket: die Nachricht kommt nicht per Frame, also selbst anhängen (Medien: neu laden).
+            let id = null;
+            try {
+              id = (await res.json()).id;
+            } catch (e) {
+              id = null;
+            }
+            if (hasMedia || !id) {
+              location.reload();
+            } else {
+              addMessage({ id, from: me, to: other, text: sentText.trim(), at: new Date().toISOString() });
+            }
+          }
+        } else if (hasMedia && res.status === 400) {
           say(text('data-text-not_approved'));
-          return;
+        } else if (res.status === 429) {
+          say(text('data-text-rate_limited'));
+        } else {
+          say(text('data-text-failed'));
         }
-        say(text('data-text-failed'));
       } catch (e) {
         form.submit();   // Fallback: normaler POST ohne JS-Logik
+        return;
+      } finally {
+        sending = false;
+        if (button) button.disabled = false;
       }
     });
   }
@@ -254,6 +270,12 @@
         if (json && typeof json.id === 'string' && UUID.test(json.id) && mediaField) {
           mediaField.value = json.id;
           say(text('data-text-uploaded'));
+        } else if (res.status === 413) {
+          say(text('data-text-too_large'));
+        } else if (res.status === 415) {
+          say(text('data-text-unsupported_type'));
+        } else if (res.status === 429) {
+          say(text('data-text-rate_limited'));
         } else {
           say(text('data-text-failed'));
         }
