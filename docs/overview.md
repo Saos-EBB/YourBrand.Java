@@ -50,3 +50,4 @@ Vor dem ersten Start `.env` anlegen und die Keys erzeugen, siehe [README → Sta
 - Was gebaut wurde und was bewusst nicht → [build-log.md](build-log.md)
 - Bekannte Fehler und ihre Ursachen → [errors.md](errors.md)
 - Setup, Secrets, Key-Rotation → [README](../README.md)
+- Lizenz (alle Rechte vorbehalten, Code nur lesbar) → [LICENSE](../LICENSE)
