@@ -454,6 +454,17 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 
 **Offene Frage für Kevin:** Dürfen Admins andere Admins verwarnen und sperren? Heute ja, nur der Owner ist geschützt. Soll ein Admin vor anderen Admins geschützt sein (nur der Owner darf Admins sperren)?
 
+## 2026-12-06 — connections
+**`from` muss der User der tx sein.** `connections.request` und `remove` prüfen `kernel.current_user_id()` (SQLSTATE `YB020`). Ein Modul mit SQL-Injection kann so keine Anfragen im Namen anderer stellen. Restrisiko: ein Modul kann `app.user_id` selbst setzen (wie jede Rolle mit Zugriff auf `set_config`), das schützt nur gegen Codefehler, nicht gegen eine übernommene Modul-Rolle. Der `UserBlocked`-Handler setzt `app.user_id` deshalb nur transaktionslokal auf den Blocker.
+
+**Blockiert ergibt 404, nicht 403.** `request` liefert `blocked`, die Route antwortet 404 `connections.not_found`, damit der Blockierte nicht erfährt, dass er blockiert ist. Eine bestehende Verbindung wird dabei gelöscht.
+
+**Lock pro Paar auch in der Route.** `request`, `accept`, `decline` und `withdraw` nehmen denselben Advisory Lock. Sonst könnte ein `decline` zwischen Prüfung und `request` eines `accept` laufen und der Klick würde eine neue Anfrage in Gegenrichtung anlegen. Der Zustand vor dem Aufruf wird unter dem Lock gelesen, damit die WebSocket-Hinweise zum Ergebnis passen.
+
+**Hinweis-Skript nur auf `/connections`.** `notify.js` wird vom Template der Seite geladen. Ein Hinweis auf allen Seiten braucht einen Layout-Hook im Kernel (Module liefern Skripte für das Layout), das ist nicht Teil dieses Schritts. Offene Frage für Kevin.
+
+**`profile` in `uses()` heißt: das JAR muss mod-profile enthalten.** Der Kernel verlangt, dass jeder Name in `uses()` bekannt ist. Auf einem Stand ohne mod-profile startet die App mit aktivem connections nicht. Der PR gehört im Stack hinter das Modul profile.
+
 ## 2026-12-06 — media Aufräumen: Journal statt Listing
 
 **Der Storage-Port kann nicht auflisten, deshalb ein Journal.** Verwaiste Dateien (Upload ohne Zeile, Absturz zwischen `put` und Commit, Löschen der Datei nach gelöschter Zeile fehlgeschlagen) findet `media.cleanup` über `media.storage_journal`: Jeder Schlüssel wird vor dem `put` eingetragen und nach dem Commit der Zeile bzw. nach dem Löschen entfernt. Einträge älter als 1 Tag ohne Zeile sind Waisen. Alternativen: Verzeichnis-Listing im Port (würde S3/RustFS später festlegen) oder Dateinamen-Konvention mit Zeitstempel (nicht für Fremd-Backends tauglich). Ein zusätzlicher kurzer Journal-INSERT pro Upload ist der Preis.
@@ -470,3 +481,17 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 
 **Review-Fixes zum Aufräumen.** (1) Eine abgelehnte Zeile hält nie einen Schlüssel: sonst bliebe sie mit `storage_key` stehen, `orphans` hielte den Eintrag für "in Benutzung" und löschte die Datei nie. Darum `storage_key = NULL` und Journal in derselben tx, jede Ablehnung (auch `MediaReviewed`, Budget, Cleanup). (2) Das DSGVO-Löschen rollt bei einem Storage-Fehler **nicht** mehr zurück (früher Retry des ganzen Hooks): Zeilen sind weg, der Schlüssel bleibt im Journal und `media.cleanup` wiederholt das Löschen. Das ist sicherer als eine Löschanfrage, die an einer Datei hängt, und die Datei ist ohne Zeile nicht mehr erreichbar. (3) Journal-Einträge zählen Fehlversuche und werden nach 10 liegen gelassen (WARN), damit dauerhaft kaputte Einträge die gesunden nicht verdrängen. (4) `expiredChat` löscht keine `pending`-Zeile mit geplantem `media.transcode`. (5) **`orphans` nimmt eine Ein-Tages-Grenze an:** Ein Eintrag wird erst nach einem Tag als Waise behandelt, und ein Upload oder eine Transkodierung dauert nie so lange (Job-Timeout 3 × `processTimeoutSeconds`). Zwischen "Schlüssel nicht in `files`" und dem Löschen kann deshalb keine Zeile mit diesem Schlüssel entstehen (Schlüssel enthalten eine UUID, sie werden nie wiederverwendet). Ein einzelnes `DELETE … WHERE NOT EXISTS` wäre kein Gewinn, weil das Löschen der Datei ohnehin außerhalb der tx läuft.
 
+
+## 2026-12-06 — connections: Review-Fixes
+**Das Block-Abo prüft die Blockierung.** Jedes Modul kann `UserBlocked` auslösen. Ohne Prüfung könnte ein Modul beliebige Verbindungen lösen. Das Abo verlangt `security.is_blocked` (ohne aktives security tut es nichts), loggt ein gefälschtes Event auf INFO und lässt die Verbindung. Das Lösen bleibt asynchron (`later`): kurz nach dem Block besteht die Verbindung noch, chat prüft `is_blocked` deshalb selbst. Über `emit` tut das Abo nichts (der User der tx ist gesetzt).
+
+**Limit unter Lock pro User.** `request` nimmt nach dem Lock des Paares einen Lock pro Anfragendem, sonst konnten parallele Anfragen an verschiedene Ziele die 200 überschreiten. Reihenfolge immer Paar, dann User (kein Zyklus).
+
+**Abkühlzeit gegen Spam (über den Handoff hinaus).** Wer abgelehnt wird, kann die Person nicht sofort wieder anfragen (7 Tage), wer zurückzieht, 24 h nicht (sonst Anfrage-Spam per Zurückziehen und Neu-Anfragen mit ständigem Hinweis per WebSocket). Prüfung im Port (`YB024`), nur für neue Anfragen. Aufräumen beim nächsten Versuch desselben Paares und beim DSGVO-Löschen, kein Job (die Tabelle wächst höchstens um die Zahl abgelehnter Paare).
+
+## 2026-12-06 — connections: Code-Review
+**Abkühlzeit nur über DEFINER-Funktionen.** `decline` und `withdraw` löschen die offene Anfrage und schreiben die Abkühlzeit in einem Schritt unter dem Lock des Paares. Die Rolle `connections` kann `cooldowns` nur lesen, also weder fälschen noch löschen, auch nicht mit einer Injection. `remove` löscht nur angenommene Verbindungen, sonst wäre `POST /remove` auf eine offene Anfrage ein Weg an der Abkühlzeit vorbei. Das Block-Abo löscht jeden Status direkt (RLS, nur Zeilen des Blockers), ohne Abkühlzeit.
+
+**DSGVO-Löschen über `forget(user)`** statt DELETE-Recht mit RLS: gleiche Prüfung wie bei den anderen internen Funktionen (User der tx), und die Rolle bleibt ohne Schreibrecht auf `cooldowns`. Abgelaufene Zeilen räumt außerdem der tägliche Job `connections.purge_cooldowns`.
+
+**Eine Abkühlzeit verrät dem Anfragenden die Ablehnung** (429 `connections.cooldown` statt Anfrage). Akzeptiert: dass die Anfrage verschwunden ist, deutet es ohnehin an, und der Anfragende erfährt nichts über Blockierungen (die bleiben 404).

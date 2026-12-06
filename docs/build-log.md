@@ -1,5 +1,10 @@
 # Build-Log
 
+## 2026-12-06 — feat(connections): requests, matches, removal
+**Was:** Neues Modul `mod-connections`: Tabelle mit RLS, Ports `request` (prüft `from` = User der tx, Lock pro Paar, Blockprüfung, Limit 200), `is_accepted`, `remove`. Seite `/connections`, Routen request/accept/decline/withdraw/remove, WebSocket `connections.request` und `connections.match`, Abo auf `UserBlocked`, DSGVO-Hook. 12 Tests (`ConnectionsTest`) mit Attrappen für auth, security und profile.
+**Nicht gebaut:** keine Gruppen, keine Notizen, keine Mail-Benachrichtigung, kein Layout-Hook für den Hinweis auf allen Seiten.
+**Review-Fixes:** `UserBlocked` wird gegen security geprüft, Lock pro User fürs Limit, Abkühlzeiten (7 Tage nach Ablehnen, 24 h nach Zurückziehen) nur über DEFINER-Funktionen, `remove` nur für angenommene Verbindungen, Export und Job `connections.purge_cooldowns`, WebSocket-Fehler nach dem Commit werden nur geloggt. Tests: `ConnectionsTest` 17, `ConnectionsSpecTest` 30.
+
 ## 2026-12-06 — feat(profile): Schema, nearby, card, DSGVO
 **Was:** Neues Modul `mod-profile` (`001.sql`: `profiles`, `sensitive` mit RLS und Triggern, `interests` mit 40 Einträgen, `user_interests`; Ports `card`, `nearby` (gerasterte Positionen, 5-km-Stufen), `interests_of`), `Profiles` (Schreib-API mit Prüfungen), `ProfileGdpr` (Export, Anonymisieren), Texte de/en. Art.-9-Felder verschlüsselt (AAD pro Feld und User). legal: `002.sql` und Import für `art9_orientation|religion|health` (optional), neuer Port `legal.record_own_consent(text[])`, Platzhalter in `tenants/dev/legal`, Seiten `/legal/art9_*`. `profile` ist in `tenants/dev` aktiv.
 **Review-Fixes:** Raster gegen Trilateration, Standort-Limit als Trigger, kein `DELETE` für die Rolle `profile` (DSGVO anonymisiert), Viewer-Prüfung und Sperren in den Ports, 18+ per Trigger und in `card`, Radius mindestens 5, `record_own_consent` statt `record_consent`, Verschlüsselung der Art.-9-Felder.
