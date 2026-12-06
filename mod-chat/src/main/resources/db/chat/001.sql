@@ -85,7 +85,7 @@ CREATE FUNCTION messages_media_only_null() RETURNS trigger
 AS $$
 BEGIN
     IF NEW.media_id IS NOT NULL AND NEW.media_id IS DISTINCT FROM OLD.media_id THEN
-        RAISE EXCEPTION 'chat: media_id darf nur auf NULL gesetzt werden' USING ERRCODE = 'YB030';
+        RAISE EXCEPTION 'chat: media_id darf nur auf NULL gesetzt werden' USING ERRCODE = 'YB050';
     END IF;
     RETURN NEW;
 END

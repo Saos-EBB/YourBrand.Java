@@ -5,11 +5,17 @@
 
 **Lesemarken über `chat.mark_read`.** Die Rolle hat kein UPDATE mehr auf `conversations`. Ein Fehler im Modul kann so nie die Marke der Gegenseite setzen oder zurückdrehen: Die Funktion wählt die Spalte aus dem User der tx, verlangt eine Nachricht der Unterhaltung und bewegt nie rückwärts.
 
-**`media_id` nur auf NULL (Trigger statt Funktion).** Das Spaltenrecht bleibt (Löschen für alle und DSGVO setzen `media_id` per UPDATE auf NULL), ein Trigger (`YB030`) verbietet jeden anderen Wechsel. Eine Funktion hätte Java-Code und DSGVO-Hook umgebaut; der Trigger schützt gleich. Abweichung von der Vorgabe "Recht entfernen": ohne Recht ginge der Trigger-Weg nicht.
+**`media_id` nur auf NULL (Trigger statt Funktion).** Das Spaltenrecht bleibt (Löschen für alle und DSGVO setzen `media_id` per UPDATE auf NULL), ein Trigger (`YB050`) verbietet jeden anderen Wechsel. Eine Funktion hätte Java-Code und DSGVO-Hook umgebaut; der Trigger schützt gleich. Abweichung von der Vorgabe "Recht entfernen": ohne Recht ginge der Trigger-Weg nicht.
 
 **Bearbeiten nur 15 Minuten (`editMinutes`).** Gerechnet ab dem Zeitstempel der Id. Wer eine markierte Nachricht nachträglich umschreibt, kann es nur kurz. **Moderation sieht das Original nie:** Der Text wird überschrieben, ein Verlauf gibt es nicht (und kein Fall enthält Text), ein Admin sieht nach einer Bearbeitung also nichts vom Original. Offen mit der Frage nach dem Inhaltszugriff (siehe unten).
 
 **Unsichtbare Zeichen werden entfernt.** Bidi-Überschreibungen (U+202A bis U+202E, U+2066 bis U+2069) und Zero-Width-Zeichen (U+200B, U+200C, U+2060, U+FEFF, Soft Hyphen) fliegen in `clean()` raus statt abzulehnen: Sie erscheinen nie legitim in Chat-Text, Ablehnen verrät dem Absender nur, dass der Filter es merkt. U+200D (ZWJ) bleibt, sonst zerfielen Emoji-Sequenzen (der Wortfilter entfernt es selbst). Das Rate-Limit zählt auch spätere Ablehnungen (Filter, Medien).
+
+**Offen: gelöste Verbindung behält die Freigabe.** Löst jemand die Verbindung, bleibt eine Freigabe bis zum Ablauf der Datei (höchstens `chatRetentionDays` ab Upload). Akzeptiertes Risiko, durch den Ablauf begrenzt. Schließen ließe es ein künftiges Event "Verbindung gelöst" von connections (nicht gebaut).
+
+**Entblocken stellt Freigaben nicht wieder her.** Nach einem Block entzogene Dateien bleiben entzogen, auch nach dem Entblocken: Der Absender muss sie neu senden. Die Seite blendet ein Medium ohne Freigabe nicht aus (dafür bräuchte chat ein Leserecht auf `media.shares` oder einen weiteren Port): Es zeigt ein leeres Element (404). Nur dokumentiert.
+
+**DSGVO lässt Freigaben als Betrachter in chat aus.** chat speichert keine; der media-Hook löscht sie (Zeile ohne Inhalt, nur eine Zuordnung Datei zu User).
 
 **Fehlender ContentFilter ist ein Startfehler** (security aktiv, kein Port): Sonst liefe chat still ohne Filter.
 

@@ -763,7 +763,7 @@ class ChatTest extends PostgresTest {
             probe.ctx.events().later(new UserBlocked(alice, bob));
             return null;
         });
-        Thread.sleep(1500);
+        waitFor("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'probe.event'", 0);   // Event verarbeitet
         assertEquals(2, count("SELECT count(*) FROM media.shares"));
         exec("INSERT INTO security.blocks (blocker_id, blocked_id) VALUES ('" + bob + "', '" + alice + "')");
         probe.ctx.db().tx(carol, c -> {
@@ -822,7 +822,7 @@ class ChatTest extends PostgresTest {
             try (PreparedStatement p = c.prepareStatement("UPDATE chat.messages SET media_id = ? WHERE id = ?::uuid")) {
                 p.setObject(1, foreign);
                 p.setString(2, id);
-                assertEquals("YB030", assertThrows(SQLException.class, p::executeUpdate).getSQLState());
+                assertEquals("YB050", assertThrows(SQLException.class, p::executeUpdate).getSQLState());
             }
         }
         try (Connection c = module("chat")) {

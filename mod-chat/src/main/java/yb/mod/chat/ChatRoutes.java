@@ -264,14 +264,13 @@ final class ChatRoutes {
         done(c, other, id);
     }
 
-    /** Eigene, freigegebene, nicht abgelaufene Chat-Datei, und die Gegenseite darf sie sehen (Share). */
+    /** Eigene, nicht abgelehnte Chat-Datei (claim), und die Gegenseite darf sie sehen: share verlangt zusätzlich freigegeben und nicht abgelaufen. */
     private static void checkMedia(Connection conn, UUID me, UUID other, UUID file) throws SQLException {
         boolean ok;
         try (PreparedStatement p = conn.prepareStatement(
-                "SELECT media.claim(?, ?, 'chat') AND EXISTS (SELECT 1 FROM media.file_info(?) WHERE status = 'approved')")) {
+                "SELECT media.claim(?, ?, 'chat')")) {
             p.setObject(1, file);
             p.setObject(2, me);
-            p.setObject(3, file);
             try (ResultSet rs = p.executeQuery()) {
                 rs.next();
                 ok = rs.getBoolean(1);
