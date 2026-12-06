@@ -573,12 +573,16 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Rate-Limit pro JVM.** `actionsPerHour` zählt in Caffeine (höchstens 100000 User, ein Fenster pro User ab der ersten Aktion). Bei mehreren Instanzen gilt es pro Instanz, bei Verdrängung beginnt das Fenster neu. Das harte Limit gegen Anfrage-Spam bleibt `connections` (200 offene, Abkühlzeit).
 
 ## 2026-12-06 — chat: Gelesen, Tippen, Online
-**Auge um Auge.** Gelesen-Marken und Online sieht und sendet nur, wer sie selbst zeigt. Tippen hängt nur am Schalter des Absenders. Fremde Schalter liest chat nur über `chat.peer_flags` (DEFINER, nur mit Unterhaltung), nicht über eine weitere RLS-Policy auf `settings`.
+**Auge um Auge gilt für Gelesen-Marken und Online:** sieht und sendet nur, wer es selbst zeigt. Tippen hängt laut Vertrag nur am Schalter des Absenders (der Empfänger kann es nicht ausschalten). Fremde Schalter liest chat nur über `chat.peer_flags` (DEFINER, nur mit Unterhaltung), nicht über eine weitere RLS-Policy auf `settings`.
 
 **`mark_read` meldet auch ohne Fortschritt `true`** (001, geprüft in `ChatTest`). Ob die Marke weiterrückte, misst `chat.read` selbst (Marke vor und nach dem Aufruf) und sendet nur dann.
 
 **Presence und Tippen liegen nur im Speicher, pro JVM.** Mehrere Instanzen sehen sich bei `chat.presence` nicht gegenseitig (Ping auf anderer Instanz), das Tipp-Limit gilt pro Instanz. Wer offline wirkt, obwohl er online ist, ist die schwächere Fehlerrichtung. Offen: gemeinsamer Speicher.
 
-**`chat.presence` legt die Unterhaltungszeile an**, wenn Verbundene noch nie geschrieben haben, weil `peer_flags` sie braucht. Die Zeile enthält nur User-Ids und taucht in `/chat` ohne Nachricht nicht auf. Gefragt wird die Datenbank nur für Ids, die in den letzten 70 s gepingt haben (höchstens 100 pro Anfrage).
+**`peer_flags` verlangt keine Unterhaltung mehr (`003.sql`).** Sie liefert immer eine Zeile (ohne `settings` alles an), nur `chat` darf sie ausführen, `search_path`, REVOKE PUBLIC und GRANT bleiben. Die Abwehr liegt bei den Aufrufern: jeder prüft vorher `connected()` (angenommen, kein Block). Ein neuer Aufrufer ohne diese Prüfung könnte die Schalter beliebiger User lesen (Review-Regel). `chat.presence` legt dafür keine Unterhaltungszeilen mehr an.
 
-**Tippen prüft vor dem Limit.** Ein abgelehntes Signal (nicht verbunden, aus, blockiert) verbraucht das 2-Sekunden-Fenster nicht; jedes Signal kostet aber eine kurze Lese-tx (begrenzt durch `ws.maxMessagesPerSecond`).
+**Presence-Kosten:** höchstens eine Abfrage pro 3 s pro User (Caffeine, pro JVM), mehr bekommt `{online: []}` (kein Fehler, kein Orakel). Zuerst filtert der Speicher (`isOnline`), dann prüft eine Abfrage Verbindung, Block und Schalter der übrigen.
+
+**Lesemarke bei ausgeschalteten Gelesen-Marken (angenommen):** `chat.read` rückt die eigene Marke auch weiter, wenn `read_receipts` aus ist (der Ungelesen-Zähler braucht sie). Schaltet der User es später ein, sieht die Gegenseite die bis dahin erreichte Position (`data-read-upto`). Das Verhalten bleibt so.
+
+**Tippen prüft vor dem Limit.** Ist das 2-s-Fenster noch zu, wird ohne DB verworfen (nicht verbrauchende Vorprüfung). Ein abgelehntes Signal (nicht verbunden, aus, blockiert) verbraucht das 2-Sekunden-Fenster nicht; jedes Signal kostet aber eine kurze Lese-tx (begrenzt durch `ws.maxMessagesPerSecond`).

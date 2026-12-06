@@ -297,7 +297,7 @@ class ChatPresenceTest extends PostgresTest {
     }
 
     @Test
-    void peerFlagsOnlyWithConversationAndRlsHidesForeignSettings() throws Exception {
+    void peerFlagsWithoutConversationAndRlsHidesForeignSettings() throws Exception {
         start();
         settings(bob, false, true, false);
         settings(carol, false, false, false);
@@ -308,7 +308,7 @@ class ChatPresenceTest extends PostgresTest {
                 p.setObject(1, bob);
                 try (ResultSet rs = p.executeQuery()) {
                     rs.next();
-                    assertEquals(0, rs.getInt(1), "ohne Unterhaltung");
+                    assertEquals(1, rs.getInt(1), "auch ohne Unterhaltung: Schutz liegt bei connected()");
                 }
             }
             c.commit();
@@ -327,7 +327,8 @@ class ChatPresenceTest extends PostgresTest {
                 }
                 p.setObject(1, carol);
                 try (ResultSet rs = p.executeQuery()) {
-                    assertFalse(rs.next(), "carol hat keine Unterhaltung mit alice");
+                    assertTrue(rs.next());
+                    assertFalse(rs.getBoolean(1), "carol: Flags auch ohne Unterhaltung");
                 }
             }
             try (PreparedStatement p = c.prepareStatement("SELECT count(*) FROM chat.settings");
@@ -468,6 +469,9 @@ class ChatPresenceTest extends PostgresTest {
     // ---------------------------------------------------------------- Online
 
     private List<String> presence(Frames f, String idsJson) throws Exception {
+        for (UUID u : List.of(alice, bob, carol)) {
+            chat.presence().resetPresence(u);
+        }
         f.send("chat.presence", "{\"ids\":" + idsJson + "}");
         JsonNode r = next(f);
         assertEquals("chat.presence", r.path("type").asText(), r.toString());
@@ -511,6 +515,21 @@ class ChatPresenceTest extends PostgresTest {
         // blockiert
         exec("INSERT INTO security.blocks (blocker_id, blocked_id) VALUES ('" + bob + "', '" + alice + "')");
         assertEquals(List.of(), presence(fa, ids));
+    }
+
+    @Test
+    void presenceIsRateLimitedAndAnswersEmpty() throws Exception {
+        start();
+        Frames fa = connectWs(alice);
+        Frames fb = connectWs(bob);
+        ping(fb, bob);
+        String ids = "[\"" + bob + "\"]";
+        assertEquals(List.of(bob.toString()), presence(fa, ids));
+        fa.send("chat.presence", "{\"ids\":" + ids + "}");   // innerhalb von 3 s: still leer
+        JsonNode r = next(fa);
+        assertEquals("chat.presence", r.path("type").asText());
+        assertEquals(0, r.path("data").path("online").size());
+        assertEquals(0, count("SELECT count(*) FROM chat.conversations"), "presence legt keine Unterhaltung an");
     }
 
     @Test

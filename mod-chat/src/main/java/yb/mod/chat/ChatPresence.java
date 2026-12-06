@@ -13,10 +13,28 @@ import java.util.UUID;
 final class ChatPresence {
 
     static final Duration TTL = Duration.ofSeconds(70);
+    static final Duration PRESENCE_GAP = Duration.ofSeconds(3);
     static final Duration TYPING_GAP = Duration.ofSeconds(2);
 
     private final Cache<UUID, Boolean> online = Caffeine.newBuilder().maximumSize(200_000).expireAfterWrite(TTL).build();
     private final Cache<UUID, Boolean> typing = Caffeine.newBuilder().maximumSize(200_000).expireAfterWrite(TYPING_GAP).build();
+
+    private final Cache<UUID, Boolean> asked = Caffeine.newBuilder().maximumSize(200_000).expireAfterWrite(PRESENCE_GAP).build();
+
+    /** true, wenn der User jetzt eine Presence-Abfrage stellen darf (1 pro 3 s). */
+    boolean allowPresence(UUID user) {
+        return asked.asMap().putIfAbsent(user, Boolean.TRUE) == null;
+    }
+
+    /** Test-Hook: das Presence-Limit des Users zurücksetzen. */
+    void resetPresence(UUID user) {
+        asked.invalidate(user);
+    }
+
+    /** Nicht verbrauchende Vorprüfung: läuft das 2-s-Fenster noch? */
+    boolean typingBlocked(UUID user) {
+        return typing.getIfPresent(user) != null;
+    }
 
     void ping(UUID user) {
         online.put(user, Boolean.TRUE);

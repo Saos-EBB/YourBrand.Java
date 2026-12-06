@@ -84,6 +84,10 @@ final class ChatRoutes {
     }
 
     /** Angenommene Verbindung und (mit security) keine Blockierung in einer der beiden Richtungen. */
+    boolean securityActive() {
+        return security;
+    }
+
     boolean connected(Connection conn, UUID me, UUID other) throws SQLException {
         String sql = security
                 ? "SELECT connections.is_accepted(?, ?) AND NOT security.is_blocked(?, ?)"

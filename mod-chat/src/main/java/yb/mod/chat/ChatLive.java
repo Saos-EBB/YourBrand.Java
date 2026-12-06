@@ -93,18 +93,6 @@ final class ChatLive {
         }
     }
 
-    private static void ensureConversation(Connection conn, UUID me, UUID other) throws SQLException {
-        try (PreparedStatement p = conn.prepareStatement(
-                "INSERT INTO chat.conversations (a_id, b_id) VALUES (least(?::uuid, ?::uuid), greatest(?::uuid, ?::uuid)) "
-                        + "ON CONFLICT DO NOTHING")) {
-            p.setObject(1, me);
-            p.setObject(2, other);
-            p.setObject(3, me);
-            p.setObject(4, other);
-            p.executeUpdate();
-        }
-    }
-
     private void publish(UUID to, String type, Map<String, Object> data) {
         try {
             ctx.wsHub().publish("user:" + to, type, data);
@@ -157,6 +145,9 @@ final class ChatLive {
         if (to == null || to.equals(me)) {
             return;
         }
+        if (presence.typingBlocked(me)) {
+            return;   // Fenster läuft noch: ohne DB verwerfen
+        }
         boolean ok = ctx.db().tx(me, conn -> routes.connected(conn, me, to) && own(conn, me).typing());
         if (ok && presence.allowTyping(me)) {
             publish(to, "chat.typing", Map.of("from", me.toString()));
@@ -183,19 +174,36 @@ final class ChatLive {
             }
             wanted.add(id);
         }
-        List<String> result = ctx.db().tx(me, conn -> {
+        if (!presence.allowPresence(me)) {
+            call.reply("chat.presence", Map.of("online", List.of()));   // zu oft gefragt: still leer
+            return;
+        }
+        List<UUID> candidates = new ArrayList<>();
+        for (UUID id : wanted) {
+            if (!id.equals(me) && presence.isOnline(id)) {
+                candidates.add(id);
+            }
+        }
+        List<String> result = candidates.isEmpty() ? List.of() : ctx.db().tx(me, conn -> {
             List<String> out = new ArrayList<>();
             if (!own(conn, me).online()) {
                 return out;
             }
-            for (UUID id : wanted) {
-                if (id.equals(me) || !presence.isOnline(id) || !routes.connected(conn, me, id)) {
-                    continue;
+            // eine Abfrage: verbunden (ohne Block) und online-Schalter der Gegenseite, Reihenfolge der Eingabe
+            String sql = "SELECT t.id FROM unnest(?::uuid[]) WITH ORDINALITY AS t(id, ord) "
+                    + "WHERE connections.is_accepted(?, t.id) "
+                    + (routes.securityActive() ? "AND NOT security.is_blocked(?, t.id) " : "")
+                    + "AND COALESCE((SELECT f.online FROM chat.peer_flags(t.id) f), true) ORDER BY t.ord";
+            try (PreparedStatement p = conn.prepareStatement(sql)) {
+                p.setArray(1, conn.createArrayOf("uuid", candidates.toArray()));
+                p.setObject(2, me);
+                if (routes.securityActive()) {
+                    p.setObject(3, me);
                 }
-                ensureConversation(conn, me, id);   // peer_flags kennt nur Paare mit Unterhaltung; verbunden sind sie schon
-                Flags f = peer(conn, id);
-                if (f != null && f.online()) {
-                    out.add(id.toString());
+                try (ResultSet rs = p.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(rs.getObject(1, UUID.class).toString());
+                    }
                 }
             }
             return out;
