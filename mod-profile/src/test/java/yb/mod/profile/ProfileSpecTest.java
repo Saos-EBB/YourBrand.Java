@@ -99,7 +99,11 @@ class ProfileSpecTest extends PostgresTest {
 
     private static String one(String sql) throws Exception {
         try (Connection c = superuser(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
-            return rs.next() ? rs.getString(1) : null;
+            if (!rs.next()) {
+                return null;
+            }
+            Object o = rs.getObject(1);
+            return o == null ? null : o.toString();   // Boolean als "true"/"false", nicht pgjdbcs "t"/"f"
         }
     }
 
@@ -123,10 +127,15 @@ class ProfileSpecTest extends PostgresTest {
 
     /** Legt Profil und sensitive-Zeile per Superuser an (umgeht RLS und API-Prüfungen). */
     private static void seed(UUID u, boolean published, LocalDate birth, Double lat, Double lon) throws Exception {
-        exec("INSERT INTO profile.profiles (user_id, display_name, is_published) VALUES ('" + u + "', 'N"
-                + u.toString().substring(0, 4) + "', " + published + ")");
-        exec("INSERT INTO profile.sensitive (user_id, birth_date, lat, lon) VALUES ('" + u + "', "
-                + (birth == null ? "NULL" : "'" + birth + "'") + ", " + num(lat) + ", " + num(lon) + ")");
+        // Fixture als Superuser ohne Trigger: so lassen sich auch Altbestände (veröffentlicht, aber minderjährig
+        // oder ohne Geburtsdatum) anlegen, die die API und der Trigger heute verhindern.
+        try (Connection c = superuser(); Statement st = c.createStatement()) {
+            st.execute("SET session_replication_role = replica");
+            st.execute("INSERT INTO profile.profiles (user_id, display_name, is_published) VALUES ('" + u + "', 'N"
+                    + u.toString().substring(0, 4) + "', " + published + ")");
+            st.execute("INSERT INTO profile.sensitive (user_id, birth_date, lat, lon) VALUES ('" + u + "', "
+                    + (birth == null ? "NULL" : "'" + birth + "'") + ", " + num(lat) + ", " + num(lon) + ")");
+        }
     }
 
     private static LocalDate adult() {
@@ -279,7 +288,7 @@ class ProfileSpecTest extends PostgresTest {
             Row p = rows.get(i - 1);
             Row q = rows.get(i);
             assertTrue(p.distance() < q.distance()
-                    || (p.distance() == q.distance() && p.user().compareTo(q.user()) <= 0), "Sortierung");
+                    || (p.distance() == q.distance() && p.user().toString().compareTo(q.user().toString()) <= 0), "Sortierung");   // Postgres ordnet uuid byteweise (= Hex-Text), Javas compareTo vorzeichenbehaftet
         }
     }
 

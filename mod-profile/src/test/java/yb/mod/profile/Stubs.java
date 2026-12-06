@@ -32,3 +32,21 @@ final class Stubs {
         return new Stub("legal", Set.of("legal.record_consent(uuid, text[])"));
     }
 }
+
+/** Benannte Attrappen für die Spec-Tests (gleiches Verhalten wie {@link Stubs}). */
+final class StubAuth implements Module {
+    @Override public String name() { return "auth"; }
+    @Override public void start(ModuleContext ctx) { }
+}
+
+final class StubMedia implements Module {
+    @Override public String name() { return "media"; }
+    @Override public Set<String> dbPorts() { return Stubs.media().dbPorts(); }
+    @Override public void start(ModuleContext ctx) { }
+}
+
+final class StubLegal implements Module {
+    @Override public String name() { return "legal"; }
+    @Override public Set<String> dbPorts() { return Stubs.legal().dbPorts(); }
+    @Override public void start(ModuleContext ctx) { }
+}
