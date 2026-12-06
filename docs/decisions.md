@@ -1,5 +1,41 @@
 # Entscheidungen
 
+## 2026-12-06 — chat Review-Fixes
+**Freigaben sind widerrufbar und begrenzt.** `media.unshare` (nur der Besitzer, über den User der tx) nimmt `shares` zurück. "Für alle löschen" ruft es in derselben tx, außer eine andere nicht gelöschte Nachricht desselben Absenders in der Unterhaltung nutzt die Datei noch. `shares.expires_at` ist der Ablauf der Datei, ein Port-Argument für `chatRetentionDays` gab es nicht und braucht es nicht: Chat-Dateien laufen immer `chatRetentionDays` nach dem Upload ab, die Freigabe (später) also nie nach der Frist ab Freigabe. Gewählt wurde **beides**: Der Ablauf begrenzt entfernte Verbindungen ohne Handler, und `UserBlocked` (später, gegen `security.is_blocked` geprüft, unter dem Besitzer als `app.user_id`) entzieht bei einer Blockierung sofort in beide Richtungen. Eine gelöste Verbindung entzieht nichts (nur der Ablauf).
+
+**Lesemarken über `chat.mark_read`.** Die Rolle hat kein UPDATE mehr auf `conversations`. Ein Fehler im Modul kann so nie die Marke der Gegenseite setzen oder zurückdrehen: Die Funktion wählt die Spalte aus dem User der tx, verlangt eine Nachricht der Unterhaltung und bewegt nie rückwärts.
+
+**`media_id` nur auf NULL (Trigger statt Funktion).** Das Spaltenrecht bleibt (Löschen für alle und DSGVO setzen `media_id` per UPDATE auf NULL), ein Trigger (`YB050`) verbietet jeden anderen Wechsel. Eine Funktion hätte Java-Code und DSGVO-Hook umgebaut; der Trigger schützt gleich. Abweichung von der Vorgabe "Recht entfernen": ohne Recht ginge der Trigger-Weg nicht.
+
+**Bearbeiten nur 15 Minuten (`editMinutes`).** Gerechnet ab dem Zeitstempel der Id. Wer eine markierte Nachricht nachträglich umschreibt, kann es nur kurz. **Moderation sieht das Original nie:** Der Text wird überschrieben, ein Verlauf gibt es nicht (und kein Fall enthält Text), ein Admin sieht nach einer Bearbeitung also nichts vom Original. Offen mit der Frage nach dem Inhaltszugriff (siehe unten).
+
+**Unsichtbare Zeichen werden entfernt.** Bidi-Überschreibungen (U+202A bis U+202E, U+2066 bis U+2069) und Zero-Width-Zeichen (U+200B, U+200C, U+2060, U+FEFF, Soft Hyphen) fliegen in `clean()` raus statt abzulehnen: Sie erscheinen nie legitim in Chat-Text, Ablehnen verrät dem Absender nur, dass der Filter es merkt. U+200D (ZWJ) bleibt, sonst zerfielen Emoji-Sequenzen (der Wortfilter entfernt es selbst). Das Rate-Limit zählt auch spätere Ablehnungen (Filter, Medien).
+
+**Offen: gelöste Verbindung behält die Freigabe.** Löst jemand die Verbindung, bleibt eine Freigabe bis zum Ablauf der Datei (höchstens `chatRetentionDays` ab Upload). Akzeptiertes Risiko, durch den Ablauf begrenzt. Schließen ließe es ein künftiges Event "Verbindung gelöst" von connections (nicht gebaut).
+
+**Entblocken stellt Freigaben nicht wieder her.** Nach einem Block entzogene Dateien bleiben entzogen, auch nach dem Entblocken: Der Absender muss sie neu senden. Die Seite blendet ein Medium ohne Freigabe nicht aus (dafür bräuchte chat ein Leserecht auf `media.shares` oder einen weiteren Port): Es zeigt ein leeres Element (404). Nur dokumentiert.
+
+**DSGVO lässt Freigaben als Betrachter in chat aus.** chat speichert keine; der media-Hook löscht sie (Zeile ohne Inhalt, nur eine Zuordnung Datei zu User).
+
+**Fehlender ContentFilter ist ein Startfehler** (security aktiv, kein Port): Sonst liefe chat still ohne Filter.
+
+## 2026-12-06 — chat Nachrichten, Medien, Filter
+**Server-Key statt Ende-zu-Ende.** `body_enc` ist AES-GCM mit dem Kernel-Key, AAD `chat.messages.body_enc:<id>`: Eine Kopie in eine andere Zeile lässt sich nicht lesen, die Seite zeigt dann `chat.unreadable` statt eines 500. Wer Key und DB hat, liest alles. Ende-zu-Ende wäre ein eigenes Modul (Filter, Meldungen und Moderation gingen dann serverseitig nicht mehr).
+
+**Id in Java.** Die AAD enthält die Id, also muss sie vor dem INSERT feststehen. `Uuid7` ist streng monoton pro JVM (Zähler im selben ms, bei Überlauf oder Uhr rückwärts wird die letzte ms erhöht). Mehrere JVMs (Blue-Green) sind nur ms-genau geordnet, für die Keyset-Pagination reicht das (sie sortiert nach der Id selbst, `id < before` auf derselben Ordnung).
+
+**IDOR: 404 und RLS doppelt.** Fremde Unterhaltungen und Nachrichten sind 404: Die Abfragen filtern auf den User, und die RLS der Rolle `chat` tut es zusätzlich (auch gegen Fehler im Code, mit Test über die Rollen-Verbindung). Lesen ohne Verbindung oder mit Block ist 404 (verrät keinen Block), Senden ist 403 `chat.not_connected` (so vorgegeben).
+
+**Medien über `media.share`.** Ein Chat-Bild gehört dem Absender, media liefert Chat-Dateien nur Besitzer und Admins. Statt chat Leserechte auf `media.files` zu geben, schreibt der neue Port `media.share(file, viewer)` eine Zeile in `media.shares`, die `GET /media/{id}` für den Betrachter öffnet (nur freigegeben, nicht abgelaufen, sonst 404). Der Port prüft den Besitzer über den User der tx, nicht über ein Argument. Sicherste Variante: Der Share wird in derselben tx wie die Nachricht geschrieben, die Datei muss `approved` sein. Der Entzug (`media.unshare`) steht im Eintrag "chat Review-Fixes". `file_info` läuft für jede Id (Art der Datei für die Anzeige), wie bei profile nur für einen geprüften Konsumenten.
+
+**Wortfilter: kein Text im Fall.** Bei `FLAG` legt chat `security.create_case('filter_hit', <liste>, 'chat', <nachricht>, <absender>, NULL, {"lists":[…]})` an, **ohne den Nachrichtentext**. Der Text ist serverseitig verschlüsselt, security hat keinen Port zum Entschlüsseln, und ein Fall mit Klartext lieferte jede private Nachricht an Admins. **Offene Frage für Kevin:** Wie sollen Admins markierte Inhalte sehen? (a) Ein Port in chat, der nur für die Rolle `security` (Admin-Aktion mit Audit-Event im Fall) die Nachricht entschlüsselt. (b) Nur über eine Meldung der Gegenseite, die den Text mitschickt. (c) Nur Fälle ohne Inhalt (jetzt): Admins sehen Absender, Liste, Zeit und die Nachrichten-Id. Gewählt ist (c), weil es die Privatsphäre nicht ohne Entscheidung aufweicht.
+
+**Rate-Limit und Filter vor der tx.** Das Limit zählt jeden gültigen Versuch (auch gefilterte und später scheiternde), pro JVM (Caffeine, höchstens 100000 User, Fenster eine Minute ab dem ersten Versuch). Mit mehreren JVMs gilt es pro JVM. Der Filter läuft vor der tx, damit eine geblockte Nachricht nichts schreibt (auch keine Unterhaltung).
+
+**Löschen ohne Verbindungsprüfung.** Eigene Nachrichten lassen sich auch nach einem Block oder Lösen der Verbindung für alle löschen oder ausblenden, Bearbeiten nicht. Die Übersicht zeigt nur Unterhaltungen mit bestehender Verbindung ohne Block, "Gelöschter User" erscheint daher nur, wenn die Verbindung noch steht, aber kein Profil mehr da ist.
+
+**DSGVO und Shares.** `media.shares` hängt per Cascade an Datei und User. Weil die auth-Löschung ein Grabstein ist (der FK greift nie), löscht der media-Hook die Shares als Betrachter ausdrücklich.
+
 ## 2026-12-06 — profile Seiten: eine 404, Entfernung als Port, Medien nur freigegeben
 **Eine einzige 404 für alles Unsichtbare.** `/u/{id}` antwortet für unbekannt, nicht veröffentlicht, minderjährig, gelöscht, gesperrt, blockiert und für Nicht-UUIDs gleich (`profile.not_found`, gleiche Seite). Sonst ließe sich über die Antwort erkennen, wer blockiert hat oder gesperrt ist. Das eigene unveröffentlichte Profil ist dort auch 404 (die Bearbeitungsseite zeigt es).
 
