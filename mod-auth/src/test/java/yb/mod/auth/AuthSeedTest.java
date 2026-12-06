@@ -25,6 +25,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -118,6 +119,14 @@ class AuthSeedTest extends PostgresTest {
         assertEquals(id, seed.createVerified("Seed_01", "other@seed.invalid", "another-password-123"));
         assertEquals("1", one("SELECT count(*) FROM auth.users"));
         assertEquals(before, one("SELECT encode(secret, 'hex') FROM auth.credentials WHERE user_id = '" + id + "'"));
+    }
+
+    @Test
+    void seedPortsAreAllowedOnlyForTenantDev() {
+        for (String slug : List.of("prod", "acme", "dev2", "Dev", "")) {
+            assertFalse(new yb.kernel.module.TenantInfo(slug, "de", List.of("de"), null).seedPortsAllowed(), slug);
+        }
+        assertTrue(new yb.kernel.module.TenantInfo("dev", "de", List.of("de"), null).seedPortsAllowed());
     }
 
     @Test

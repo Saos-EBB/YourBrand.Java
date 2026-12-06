@@ -5,7 +5,7 @@
 
 **Passwort nur aus der Env.** `YB_DEVSEED_PASSWORD` kommt über `System.getenv` (der Kernel hat keinen Env-Weg für Module), nie über tenant.json (`password` dort ist ein Startfehler), nie ins Log, nie in Job-Daten (der Job liest die Env beim Lauf). Die Seed-User haben ein bekanntes Passwort: der Slug `dev` darf nie für eine echte Umgebung benutzt werden (gilt schon für `LogMail`).
 
-**Wiederkehrender statt einmaliger Seed-Job.** `jobs().schedule` geht erst nach dem Start aller Module, also nicht in `start(ctx)`. `devseed.seed` ist deshalb ein stündlicher Job ohne tx, idempotent über den Handle: er ergänzt Fehlendes und tut sonst nichts. Bleibt ein Lauf zwischen Konto und Profil hängen, bleibt dieser User halb angelegt (nur Dev, Dev-DB neu aufsetzen). Das Foto setzt ein zweiter Job erst nach der Freigabe durch media, weil profile nur freigegebene Fotos anzeigt.
+**Wiederkehrender statt einmaliger Seed-Job.** `jobs().schedule` geht erst nach dem Start aller Module, also nicht in `start(ctx)`. `devseed.seed` ist deshalb ein stündlicher Job ohne tx, idempotent über den Handle: er ergänzt Fehlendes und tut sonst nichts. Ein halb angelegter User (Konto ohne Profil oder Foto) wird vom nächsten Lauf vervollständigt: Veröffentlichen läuft über die Ports `isPublished`/`hasPhoto`, `findProfilePhoto` verhindert doppelte Fotos. Das Foto setzt ein zweiter Job erst nach der Freigabe durch media, weil profile nur freigegebene Fotos anzeigt.
 
 **Interessen-Slugs doppelt.** devseed trägt die 40 Slugs fest (wie discover) und darf `profile.interests` nicht lesen. Stimmt ein Slug nicht mehr, scheitert `setInterests` laut (400) und der Job wird wiederholt.
 

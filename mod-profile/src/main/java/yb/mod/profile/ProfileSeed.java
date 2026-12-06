@@ -15,8 +15,33 @@ final class ProfileSeed implements SeedProfiles {
 
     private final Profiles profiles;
 
-    ProfileSeed(Profiles profiles) {
+    private final yb.kernel.db.ModuleDb db;
+
+    ProfileSeed(Profiles profiles, yb.kernel.db.ModuleDb db) {
         this.profiles = profiles;
+        this.db = db;
+    }
+
+    @Override
+    public boolean isPublished(UUID user) {
+        return flag(user, "is_published");
+    }
+
+    @Override
+    public boolean hasPhoto(UUID user) {
+        return flag(user, "main_photo_id IS NOT NULL");
+    }
+
+    /** Feste Ausdrücke, nie Eingaben. Eigene Zeile des Users (RLS). */
+    private boolean flag(UUID user, String expr) {
+        return db.tx(user, c -> {
+            try (java.sql.PreparedStatement p = c.prepareStatement("SELECT " + expr + " FROM profile.profiles WHERE user_id = ?")) {
+                p.setObject(1, user);
+                try (java.sql.ResultSet rs = p.executeQuery()) {
+                    return rs.next() && rs.getBoolean(1);
+                }
+            }
+        });
     }
 
     @Override

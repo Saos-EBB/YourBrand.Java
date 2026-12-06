@@ -54,7 +54,8 @@ class DevseedTest extends PostgresTest {
         Stubs.CALLS.approvalChecks.clear();
         Stubs.CALLS.messages.clear();
         Stubs.CALLS.created.set(0);
-        Seeder.retryDelay = Duration.ofMillis(200);
+        Seeder.baseDelay = Duration.ofMillis(100);
+        Stubs.CALLS.photoOwner.clear();
         http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
@@ -183,6 +184,24 @@ class DevseedTest extends PostgresTest {
         Thread.sleep(1500);
         assertEquals(5, Stubs.CALLS.created.get());
         assertEquals(5, Stubs.CALLS.published.size());
+    }
+
+    @Test
+    void completesHalfCreatedUsersWithoutDuplicatePhotos() throws Exception {
+        // Konto ohne Profil (ein früherer Lauf brach ab) und eines mit wartendem Foto.
+        start("dev", "{\"users\": 3}", env(null));   // legt nur Schema und Tabellen an
+        kernel.stop();
+        UUID half = user("seed_01", "user");
+        UUID withPhoto = user("seed_02", "user");
+        UUID photo = UUID.randomUUID();
+        Stubs.CALLS.photoOwner.put(withPhoto, photo);
+        start("dev", "{\"users\": 3}", env(PASSWORD));
+        await(() -> Stubs.CALLS.photoSet.size() == 3);
+        assertEquals(3, Stubs.CALLS.published.size());
+        assertEquals(1, Stubs.CALLS.created.get());   // nur seed_03 ist neu
+        assertEquals(photo, Stubs.CALLS.photoSet.get(withPhoto));
+        assertEquals(2, Stubs.CALLS.photos.size());   // seed_02 behielt sein Foto
+        assertNotNull(Stubs.CALLS.photoSet.get(half));
     }
 
     @Test

@@ -14,6 +14,12 @@ public interface SeedProfiles {
     void publish(UUID user, String displayName, LocalDate birthDate, double lat, double lon,
                  List<String> interestSlugs, UUID photoIdOrNull);
 
+    /** {@code true}, wenn das Profil des Users veröffentlicht ist. */
+    boolean isPublished(UUID user);
+
+    /** {@code true}, wenn das Profil ein Hauptfoto hat. */
+    boolean hasPhoto(UUID user);
+
     /** Setzt das Hauptfoto (die Datei muss dem User gehören und für profile benutzbar sein). */
     void setPhoto(UUID user, UUID photoId);
 }

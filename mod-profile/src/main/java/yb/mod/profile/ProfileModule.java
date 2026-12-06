@@ -47,9 +47,9 @@ public final class ProfileModule implements Module {
     @Override
     public void start(ModuleContext ctx) {
         this.profiles = new Profiles(ctx.db(), ctx.crypto().fields());
-        if ("dev".equals(ctx.tenant().slug())) {
+        if (ctx.tenant().seedPortsAllowed()) {
             // Nur dev: Profile für das Modul devseed (Review-Regel: nur devseed nutzt den Port).
-            ctx.provide(yb.ports.devseed.SeedProfiles.class, new ProfileSeed(profiles));
+            ctx.provide(yb.ports.devseed.SeedProfiles.class, new ProfileSeed(profiles, ctx.db()));
         }
         ctx.gdpr(new ProfileGdpr(ctx.crypto().fields()));
         new ProfilePages(ctx, profiles, ctx.crypto().fields()).register();

@@ -37,6 +37,7 @@ final class Stubs {
         final List<String> passwords = new CopyOnWriteArrayList<>();
         final List<Publish> published = new CopyOnWriteArrayList<>();
         final Map<UUID, UUID> photoSet = new ConcurrentHashMap<>();
+        final Map<UUID, UUID> photoOwner = new ConcurrentHashMap<>();
         final Map<UUID, byte[]> photos = new ConcurrentHashMap<>();
         final Map<UUID, AtomicInteger> approvalChecks = new ConcurrentHashMap<>();
         final List<Message> messages = new CopyOnWriteArrayList<>();
@@ -127,6 +128,16 @@ final class Stubs {
                     }
 
                     @Override
+                    public boolean isPublished(UUID user) {
+                        return CALLS.published.stream().anyMatch(p -> p.user().equals(user));
+                    }
+
+                    @Override
+                    public boolean hasPhoto(UUID user) {
+                        return CALLS.photoSet.containsKey(user);
+                    }
+
+                    @Override
                     public void setPhoto(UUID user, UUID photoId) {
                         CALLS.photoSet.put(user, photoId);
                     }
@@ -155,7 +166,13 @@ final class Stubs {
                     public UUID importPhoto(UUID owner, byte[] png) {
                         UUID id = UUID.randomUUID();
                         CALLS.photos.put(id, png);
+                        CALLS.photoOwner.put(owner, id);
                         return id;
+                    }
+
+                    @Override
+                    public Optional<UUID> findProfilePhoto(UUID owner) {
+                        return Optional.ofNullable(CALLS.photoOwner.get(owner));
                     }
 
                     @Override

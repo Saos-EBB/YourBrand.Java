@@ -77,7 +77,7 @@ public final class AuthModule implements Module {
         Limiter registerLimit = new Limiter(REGISTER_PER_HOUR, Duration.ofHours(1));
         Accounts accounts = new Accounts(ctx, lang, new Limiter(1, Duration.ofHours(1)));
         Cookies cookies = new Cookies(!"dev".equals(ctx.tenant().slug()));
-        if ("dev".equals(ctx.tenant().slug())) {
+        if (ctx.tenant().seedPortsAllowed()) {
             // Nur dev: verifizierte Konten für das Modul devseed (Review-Regel: nur devseed nutzt den Port).
             ctx.provide(yb.ports.devseed.SeedAccounts.class, new AuthSeed(accounts, passwords));
         }

@@ -44,6 +44,19 @@ final class MediaSeed implements SeedMedia {
     }
 
     @Override
+    public java.util.Optional<UUID> findProfilePhoto(UUID owner) {
+        return ctx.db().tx(null, c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT id FROM media.files WHERE owner_id = ? AND kind = 'photo' "
+                    + "AND purpose = 'profile' AND status IN ('pending', 'approved') ORDER BY created_at LIMIT 1")) {
+                p.setObject(1, owner);
+                try (ResultSet rs = p.executeQuery()) {
+                    return rs.next() ? java.util.Optional.of(rs.getObject(1, UUID.class)) : java.util.Optional.<UUID>empty();
+                }
+            }
+        });
+    }
+
+    @Override
     public boolean isApproved(UUID file) {
         return ctx.db().tx(null, c -> {
             try (PreparedStatement p = c.prepareStatement("SELECT status FROM media.files WHERE id = ?")) {

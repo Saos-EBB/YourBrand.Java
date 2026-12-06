@@ -93,7 +93,7 @@ public final class MediaModule implements Module {
         boolean dev = "dev".equals(ctx.tenant().slug());
         MediaJournal journal = new MediaJournal(ctx.db());
         MediaUploads uploads = new MediaUploads(ctx, cfg, journal);
-        if (dev) {
+        if (ctx.tenant().seedPortsAllowed()) {
             // Nur dev: Foto-Import für das Modul devseed (Review-Regel: nur devseed nutzt den Port).
             ctx.provide(yb.ports.devseed.SeedMedia.class, new MediaSeed(ctx, uploads));
         }

@@ -45,7 +45,7 @@ public final class ChatModule implements Module {
     public void start(ModuleContext ctx) {
         ChatConfig cfg = ChatConfig.parse(ctx.config());
         ChatRoutes routes = new ChatRoutes(ctx, cfg);
-        if ("dev".equals(ctx.tenant().slug())) {
+        if (ctx.tenant().seedPortsAllowed()) {
             // Nur dev: Nachrichten für das Modul devseed (Review-Regel: nur devseed nutzt den Port).
             ctx.provide(yb.ports.devseed.SeedChat.class, (from, to, text) -> routes.deliver(from, to, null, text));
         }

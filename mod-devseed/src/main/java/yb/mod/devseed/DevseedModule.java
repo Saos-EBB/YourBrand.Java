@@ -75,7 +75,7 @@ public final class DevseedModule implements Module {
     @Override
     public void start(ModuleContext ctx) {
         // Vor jeder Wirkung: außerhalb von dev gibt es devseed nicht (die Ports der anderen Module gibt es dort auch nicht).
-        if (!"dev".equals(ctx.tenant().slug())) {
+        if (!ctx.tenant().seedPortsAllowed()) {
             throw new ModuleException("devseed ist nur im Mandanten dev erlaubt");
         }
         DevseedConfig cfg = DevseedConfig.parse(ctx.config());
@@ -97,12 +97,16 @@ public final class DevseedModule implements Module {
 
         // Ein wiederkehrender Job statt eines einmaligen beim Start: schedule geht erst nach dem Start aller Module.
         // Er ist idempotent (vorhandene User bleiben) und läuft ohne tx (Argon2, Foto, Prozesse).
-        ctx.job(RecurringJob.everyWithoutTx("devseed.seed", Duration.ofHours(1), c -> {
-            String pw = env.apply(ENV_PASSWORD);
-            if (pw != null && !pw.isBlank()) {
-                seeder.seed(pw);
-            }
-        }));
+        // Nur mit Passwort: Ein Lauf ohne Passwort würde den Termin verbrauchen, ein späterer Start mit Passwort
+        // wartete dann bis zur nächsten Stunde.
+        if (seeding) {
+            ctx.job(RecurringJob.everyWithoutTx("devseed.seed", Duration.ofHours(1), c -> {
+                String pw = env.apply(ENV_PASSWORD);
+                if (pw != null && !pw.isBlank()) {
+                    seeder.seed(pw);
+                }
+            }));
+        }
         ctx.job(OneTimeJob.withoutTx("devseed.attach_photos", Seeder.Attach.class, (d, c) -> seeder.attach(d)));
 
         ctx.nav("devseed.nav", "/devseed", Access.role("owner"), 990);
@@ -123,8 +127,9 @@ public final class DevseedModule implements Module {
             for (int i = 1; i <= cfg.users(); i++) {
                 Optional<UUID> seed = seeder.find(cfg.handle(i));
                 if (seed.isPresent() && !seed.get().equals(owner)) {
-                    request(ctx, seed.get(), owner);
-                    n++;
+                    if (!"error".equals(request(ctx, seed.get(), owner))) {
+                        n++;
+                    }
                 }
             }
             LOG.info("devseed: {} Seed-User liken den Owner", n);
@@ -156,7 +161,7 @@ public final class DevseedModule implements Module {
 
     private static void requireConnections(boolean active) {
         if (!active) {
-            throw new yb.kernel.http.ApiError(404, "devseed.no_connections_error");
+            throw new yb.kernel.http.ApiError(404, "devseed.no_connections");
         }
     }
 
