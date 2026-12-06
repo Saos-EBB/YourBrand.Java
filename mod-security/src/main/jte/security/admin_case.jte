@@ -3,17 +3,17 @@
 <h1>${page.t("security.admin.case")}</h1>
 <p><a href="/admin/cases">${page.t("security.admin.back")}</a></p>
 <dl>
-    <dt>kind</dt><dd>${model.kind()}</dd>
-    <dt>category</dt><dd>${model.category()}</dd>
-    <dt>source</dt><dd>${model.source()}</dd>
-    <dt>module</dt><dd>${model.module()}</dd>
-    <dt>ref_id</dt><dd>${model.refId()}</dd>
-    <dt>subject_id</dt><dd>${model.subjectId()}</dd>
-    <dt>reporter_id</dt><dd>${model.reporterId()}</dd>
-    <dt>status</dt><dd>${model.status()}</dd>
-    <dt>created_at</dt><dd>${model.createdAt()}</dd>
+    <dt>${page.t("security.admin.f.kind")}</dt><dd>${model.kind()}</dd>
+    <dt>${page.t("security.admin.f.category")}</dt><dd>${model.category()}</dd>
+    <dt>${page.t("security.admin.f.source")}</dt><dd>${model.source()}</dd>
+    <dt>${page.t("security.admin.f.module")}</dt><dd>${model.module()}</dd>
+    <dt>${page.t("security.admin.f.ref_id")}</dt><dd>${model.refId()}</dd>
+    <dt>${page.t("security.admin.f.subject_id")}</dt><dd>${model.subjectId()}</dd>
+    <dt>${page.t("security.admin.f.reporter_id")}</dt><dd>${model.reporterId()}</dd>
+    <dt>${page.t("security.admin.f.status")}</dt><dd>${model.status()}</dd>
+    <dt>${page.t("security.admin.f.created_at")}</dt><dd>${model.createdAt()}</dd>
     @if(model.note() != null)
-    <dt>note</dt><dd>${model.note()}</dd>
+    <dt>${page.t("security.admin.f.note")}</dt><dd>${model.note()}</dd>
     @endif
 </dl>
 @if("photo".equals(model.mediaKind()))

@@ -325,6 +325,71 @@ class AdminQueueTest extends PostgresTest {
     }
 
     @Test
+    void sanctionWaitsForRowLockAndSeesConcurrentClose() throws Exception {
+        UUID id = report(null);
+        try (Connection other = superuser()) {
+            other.setAutoCommit(false);
+            try (PreparedStatement p = other.prepareStatement("SELECT 1 FROM security.cases WHERE id = ? FOR UPDATE")) {
+                p.setObject(1, id);
+                p.executeQuery();
+            }
+            java.util.concurrent.CompletableFuture<HttpResponse<String>> f = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try {
+                    return act(id, "strike", "r");
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            // die Aktion hängt an der Zeilensperre, solange die andere tx offen ist
+            try {
+                f.get(1, java.util.concurrent.TimeUnit.SECONDS);
+                org.junit.jupiter.api.Assertions.fail("Aktion lief trotz Zeilensperre");
+            } catch (java.util.concurrent.TimeoutException expected) {
+                // gewollt
+            }
+            try (PreparedStatement p = other.prepareStatement("UPDATE security.cases SET status = 'closed' WHERE id = ?")) {
+                p.setObject(1, id);
+                p.executeUpdate();
+            }
+            other.commit();
+            HttpResponse<String> r = f.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(409, r.statusCode());
+            assertEquals("security.case_closed", code(r));
+        }
+        assertEquals(0, count("SELECT count(*) FROM security.strikes"));
+        assertEquals(1, count("SELECT count(*) FROM security.case_events WHERE case_id = ?", id));
+    }
+
+    @Test
+    void secondStrikeForSameCaseIs409AndWritesNothing() throws Exception {
+        UUID id = report(null);
+        assertEquals(303, act(id, "strike", "eins").statusCode());
+        HttpResponse<String> r = act(id, "strike", "zwei");
+        assertEquals(409, r.statusCode());
+        assertEquals("security.already_struck", code(r));
+        assertEquals(1, count("SELECT count(*) FROM security.case_events WHERE case_id = ? AND action = 'strike'", id));
+    }
+
+    @Test
+    void banAfterRejectOnDecidedCaseWorks() throws Exception {
+        UUID id = media(UUID.randomUUID(), "{\"kind\":\"photo\"}");
+        assertEquals(303, act(id, "reject", "nein").statusCode());
+        assertEquals("decided", status(id));
+        assertEquals(303, act(id, "ban_perma", "uploader").statusCode());
+        assertEquals(1, count("SELECT count(*) FROM security.bans WHERE user_id = ? AND until IS NULL", bob));
+        assertEquals(409, act(id, "close", "x").statusCode());
+    }
+
+    @Test
+    void longNoteIsTruncatedInDetail() throws Exception {
+        UUID id = report("a".repeat(1500) + "b".repeat(100));
+        update("UPDATE security.cases SET details = jsonb_build_object('note', ?::text) WHERE id = ?", "a".repeat(2000) + "ENDMARK", id);
+        String body = get("/admin/cases/" + id, admin).body();
+        assertTrue(body.contains("a".repeat(2000)));
+        assertFalse(body.contains("ENDMARK"));
+    }
+
+    @Test
     void navShowsAdminEntryOnlyForAdmins() throws Exception {
         assertTrue(get("/", admin).body().contains("href=\"/admin/cases\""));
         assertTrue(get("/", owner).body().contains("href=\"/admin/cases\""));

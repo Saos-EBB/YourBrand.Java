@@ -34,6 +34,7 @@ final class AdminCases {
     private static final Set<String> ACTIONS = Set.of("strike", "ban_temp", "ban_perma", "approve", "reject", "close");
     private static final int MAX_REASON = 1000;
     private static final int MAX_DAYS = 3650;
+    private static final int MAX_NOTE_VIEW = 2000;
     private static final int LIST_LIMIT = 100;
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -109,6 +110,9 @@ final class AdminCases {
                 }
             }
             String note = row.details.path("note").isTextual() ? row.details.path("note").asText() : null;
+            if (note != null && note.codePointCount(0, note.length()) > MAX_NOTE_VIEW) {
+                note = note.substring(0, note.offsetByCodePoints(0, MAX_NOTE_VIEW));
+            }
             return new SecurityViews.CaseDetail(id.toString(), row.kind, row.category, row.source, row.module,
                     str(row.refId), str(row.subjectId), str(row.reporterId), row.status, row.createdAt, note,
                     mediaKind, "open".equals(row.status), "media_review".equals(row.kind) && row.refId != null, events);
@@ -157,64 +161,80 @@ final class AdminCases {
         String action = c.formParam("action");
         String rawReason = c.formParam("reason");
         String daysRaw = c.formParam("days");
-        // Reihenfolge: Fall (404), Felder (400), Status (409)
-        CaseRow row = ctx.db().tx(me, conn -> load(conn, id, false));
-        if (action == null || !ACTIONS.contains(action) || rawReason == null || rawReason.isBlank()
-                || rawReason.codePointCount(0, rawReason.length()) > MAX_REASON || hasControl(rawReason)) {
-            throw new ApiError(400, "security.bad_request");
-        }
-        String reason = rawReason.strip();
-        int days = 0;
-        if (action.equals("ban_temp")) {
-            if (daysRaw == null || !DAYS.matcher(daysRaw).matches()) {
+        // Alles in einer tx mit Zeilensperre auf den Fall: ein paralleles close/approve kann nicht dazwischenkommen.
+        // Reihenfolge: Fall (404), Felder (400), Status (409), Betroffener (400), doppelter Strike (409).
+        UUID disconnect = ctx.db().tx(me, conn -> {
+            CaseRow row = load(conn, id, true);
+            if (action == null || !ACTIONS.contains(action) || rawReason == null || rawReason.isBlank()
+                    || rawReason.codePointCount(0, rawReason.length()) > MAX_REASON || hasControl(rawReason)) {
                 throw new ApiError(400, "security.bad_request");
             }
-            days = Integer.parseInt(daysRaw);
-            if (days < 1 || days > MAX_DAYS) {
+            String reason = rawReason.strip();
+            int days = 0;
+            if (action.equals("ban_temp")) {
+                if (daysRaw == null || !DAYS.matcher(daysRaw).matches()) {
+                    throw new ApiError(400, "security.bad_request");
+                }
+                days = Integer.parseInt(daysRaw);
+                if (days < 1 || days > MAX_DAYS) {
+                    throw new ApiError(400, "security.bad_request");
+                }
+            }
+            boolean review = action.equals("approve") || action.equals("reject");
+            if (review && (!"media_review".equals(row.kind) || row.refId == null)) {
                 throw new ApiError(400, "security.bad_request");
             }
-        }
-        boolean review = action.equals("approve") || action.equals("reject");
-        if (review && (!"media_review".equals(row.kind) || row.refId == null)) {
-            throw new ApiError(400, "security.bad_request");
-        }
-        boolean sanction = action.equals("strike") || action.startsWith("ban_");
-        if (!"open".equals(row.status)) {
-            throw new ApiError(409, "security.case_closed");
-        }
-        if (sanction && row.subjectId == null) {
-            throw new ApiError(400, "security.bad_request");
-        }
-        if (sanction) {
-            switch (action) {
-                case "strike" -> moderation.strike(row.subjectId, id, me, reason);
-                case "ban_temp" -> moderation.ban(row.subjectId, id, Instant.now().plus(Duration.ofDays(days)), me, reason);
-                default -> moderation.ban(row.subjectId, id, null, me, reason);
+            boolean sanction = action.equals("strike") || action.startsWith("ban_");
+            // Strike und Sperre gehen bei open und decided (Medium ablehnen, dann Uploader sperren), nur closed blockt
+            boolean allowed = sanction ? !"closed".equals(row.status) : "open".equals(row.status);
+            if (!allowed) {
+                throw new ApiError(409, "security.case_closed");
             }
-        } else {
-            ctx.db().tx(me, conn -> {
-                CaseRow locked = load(conn, id, true);
-                if (!"open".equals(locked.status)) {
-                    throw new ApiError(409, "security.case_closed");
+            if (sanction) {
+                if (row.subjectId == null) {
+                    throw new ApiError(400, "security.bad_request");
                 }
-                try (PreparedStatement p = conn.prepareStatement(
-                        "INSERT INTO security.case_events (case_id, actor_id, action, reason) VALUES (?, ?, ?, ?)")) {
-                    p.setObject(1, id);
-                    p.setObject(2, me);
-                    p.setString(3, action);
-                    p.setString(4, reason);
-                    p.executeUpdate();
+                boolean cut = true;
+                switch (action) {
+                    case "strike" -> {
+                        try (PreparedStatement p = conn.prepareStatement(
+                                "SELECT 1 FROM security.strikes WHERE user_id = ? AND case_id = ?")) {
+                            p.setObject(1, row.subjectId);
+                            p.setObject(2, id);
+                            try (ResultSet rs = p.executeQuery()) {
+                                if (rs.next()) {
+                                    throw new ApiError(409, "security.already_struck");
+                                }
+                            }
+                        }
+                        cut = moderation.strike(conn, row.subjectId, id, me, reason).isPresent();
+                    }
+                    case "ban_temp" -> moderation.ban(conn, row.subjectId, id,
+                            Instant.now().plus(Duration.ofDays(days)), me, reason);
+                    default -> moderation.ban(conn, row.subjectId, id, null, me, reason);
                 }
-                try (PreparedStatement p = conn.prepareStatement("UPDATE security.cases SET status = ? WHERE id = ?")) {
-                    p.setString(1, review ? "decided" : "closed");
-                    p.setObject(2, id);
-                    p.executeUpdate();
-                }
-                if (review) {
-                    ctx.events().later(new MediaReviewed(locked.refId, action.equals("approve")));
-                }
-                return null;
-            });
+                return cut ? row.subjectId : null;
+            }
+            try (PreparedStatement p = conn.prepareStatement(
+                    "INSERT INTO security.case_events (case_id, actor_id, action, reason) VALUES (?, ?, ?, ?)")) {
+                p.setObject(1, id);
+                p.setObject(2, me);
+                p.setString(3, action);
+                p.setString(4, reason);
+                p.executeUpdate();
+            }
+            try (PreparedStatement p = conn.prepareStatement("UPDATE security.cases SET status = ? WHERE id = ?")) {
+                p.setString(1, review ? "decided" : "closed");
+                p.setObject(2, id);
+                p.executeUpdate();
+            }
+            if (review) {
+                ctx.events().later(new MediaReviewed(row.refId, action.equals("approve")));
+            }
+            return null;
+        });
+        if (disconnect != null) {
+            moderation.disconnect(disconnect);   // erst nach dem Commit
         }
         c.status(303).header("Location", "/admin/cases/" + id);
     }

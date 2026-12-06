@@ -235,6 +235,17 @@ class AdminQueueSpecTest extends PostgresTest {
         return ids;
     }
 
+    /** Sentinel: wartet, bis kein Job security.event mehr ansteht, danach ist ein ausgebliebenes Event endgültig. */
+    private void awaitNoPendingEvents() throws Exception {
+        long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'security.event'") > 0) {
+            if (System.nanoTime() > end) {
+                fail("security.event-Job steht noch an");
+            }
+            Thread.sleep(25);
+        }
+    }
+
     private void awaitSeen(int n) throws Exception {
         long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         while (probe.seen.size() < n) {
@@ -514,7 +525,7 @@ class AdminQueueSpecTest extends PostgresTest {
         assertEquals("sieht gut aus", eventReason(c, "approve"));
         awaitSeen(1);
         assertEquals(new MediaReviewed(ref, true), probe.seen.get(0));
-        Thread.sleep(300);
+        awaitNoPendingEvents();
         assertEquals(1, probe.seen.size(), "genau ein Event");
     }
 
@@ -543,7 +554,7 @@ class AdminQueueSpecTest extends PostgresTest {
         assertEquals("open", status(noRef));
         assertEquals(1, events(rep));
         assertEquals(1, events(noRef));
-        Thread.sleep(300);
+        awaitNoPendingEvents();
         assertTrue(probe.seen.isEmpty());
     }
 
@@ -552,7 +563,7 @@ class AdminQueueSpecTest extends PostgresTest {
         UUID c = media(UUID.randomUUID(), "{\"kind\":\"photo\"}");
         assertError(act(admin, c, "approve", null), 400, "security.bad_request");
         assertEquals("open", status(c));
-        Thread.sleep(300);
+        awaitNoPendingEvents();
         assertTrue(probe.seen.isEmpty());
     }
 
@@ -598,23 +609,37 @@ class AdminQueueSpecTest extends PostgresTest {
     }
 
     @Test
-    void closedOrDecidedCaseIs409ForEveryAction() throws Exception {
+    void closedCaseIs409ForEveryAction() throws Exception {
         UUID closed = media(UUID.randomUUID(), "{\"kind\":\"photo\"}");
-        UUID decided = media(UUID.randomUUID(), "{\"kind\":\"photo\"}");
         update("UPDATE security.cases SET status = 'closed' WHERE id = ?", closed);
-        update("UPDATE security.cases SET status = 'decided' WHERE id = ?", decided);
-        for (UUID c : List.of(closed, decided)) {
-            for (String action : List.of("strike", "ban_perma", "approve", "reject", "close")) {
-                assertError(act(admin, c, action, "r"), 409, "security.case_closed");
-            }
-            assertError(tempBan(admin, c, "3"), 409, "security.case_closed");
-            assertEquals(1, events(c));
+        for (String action : List.of("strike", "ban_perma", "approve", "reject", "close")) {
+            assertError(act(admin, closed, action, "r"), 409, "security.case_closed");
         }
+        assertError(tempBan(admin, closed, "3"), 409, "security.case_closed");
+        assertEquals(1, events(closed));
         assertEquals("closed", status(closed));
-        assertEquals("decided", status(decided));
         assertEquals(0, count("SELECT count(*) FROM security.strikes"));
         assertEquals(0, count("SELECT count(*) FROM security.bans"));
-        Thread.sleep(300);
+        awaitNoPendingEvents();
+        assertTrue(probe.seen.isEmpty());
+    }
+
+    /** Absichtlich geändert (Review): auf decided sind Strike und Sperre erlaubt, nur approve/reject/close brauchen open. */
+    @Test
+    void decidedCaseOnlyAllowsSanctions() throws Exception {
+        UUID decided = media(UUID.randomUUID(), "{\"kind\":\"photo\"}");
+        update("UPDATE security.cases SET status = 'decided' WHERE id = ?", decided);
+        for (String action : List.of("approve", "reject", "close")) {
+            assertError(act(admin, decided, action, "r"), 409, "security.case_closed");
+        }
+        assertEquals(1, events(decided));
+        assertEquals(0, count("SELECT count(*) FROM security.strikes"));
+        assertSeeOther(act(admin, decided, "strike", "r"), decided);
+        assertSeeOther(act(admin, decided, "ban_perma", "r"), decided);
+        assertEquals(1, count("SELECT count(*) FROM security.strikes WHERE user_id = ?", bob));
+        assertEquals(1, count("SELECT count(*) FROM security.bans WHERE user_id = ?", bob));
+        assertEquals("decided", status(decided));
+        awaitNoPendingEvents();
         assertTrue(probe.seen.isEmpty());
     }
 
