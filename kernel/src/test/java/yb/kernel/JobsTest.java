@@ -49,6 +49,7 @@ class JobsTest extends PostgresTest {
     static final Map<String, String> RAN_AS = new ConcurrentHashMap<>();
     static final Map<String, AtomicInteger> RUNS = new ConcurrentHashMap<>();
     static final AtomicReference<Boolean> RNOTX_CONN_NULL = new AtomicReference<>();
+    static final AtomicInteger RTHROW_RUNS = new AtomicInteger();
     static final AtomicReference<String> RNOTX_USER = new AtomicReference<>();
     static final Map<String, Boolean> NOTX_CONN_NULL = new ConcurrentHashMap<>();
     static final AtomicInteger TICKS = new AtomicInteger();
@@ -99,6 +100,10 @@ class JobsTest extends PostgresTest {
             ctx.job(RecurringJob.everyWithoutTx("testa.rnotx", Duration.ofMillis(200), c -> {
                 RNOTX_CONN_NULL.set(c == null);
                 RNOTX_USER.set(ctx.db().tx(null, conn -> currentUser(conn)));
+            }));
+            ctx.job(RecurringJob.everyWithoutTx("testa.rthrow", Duration.ofMillis(200), c -> {
+                RTHROW_RUNS.incrementAndGet();
+                throw new java.sql.SQLException("absichtlich");
             }));
             ctx.job(new OneTimeJob<>("testa.flaky", Ping.class, (data, c) -> {
                 if (RUNS.computeIfAbsent(data.id(), k -> new AtomicInteger()).incrementAndGet() == 1) {
@@ -339,6 +344,11 @@ class JobsTest extends PostgresTest {
         await(() -> RNOTX_USER.get() != null, "wiederkehrender Job ohne tx lief nicht");
         assertTrue(RNOTX_CONN_NULL.get(), "c ist null");
         assertEquals("testa", RNOTX_USER.get(), "eigene tx unter der Rolle des Moduls");
+    }
+
+    @Test
+    void throwingRecurringJobWithoutTxKeepsItsSchedule() {
+        await(() -> RTHROW_RUNS.get() >= 3, "wiederkehrender Job ohne tx lief nach dem Fehler nicht erneut");
     }
 
     @Test

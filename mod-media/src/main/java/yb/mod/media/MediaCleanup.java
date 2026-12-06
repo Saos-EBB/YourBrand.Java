@@ -20,7 +20,10 @@ import java.util.UUID;
 final class MediaCleanup {
 
     private static final Logger LOG = LoggerFactory.getLogger(MediaCleanup.class);
-    static final int BATCH = 500;
+    /** Höchstens so viele Zeilen pro Schritt und Lauf (für Tests änderbar). */
+    static volatile int batch = 500;
+    /** Nach so vielen gescheiterten Löschversuchen lässt orphans() einen Journal-Eintrag liegen (WARN). */
+    static final int MAX_ATTEMPTS = 10;
 
     private final ModuleContext ctx;
     private final MediaJournal journal;
@@ -57,8 +60,10 @@ final class MediaCleanup {
             List<String> out = new ArrayList<>();
             try (PreparedStatement p = c.prepareStatement(
                     "DELETE FROM media.files WHERE id IN (SELECT id FROM media.files WHERE purpose = 'chat' "
-                            + "AND expires_at <= now() ORDER BY expires_at LIMIT ?) RETURNING storage_key")) {
-                p.setInt(1, BATCH);
+                            + "AND expires_at <= now() AND NOT (status = 'pending' AND EXISTS (SELECT 1 "
+                            + "FROM kernel.scheduled_tasks t WHERE t.task_name = 'media.transcode' "
+                            + "AND t.task_instance = id::text)) ORDER BY expires_at LIMIT ?) RETURNING storage_key")) {
+                p.setInt(1, batch);
                 try (ResultSet rs = p.executeQuery()) {
                     while (rs.next()) {
                         out.add(rs.getString(1));
@@ -81,11 +86,23 @@ final class MediaCleanup {
             List<String> out = new ArrayList<>();
             try (PreparedStatement p = c.prepareStatement(
                     "SELECT storage_key FROM media.storage_journal WHERE created_at < now() - interval '1 day' "
-                            + "ORDER BY created_at LIMIT ?")) {
-                p.setInt(1, BATCH);
+                            + "AND attempts < ? ORDER BY attempts, created_at LIMIT ?")) {
+                p.setInt(1, MAX_ATTEMPTS);
+                p.setInt(2, batch);
                 try (ResultSet rs = p.executeQuery()) {
                     while (rs.next()) {
                         out.add(rs.getString(1));
+                    }
+                }
+            }
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT count(*) FROM media.storage_journal WHERE attempts >= ?")) {
+                p.setInt(1, MAX_ATTEMPTS);
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    if (rs.getLong(1) > 0) {
+                        LOG.warn("media.cleanup: {} Journal-Einträge nach {} Versuchen aufgegeben (manuell prüfen)",
+                                rs.getLong(1), MAX_ATTEMPTS);
                     }
                 }
             }
@@ -130,7 +147,7 @@ final class MediaCleanup {
                             + "AND f.storage_key LIKE 'media/tmp/%' AND f.created_at < now() - interval '1 day' "
                             + "AND NOT EXISTS (SELECT 1 FROM kernel.scheduled_tasks t WHERE t.task_name = 'media.transcode' "
                             + "AND t.task_instance = f.id::text) ORDER BY f.created_at LIMIT ?")) {
-                p.setInt(1, BATCH);
+                p.setInt(1, batch);
                 try (ResultSet rs = p.executeQuery()) {
                     while (rs.next()) {
                         out.add(new Stuck(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3)));
@@ -145,7 +162,7 @@ final class MediaCleanup {
                 boolean changed = Boolean.TRUE.equals(ctx.db().tx(s.owner(), c -> {
                     int n;
                     try (PreparedStatement p = c.prepareStatement(
-                            "UPDATE media.files f SET status = 'rejected' WHERE f.id = ? AND f.status = 'pending' "
+                            "UPDATE media.files f SET status = 'rejected', storage_key = NULL WHERE f.id = ? AND f.status = 'pending' "
                                     + "AND f.storage_key = ? AND NOT EXISTS (SELECT 1 FROM kernel.scheduled_tasks t "
                                     + "WHERE t.task_name = 'media.transcode' AND t.task_instance = f.id::text)")) {
                         p.setObject(1, s.id());
@@ -185,6 +202,18 @@ final class MediaCleanup {
             ctx.storage().delete(key);
         } catch (RuntimeException e) {
             LOG.warn("media.cleanup: Datei nicht gelöscht ({})", e.getClass().getSimpleName());
+            try {
+                ctx.db().tx(null, c -> {
+                    try (PreparedStatement p = c.prepareStatement("UPDATE media.storage_journal "
+                            + "SET attempts = attempts + 1, last_error_at = now() WHERE storage_key = ?")) {
+                        p.setString(1, key);
+                        p.executeUpdate();
+                    }
+                    return null;
+                });
+            } catch (RuntimeException e2) {
+                LOG.warn("media.cleanup: Fehlversuch nicht gezählt ({})", e2.getClass().getSimpleName());
+            }
             return;
         }
         journal.remove(key);

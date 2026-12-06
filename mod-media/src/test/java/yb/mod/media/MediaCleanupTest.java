@@ -256,4 +256,78 @@ class MediaCleanupTest extends PostgresTest {
         assertEquals("approved", status(other));
         assertTrue(stored("media/" + bob + "/b.jpg"));
     }
+
+    // ---- Review-Fixes ----
+
+    private void symlink(String key) throws Exception {
+        Files.createDirectories(path(key).getParent());
+        Files.createSymbolicLink(path(key), storageDir.resolve("target-" + UUID.randomUUID()));
+    }
+
+    @Test
+    void rejectedFileWithFailingDeleteIsCleanedLater() throws Exception {
+        String key = "media/tmp/" + UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        exec("INSERT INTO media.files (id, owner_id, kind, purpose, status, mime, bytes, duration_ms, storage_key, created_at) "
+                + "VALUES ('" + id + "', '" + alice + "', 'photo', 'profile', 'pending', 'image/jpeg', 1, 0, '" + key
+                + "', now() - interval '30 hours')");
+        symlink(key);
+
+        media.cleanup();
+
+        assertEquals("rejected", status(id));
+        assertEquals("NULL", one("SELECT coalesce(storage_key, 'NULL') FROM media.files WHERE id = '" + id + "'"));
+        assertEquals("1", one("SELECT attempts FROM media.storage_journal WHERE storage_key = '" + key + "'"));
+
+        Files.delete(path(key));
+        exec("UPDATE media.storage_journal SET created_at = now() - interval '2 days'");
+        media.cleanup();
+        assertEquals("0", one("SELECT count(*) FROM media.storage_journal"));
+    }
+
+    @Test
+    void failingEntriesDoNotStarveHealthyOnesAndGiveUpAfterTenAttempts() throws Exception {
+        int old = MediaCleanup.batch;
+        MediaCleanup.batch = 3;
+        try {
+            for (int i = 0; i < 5; i++) {
+                String k = "media/tmp/fail" + i;
+                symlink(k);
+                journal(k, 30);
+                exec("UPDATE media.storage_journal SET attempts = 5 WHERE storage_key = '" + k + "'");
+            }
+            store("media/tmp/healthy");
+            journal("media/tmp/healthy", 30);
+            store("media/tmp/gaveup");
+            journal("media/tmp/gaveup", 30);
+            exec("UPDATE media.storage_journal SET attempts = 10 WHERE storage_key = 'media/tmp/gaveup'");
+
+            media.cleanup();
+
+            assertFalse(stored("media/tmp/healthy"));
+            assertEquals("0", one("SELECT count(*) FROM media.storage_journal WHERE storage_key = 'media/tmp/healthy'"));
+            assertTrue(stored("media/tmp/gaveup"), "nach 10 Versuchen nicht mehr angefasst");
+            assertEquals("1", one("SELECT count(*) FROM media.storage_journal WHERE storage_key = 'media/tmp/gaveup'"));
+        } finally {
+            MediaCleanup.batch = old;
+        }
+    }
+
+    @Test
+    void journalRejectsBadKeys() {
+        for (String bad : List.of("tmp/x", "media/../x", "media/a b")) {
+            org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                    () -> exec("INSERT INTO media.storage_journal (storage_key) VALUES ('" + bad + "')"), bad);
+        }
+    }
+
+    @Test
+    void expiredPendingChatWithScheduledJobStaysWithoutJobGoes() throws Exception {
+        UUID withJob = file(alice, "chat", "pending", "media/tmp/" + UUID.randomUUID(), 1, true);
+        scheduleTranscode(withJob);
+        UUID without = file(alice, "chat", "pending", "media/tmp/" + UUID.randomUUID(), 1, true);
+        media.cleanup();
+        assertEquals("pending", status(withJob));
+        assertEquals("gone", status(without));
+    }
 }

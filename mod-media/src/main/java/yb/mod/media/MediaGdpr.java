@@ -76,7 +76,9 @@ final class MediaGdpr implements GdprHook {
             p.setObject(1, user);
             try (ResultSet rs = p.executeQuery()) {
                 while (rs.next()) {
-                    keys.add(rs.getString(1));
+                    if (rs.getString(1) != null) {
+                        keys.add(rs.getString(1));
+                    }
                 }
             }
         }

@@ -582,7 +582,8 @@ final class MediaTranscoder implements Transcoder {
     private boolean setRejected(Connection c, Row row) throws SQLException {
         int n;
         try (PreparedStatement p = c.prepareStatement(
-                "UPDATE media.files SET status = 'rejected' WHERE id = ? AND status = 'pending' AND storage_key = ?")) {
+                "UPDATE media.files SET status = 'rejected', storage_key = NULL WHERE id = ? AND status = 'pending' "
+                        + "AND storage_key = ?")) {
             p.setObject(1, row.id());
             p.setString(2, row.key());
             n = p.executeUpdate();
@@ -590,6 +591,8 @@ final class MediaTranscoder implements Transcoder {
         if (n != 1) {
             return false;
         }
+        // Eine abgelehnte Zeile hält nie einen Schlüssel: Der alte geht ins Journal, gelöscht wird nach dem Commit.
+        MediaJournal.addIn(c, row.key());
         ctx.events().later(new MediaProcessed(row.id(), row.owner(), false));
         return true;
     }
