@@ -84,7 +84,11 @@ final class ChatRoutes {
     }
 
     /** Angenommene Verbindung und (mit security) keine Blockierung in einer der beiden Richtungen. */
-    private boolean connected(Connection conn, UUID me, UUID other) throws SQLException {
+    boolean securityActive() {
+        return security;
+    }
+
+    boolean connected(Connection conn, UUID me, UUID other) throws SQLException {
         String sql = security
                 ? "SELECT connections.is_accepted(?, ?) AND NOT security.is_blocked(?, ?)"
                 : "SELECT connections.is_accepted(?, ?)";
@@ -553,6 +557,25 @@ final class ChatRoutes {
                     }
                 }
             }
+            String readUpto = null;
+            ChatLive.Flags mine = ChatLive.own(conn, me);
+            ChatLive.Flags theirs = ChatLive.peer(conn, other);
+            if (mine.readReceipts() && theirs != null && theirs.readReceipts()) {
+                try (PreparedStatement p = conn.prepareStatement(
+                        "SELECT CASE WHEN a_id = ? THEN a_read_upto ELSE b_read_upto END FROM chat.conversations "
+                                + "WHERE a_id = least(?::uuid, ?::uuid) AND b_id = greatest(?::uuid, ?::uuid)")) {
+                    p.setObject(1, other);
+                    p.setObject(2, me);
+                    p.setObject(3, other);
+                    p.setObject(4, me);
+                    p.setObject(5, other);
+                    try (ResultSet rs = p.executeQuery()) {
+                        if (rs.next() && rs.getObject(1) != null) {
+                            readUpto = rs.getObject(1, UUID.class).toString();
+                        }
+                    }
+                }
+            }
             String sql = "SELECT m.id, m.sender_id, m.body_enc, m.media_id, m.edited_at IS NOT NULL, "
                     + "m.deleted_at IS NOT NULL, fi.kind "
                     + "FROM chat.messages m LEFT JOIN LATERAL media.file_info(m.media_id) fi ON true "
@@ -599,7 +622,7 @@ final class ChatRoutes {
                 older = list.get(PAGE - 1).id();
             }
             Collections.reverse(list);
-            return new ChatViews.Conversation(other.toString(), name, list, older);
+            return new ChatViews.Conversation(other.toString(), name, list, older, readUpto);
         });
         Web.render(c, "chat/conversation.jte", view);
         c.header("Cache-Control", "no-store");
