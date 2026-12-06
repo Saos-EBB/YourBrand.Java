@@ -47,6 +47,14 @@ public final class TenantInfo {
         this.moduleDir = moduleDir;
     }
 
+    /**
+     * Ob Module ihre Seed-Ports (Paket {@code yb.ports.devseed}) anbieten dürfen: nur im Mandanten {@code dev}.
+     * Eine Stelle für auth, profile, media, chat und devseed.
+     */
+    public boolean seedPortsAllowed() {
+        return "dev".equals(slug);
+    }
+
     public String slug() {
         return slug;
     }

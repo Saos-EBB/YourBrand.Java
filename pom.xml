@@ -21,6 +21,7 @@
         <module>mod-connections</module>
         <module>mod-discover</module>
         <module>mod-chat</module>
+        <module>mod-devseed</module>
         <module>app</module>
     </modules>
 
@@ -103,6 +104,11 @@
             <dependency>
                 <groupId>yb</groupId>
                 <artifactId>mod-chat</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>yb</groupId>
+                <artifactId>mod-devseed</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

@@ -47,6 +47,15 @@ final class MediaUploads {
         if (kind == null || !KINDS.contains(kind) || purpose == null || !PURPOSES.contains(purpose)) {
             throw new ApiError(400, "media.bad_request");
         }
+        UUID id = store(user, kind, purpose, size, body);
+        c.status(201).json(Map.of("id", id.toString(), "status", "pending"));
+    }
+
+    /**
+     * Speichert den Body wie ein Upload (Magic Bytes, Vorprüfung, Journal, {@code media.reserve}, Job
+     * {@code media.transcode}) und gibt die Datei-Id zurück. Gemeinsam für {@code POST /media/upload} und den Dev-Seed.
+     */
+    UUID store(UUID user, String kind, String purpose, long size, InputStream body) throws Exception {
         // Die Stream-Exception (zu groß) darf hier nie gefangen werden, der Kernel macht daraus 413.
         byte[] head = body.readNBytes(MagicBytes.HEAD);
         String mime = MagicBytes.detect(kind, head).orElseThrow(() -> new ApiError(415, "media.unsupported_type"));
@@ -102,7 +111,7 @@ final class MediaUploads {
                 }
             }
         }
-        c.status(201).json(Map.of("id", id.toString(), "status", "pending"));
+        return id;
     }
 
     private static void throwFor(String result) {

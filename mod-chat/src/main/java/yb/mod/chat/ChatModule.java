@@ -52,6 +52,10 @@ public final class ChatModule implements Module {
     public void start(ModuleContext ctx) {
         ChatConfig cfg = ChatConfig.parse(ctx.config());
         ChatRoutes routes = new ChatRoutes(ctx, cfg);
+        if (ctx.tenant().seedPortsAllowed()) {
+            // Nur dev: Nachrichten für das Modul devseed (Review-Regel: nur devseed nutzt den Port).
+            ctx.provide(yb.ports.devseed.SeedChat.class, (from, to, text) -> routes.deliver(from, to, null, text));
+        }
         ctx.events().on(yb.ports.security.UserBlocked.class, (e, c) -> routes.onBlocked(c, e.blocker(), e.blocked()));
         ctx.gdpr(new ChatGdpr(ctx.crypto().fields()));
         ctx.nav("chat.nav", "/chat", Access.USER, 650);
