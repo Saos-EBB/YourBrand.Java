@@ -720,7 +720,7 @@ class DiscoverSpecTest extends PostgresTest {
         UUID v2 = viewer();
         UUID c = addProfile(30, 10);
         skip(v1, c, 0);
-        // v2 ist selbst ein Profil in v1s Umgebung, darum nur prüfen, dass c fehlt
+        // v2 ist selbst ein Kandidat von v1; geprüft wird, dass c bei v1 fehlt und bei v2 da ist
         assertFalse(nextIds(v1, 10).contains(c));
         assertTrue(nextIds(v2, 10).contains(c));
     }

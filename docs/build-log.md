@@ -2,10 +2,11 @@
 
 ## 2026-12-06 — feat(discover): preferences, skips, ranking
 **Was:** Neues Modul `mod-discover`: `preferences` und `skips` mit RLS (`FORCE`), `discover.rank` (INVOKER, Ausschlüsse, Score aus Interessen und gestufter Entfernung), `Discovery` (Caffeine-Cache pro Viewer, Neuprüfung beim Abholen in einer Abfrage, Präferenzen prüfen und speichern), Routen `POST /discover/like|skip/{userId}`, Rate-Limit, Job `discover.skip_cleanup`, DSGVO-Hook. In connections: Port `related_ids` (`003.sql`).
+**Tests:** 23 in `DiscoverTest`, 45 in `DiscoverSpecTest` (Ranking, RLS, IDOR, Block-Orakel, Cache, DSGVO).
 **Nicht gebaut:** Deck, Grid und Präferenzen-Seite (PR B), Filter nach `wants` (kein Geschlecht in profile), Port in profile für die Interessen-Slugs.
 
 ## 2026-12-06 — feat(connections): requests, matches, removal
-**Was:** Neues Modul `mod-connections`: Tabelle mit RLS, Ports `request` (prüft `from` = User der tx, Lock pro Paar, Blockprüfung, Limit 200), `is_accepted`, `remove`. Seite `/connections`, Routen request/accept/decline/withdraw/remove, WebSocket `connections.request` und `connections.match`, Abo auf `UserBlocked`, DSGVO-Hook. 12 Tests (`ConnectionsTest`) mit Attrappen für auth, security und profile.
+**Was:** Neues Modul `mod-connections`: Tabelle mit RLS, Ports `request` (prüft `from` = User der tx, Lock pro Paar, Blockprüfung, Limit 200), `is_accepted`, `remove`. Seite `/connections`, Routen request/accept/decline/withdraw/remove, WebSocket `connections.request` und `connections.match`, Abo auf `UserBlocked`, DSGVO-Hook. 18 Tests (`ConnectionsTest`, danach 30 in `ConnectionsSpecTest`) mit Attrappen für auth, security und profile.
 **Nicht gebaut:** keine Gruppen, keine Notizen, keine Mail-Benachrichtigung, kein Layout-Hook für den Hinweis auf allen Seiten.
 **Review-Fixes:** `UserBlocked` wird gegen security geprüft, Lock pro User fürs Limit, Abkühlzeiten (7 Tage nach Ablehnen, 24 h nach Zurückziehen) nur über DEFINER-Funktionen, `remove` nur für angenommene Verbindungen, Export und Job `connections.purge_cooldowns`, WebSocket-Fehler nach dem Commit werden nur geloggt. Tests: `ConnectionsTest` 17, `ConnectionsSpecTest` 30.
 
