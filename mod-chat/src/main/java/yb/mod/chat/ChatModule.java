@@ -11,9 +11,16 @@ import java.util.Set;
 /**
  * Chat 1:1: Unterhaltungen und verschlüsselte Nachrichten (AES-GCM mit Server-Key, AAD enthält die Nachrichten-Id).
  * Nur mit angenommener Verbindung (connections) und ohne Blockierung (security). Gelesen-Marken, Tippen und Online
- * kommen mit dem nächsten PR.
+ * über WebSocket, Schalter pro User in {@code chat.settings}.
  */
 public final class ChatModule implements Module {
+
+    private volatile ChatPresence presence;
+
+    /** Paket-privater Test-Hook: Online-Speicher und Tipp-Limit ({@code forget(user)}, {@code resetTyping(user)}). */
+    ChatPresence presence() {
+        return presence;
+    }
 
     @Override
     public String name() {
@@ -50,6 +57,15 @@ public final class ChatModule implements Module {
         ctx.nav("chat.nav", "/chat", Access.USER, 650);
 
         ctx.route(HandlerType.GET, "/chat", RouteClass.NORMAL, Access.USER, routes::overview);
+        ChatPresence pr = new ChatPresence();
+        this.presence = pr;
+        ChatLive live = new ChatLive(ctx, routes, pr);
+        ctx.ws("chat.read", live::read);
+        ctx.ws("chat.typing", live::typing);
+        ctx.ws("chat.ping", live::ping);
+        ctx.ws("chat.presence", live::presence);
+        ctx.route(HandlerType.GET, "/chat/settings", RouteClass.NORMAL, Access.USER, live::settingsPage);
+        ctx.route(HandlerType.POST, "/chat/settings", RouteClass.NORMAL, Access.USER, live::settingsSave);
         ctx.route(HandlerType.GET, "/chat/{otherId}", RouteClass.NORMAL, Access.USER, routes::conversation);
         ctx.route(HandlerType.POST, "/chat/{otherId}/send", RouteClass.NORMAL, Access.USER, routes::send);
         ctx.route(HandlerType.POST, "/chat/messages/{id}/edit", RouteClass.NORMAL, Access.USER, routes::edit);

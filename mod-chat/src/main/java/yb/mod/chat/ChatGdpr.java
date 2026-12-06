@@ -66,6 +66,18 @@ final class ChatGdpr implements GdprHook {
                 }
             }
         }
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT read_receipts, typing, online FROM chat.settings WHERE user_id = ?")) {
+            p.setObject(1, user);
+            try (ResultSet rs = p.executeQuery()) {
+                if (rs.next()) {
+                    ObjectNode st = out.putObject("settings");
+                    st.put("read_receipts", rs.getBoolean(1));
+                    st.put("typing", rs.getBoolean(2));
+                    st.put("online", rs.getBoolean(3));
+                }
+            }
+        }
         return out;
     }
 

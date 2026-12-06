@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-06 — feat(chat): read receipts, typing, presence
+**Was:** `002.sql` (`chat.peer_flags`), `ChatLive` (WS `chat.read`, `chat.typing`, `chat.ping`, `chat.presence`, Seite `/chat/settings`), `ChatPresence` (Caffeine: 70 s online, 1 Tipp-Signal pro 2 s), `data-read-upto`, Export `settings`, Texte de/en. Tests: `ChatPresenceTest` 9.
+**Nicht gebaut:** Client-JS und Oberfläche (PR C), clusterweite Presence.
+
 ## 2026-12-06 — fix(chat): review fixes
 **Was:** `media.unshare` und `shares.expires_at` (Serving prüft ihn), Unshare bei "für alle löschen" und nach `UserBlocked`, `chat.mark_read` statt UPDATE-Recht auf `conversations`, Trigger für `media_id` (nur NULL), `editMinutes` (403 `chat.edit_expired`), Startfehler ohne `ContentFilter`, Bidi- und Zero-Width-Zeichen entfernt, `origin/main` gemergt. Tests: `ChatTest` 30, `ChatSpecTest` 45, `MediaUploadTest` 36.
 
