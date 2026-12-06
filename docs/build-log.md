@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-06 — feat(discover): preferences, skips, ranking
+**Was:** Neues Modul `mod-discover`: `preferences` und `skips` mit RLS (`FORCE`), `discover.rank` (INVOKER, Ausschlüsse, Score aus Interessen und gestufter Entfernung), `Discovery` (Caffeine-Cache pro Viewer, Neuprüfung beim Abholen in einer Abfrage, Präferenzen prüfen und speichern), Routen `POST /discover/like|skip/{userId}`, Rate-Limit, Job `discover.skip_cleanup`, DSGVO-Hook. In connections: Port `related_ids` (`003.sql`).
+**Nicht gebaut:** Deck, Grid und Präferenzen-Seite (PR B), Filter nach `wants` (kein Geschlecht in profile), Port in profile für die Interessen-Slugs.
+
 ## 2026-12-06 — feat(connections): requests, matches, removal
 **Was:** Neues Modul `mod-connections`: Tabelle mit RLS, Ports `request` (prüft `from` = User der tx, Lock pro Paar, Blockprüfung, Limit 200), `is_accepted`, `remove`. Seite `/connections`, Routen request/accept/decline/withdraw/remove, WebSocket `connections.request` und `connections.match`, Abo auf `UserBlocked`, DSGVO-Hook. 12 Tests (`ConnectionsTest`) mit Attrappen für auth, security und profile.
 **Nicht gebaut:** keine Gruppen, keine Notizen, keine Mail-Benachrichtigung, kein Layout-Hook für den Hinweis auf allen Seiten.
