@@ -357,17 +357,17 @@ class ChatPresenceSpecTest extends PostgresTest {
         HttpResponse<String> r = post(a, "/chat/settings", Map.of("read_receipts", "on", "online", "on"), true);
         assertEquals(303, r.statusCode(), r.body());
         assertEquals("/chat/settings", r.headers().firstValue("Location").orElse(null));
-        assertEquals("true", str("SELECT read_receipts FROM chat.settings WHERE user_id = ?", a));
-        assertEquals("false", str("SELECT typing FROM chat.settings WHERE user_id = ?", a));
-        assertEquals("true", str("SELECT online FROM chat.settings WHERE user_id = ?", a));
+        assertEquals("true", str("SELECT read_receipts::text FROM chat.settings WHERE user_id = ?", a));
+        assertEquals("false", str("SELECT typing::text FROM chat.settings WHERE user_id = ?", a));
+        assertEquals("true", str("SELECT online::text FROM chat.settings WHERE user_id = ?", a));
         // zweiter POST ohne alles: Upsert, alles aus
         assertEquals(303, post(a, "/chat/settings", Map.of(), true).statusCode());
         assertEquals(1, flagRows(a));
-        assertEquals("false", str("SELECT read_receipts FROM chat.settings WHERE user_id = ?", a));
-        assertEquals("false", str("SELECT online FROM chat.settings WHERE user_id = ?", a));
+        assertEquals("false", str("SELECT read_receipts::text FROM chat.settings WHERE user_id = ?", a));
+        assertEquals("false", str("SELECT online::text FROM chat.settings WHERE user_id = ?", a));
         // wieder an
         assertEquals(303, post(a, "/chat/settings", Map.of("read_receipts", "on", "typing", "on", "online", "on"), true).statusCode());
-        assertEquals("true", str("SELECT typing FROM chat.settings WHERE user_id = ?", a));
+        assertEquals("true", str("SELECT typing::text FROM chat.settings WHERE user_id = ?", a));
     }
 
     @Test
