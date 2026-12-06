@@ -152,12 +152,16 @@ public final class Kernel {
         Ports ports = new Ports();
         ports.provide("kernel", GdprService.class, gdpr);
         ModuleRoutes routes = new ModuleRoutes();
+        java.util.Set<String> activeNames = new java.util.HashSet<>();
+        for (Module m : modules) {
+            activeNames.add(m.name());
+        }
         for (Module m : modules) {
             try {
                 TenantInfo tenant = new TenantInfo(cfg.slug(), cfg.texts().defaultLanguage(), cfg.texts().languages(),
                         tenantDir == null ? null : tenantDir.resolve(m.name()),
                         cfg.http().allowedOrigins().isEmpty() ? null : cfg.http().allowedOrigins().get(0),
-                        cfg.http().trustedProxies());
+                        cfg.http().trustedProxies(), activeNames);
                 m.start(new ModuleContext(m.name(), cfg.config().get(m.name()), ports, new ModuleDb(db, m.name()), routes, jobs, events, ws, texts, settings, crypto,
                         gdprHooks, mail, storageRoot == null ? null : new LocalDiskStorage(storageRoot, m.name()), tenant));
             } catch (RuntimeException e) {
