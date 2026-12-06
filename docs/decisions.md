@@ -1,5 +1,14 @@
 # Entscheidungen
 
+## 2026-12-06 — devseed: Seed-Ports nur in dev
+**Java-Ports statt SQL in fremde Schemas.** devseed legt Konten, Profile, Fotos und Nachrichten über Interfaces in `ports/yb.ports.devseed` an, die auth, profile, media und chat **nur im Mandanten dev** per `ctx.provide` anbieten. Die Module nutzen dafür denselben Code wie ihre Routen (kein zweiter Weg für Prüfungen, Hash, Trigger, Standort-Limit). In einem anderen Mandanten gibt es die Ports nicht, und devseed selbst startet dort nicht. Der Port `SeedAccounts` kann Konten mit beliebigem Passwort anlegen: er gehört nur devseed (Review-Regel in AGENTS.md).
+
+**Passwort nur aus der Env.** `YB_DEVSEED_PASSWORD` kommt über `System.getenv` (der Kernel hat keinen Env-Weg für Module), nie über tenant.json (`password` dort ist ein Startfehler), nie ins Log, nie in Job-Daten (der Job liest die Env beim Lauf). Die Seed-User haben ein bekanntes Passwort: der Slug `dev` darf nie für eine echte Umgebung benutzt werden (gilt schon für `LogMail`).
+
+**Wiederkehrender statt einmaliger Seed-Job.** `jobs().schedule` geht erst nach dem Start aller Module, also nicht in `start(ctx)`. `devseed.seed` ist deshalb ein stündlicher Job ohne tx, idempotent über den Handle: er ergänzt Fehlendes und tut sonst nichts. Bleibt ein Lauf zwischen Konto und Profil hängen, bleibt dieser User halb angelegt (nur Dev, Dev-DB neu aufsetzen). Das Foto setzt ein zweiter Job erst nach der Freigabe durch media, weil profile nur freigegebene Fotos anzeigt.
+
+**Interessen-Slugs doppelt.** devseed trägt die 40 Slugs fest (wie discover) und darf `profile.interests` nicht lesen. Stimmt ein Slug nicht mehr, scheitert `setInterests` laut (400) und der Job wird wiederholt.
+
 ## 2026-12-06 — Repo öffentlich, alle Rechte vorbehalten
 **Öffentlich lesbar, keine Lizenz.** Das Repo ist öffentlich (Portfolio, außerdem kostenlose GitHub-Actions-Minuten), `LICENSE` behält alle Rechte vor: lesen ja, verwenden nein. Die Git-Historie enthielt vor dem Umstellen nur Platzhalter-Secrets (`.env.example`, `change-me`), echte Secrets stehen nur in `.env` (nie committet).
 

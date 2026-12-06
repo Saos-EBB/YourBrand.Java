@@ -1,5 +1,10 @@
 # Build-Log
 
+## 2026-12-06 — feat(devseed): seed test users for dev
+**Was:** Neues Modul `mod-devseed` (nur Mandant dev, sonst Startfehler): Job `devseed.seed` legt `seed_01`… mit verifiziertem Konto, veröffentlichtem Profil (Alter 20 bis 45, Standort im Kreis, 3 bis 6 Interessen) und generiertem Foto an, `devseed.attach_photos` setzt das Foto nach der Freigabe. Seite `/devseed` (Owner): alle Seed-User liken mich, 3 Matches mit Nachricht. Neue Seed-Ports in `ports/yb.ports.devseed` (`SeedAccounts`, `SeedProfiles`, `SeedMedia`, `SeedChat`), von auth, profile, media und chat nur im Mandanten dev registriert. Dafür gekapselt: `Accounts.insertUser`, `MediaUploads.store`, `ChatRoutes.deliver` (Routen nutzen denselben Code). `tenants/dev` aktiviert `devseed`.
+**Tests:** `DevseedTest` 7, `AuthSeedTest` 3, `ProfileSeedTest` 2, `MediaSeedTest` 3, `ChatTest` +2.
+**Nicht gebaut:** kein Test mit allen echten Modulen (Handoff 19 PR B), kein DSGVO-Hook (devseed speichert nichts).
+
 ## 2026-12-06 — fix(chat): review fixes
 **Was:** `media.unshare` und `shares.expires_at` (Serving prüft ihn), Unshare bei "für alle löschen" und nach `UserBlocked`, `chat.mark_read` statt UPDATE-Recht auf `conversations`, Trigger für `media_id` (nur NULL), `editMinutes` (403 `chat.edit_expired`), Startfehler ohne `ContentFilter`, Bidi- und Zero-Width-Zeichen entfernt, `origin/main` gemergt. Tests: `ChatTest` 30, `ChatSpecTest` 45, `MediaUploadTest` 36.
 

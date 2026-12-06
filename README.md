@@ -23,6 +23,7 @@ Java-Neubau von YourBrand: ein schlanker Kernel, der pro Mandant in einer eigene
 | `profile` | Profile: Texte, Interessen, sensible Angaben mit RLS (Geburtsdatum, Standort, verschlüsselte Art.-9-Felder `art9_orientation`, `art9_religion`, `art9_health`), Seiten `/profile/edit` und `/u/{id}`, Ports card, nearby, interests_of, distance_between | [`mod-profile/`](mod-profile/) | [AGENTS.md → Modul profile](AGENTS.md#modul-profile) |
 | `discover` | Entdecken: Präferenzen, Skips, Ranking nach Interessen und Entfernung, Like und Skip | [`mod-discover/`](mod-discover/) | [AGENTS.md → Modul discover](AGENTS.md#modul-discover) |
 | `chat` | 1:1-Chat nur mit Verbindung und ohne Block: verschlüsselte Nachrichten (AES-GCM, AAD mit Id), Bearbeiten, Löschen, Wortfilter, Seiten `/chat` | [`mod-chat/`](mod-chat/) | [AGENTS.md → Modul chat](AGENTS.md#modul-chat) |
+| `devseed` | nur Mandant dev: Seed-User `seed_01`… mit Profil und Foto, Seite `/devseed` (alle liken mich, 3 Matches mit Nachricht) | [`mod-devseed/`](mod-devseed/) | [AGENTS.md → Modul devseed](AGENTS.md#modul-devseed) |
 | `app` | nur `Main`: Config laden, Kernel starten, baut `app.jar` | [`Main.java`](app/src/main/java/yb/app/Main.java) | – |
 
 Aktiv ist ein Modul, wenn es in `modules` der `tenant.json` steht.
