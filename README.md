@@ -93,3 +93,7 @@ Secrets stehen nie in `tenant.json`, nur in Env-Variablen: `YB_DB_MIGRATOR_PASSW
 Key-Rotation: neuen Key mit neuer ID an `YB_CRYPTO_KEYS` anhängen (`1:…,2:…`) und `YB_CRYPTO_ACTIVE=2` setzen. Neue Daten bekommen Key 2, alte bleiben mit Key 1 lesbar. Einen alten Key erst entfernen, wenn keine Daten mehr damit verschlüsselt sind. `YB_SEARCH_KEY` lässt sich nicht rotieren, ohne alle Such-Hashes neu zu berechnen.
 
 Nach dem Umstieg von `yb_app` auf `yb_kernel` muss die Dev-DB neu aufgesetzt werden: `docker compose -f compose.dev.yml down -v`, dann `up -d`.
+
+## Lizenz
+
+Copyright (c) 2026 Kevin Schaberl. Alle Rechte vorbehalten. Der Code ist öffentlich lesbar, aber nicht frei verwendbar, siehe [`LICENSE`](LICENSE). Drittkomponenten behalten ihre eigenen Lizenzen ([`NOTICE.md`](NOTICE.md)).

@@ -1,0 +1,9 @@
+Copyright (c) 2026 Kevin Schaberl. All rights reserved.
+
+This repository is public so that its source code can be read. No license is
+granted: you may not copy, modify, distribute, sublicense or use this code or
+any part of it, commercially or otherwise, without prior written permission
+from the copyright holder.
+
+Third-party components keep their own licenses (see NOTICE.md and the
+dependencies declared in pom.xml).
