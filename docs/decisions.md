@@ -35,6 +35,27 @@ Ein Job-Handler läuft normalerweise in einer tx und hält damit eine Pool-Verbi
 
 **VP9 und Opus ohne `-deadline`/`-cpu-used`.** Die Parameter stehen so im Vertrag (Standardqualität). Ein langsamer Encoder ist durch `processTimeoutSeconds` begrenzt, nicht durch Tuning.
 
+## 2026-12-06 — security Fälle, Strikes, Sperren
+**`cases.source` ist `session_user`, kein Parameter.** `create_case` ist ein Port, jedes Modul mit Eintrag in `dbUses` kann Fälle gegen beliebige User anlegen. Damit man später sieht, wer es war, schreibt die SECURITY-DEFINER-Funktion die Rolle des Aufrufers selbst hinein. Es gibt kein `SET ROLE`, also ist der Wert nicht fälschbar. Der Port ist trotzdem nur für geprüfte Module gedacht (Review-Regel in AGENTS.md).
+
+**Owner-Schutz in SQL, nicht nur in Java.** `security.ban` und `add_strike` prüfen `auth.role_of` vor jeder Wirkung (YB010 Owner, YB011 unbekannt). `auth.set_ban` prüft das Ziel nicht, und ein Java-Check allein wäre bei jedem neuen Aufrufer (Admin-UI in PR C, andere Module) vergessbar. Strikes auf einen Owner scheitern ebenfalls, damit er nicht durch viele Strikes "fast gesperrt" wird. Preis: eine zweite Abfrage pro Aktion. Restrisiko: Ein Owner, der zwischen Prüfung und Sperre erst ernannt wird, ist nicht gedeckt (Owner entsteht nur mit Setup-Token, praktisch ausgeschlossen).
+
+**Fälle bleiben bei der DSGVO-Löschung stehen.** Sie sind der Nachweis für Moderationsentscheidungen und Sperren (Schutz anderer User, Rechtsverfolgung, berechtigtes Interesse). `reporter_id` und `subject_id` zeigen auf den Grabstein, es bleiben keine Klartextdaten des Users außer der freien Notiz des Melders (`details.note`). Der Export nennt Fälle gegen den User ohne Melder und ohne Notiz, um den Melder zu schützen. `case_events.actor_id` hat keinen FK, ein Löschen eines Users würde sonst gegen den Append-only-Trigger laufen.
+
+**`create_case` ist für Fremde eingeschränkt.** Der Port ist für jedes Modul mit Eintrag in `dbUses` aufrufbar. Damit niemand falsche Meldungen oder Admin-Fälle anlegt, darf nur die Rolle `security` `report` und `admin_action` erzeugen oder einen `reporter_id` setzen, andere Module nur `media_review` und `filter_hit` ohne Melder. Die Funktion prüft außerdem, dass Betroffener und Melder existieren (YB011). Das Melde-Limit zählt nur `source = 'security'`, so kann kein Modul das Kontingent eines Users verbrauchen. Strikes brauchen einen Fall gegen genau diesen User (YB012), Sperren einen Fall gegen genau diesen User (YB012) und ein `until` in der Zukunft (YB013), und beide nehmen einen Lock pro User, sonst könnten zwei parallele Strikes die Schwelle unterlaufen.
+
+**Kein Entsperren und kein Status-Wechsel vor PR C.** Die Rolle `security` hat auf `cases` nur SELECT und INSERT, `status` bleibt also `open`. PR C braucht `UPDATE (status)` und einen Weg zum Entsperren (`bans` löschen und `auth.set_ban(user, NULL)`). Bis dahin gibt es nur das Sperren.
+
+**Offene Frage für Kevin: Admins sperren Admins.** Geschützt ist nur der Owner. Ein Admin kann (über die Moderation, ab PR C) andere Admins verwarnen und sperren. Soll das nur der Owner dürfen?
+
+**Offene Frage für Kevin: Notizen nach der Löschung.** Die freie Notiz (`details.note`) des Melders bleibt bei der DSGVO-Löschung des Melders im Fall stehen und kann Personendaten Dritter enthalten. Eine Aufbewahrungsfrist oder Schwärzen nach X Tagen ist nicht gebaut.
+
+**`module` und `ref_id` einer Meldung sind unverifiziert.** Der Melder nennt sie selbst, `security` prüft nur das Format. Die Admin-Oberfläche muss sie maskieren (jte `${...}`) und darf daraus keine Links oder Pfade bauen, ohne das Ziel zu prüfen.
+
+**Strike-Fenster ist gleitend.** Gezählt wird, was in den letzten `days` Tagen vor dem neuen Strike liegt. Jeder weitere Strike über der Schwelle verlängert die Sperre (die spätere Frist gewinnt, dauerhaft gewinnt immer), eine kürzere Sperre verkürzt nie eine längere. Pro Fall und User zählt nur ein Strike. Strikes laufen nicht ab, sie fallen nur aus dem Fenster.
+
+**Rate-Limit für Meldungen in der DB.** 10 pro User in 24 h werden aus `cases` gezählt statt aus einem Zähler im Speicher: es überlebt Neustarts, gilt für mehrere JVMs und braucht keine zweite Quelle der Wahrheit. Ein Advisory-Lock pro User serialisiert parallele Requests.
+
 ## 2026-12-06 — media Upload: HEIC abgelehnt, Dauer vorläufig 0, 404 statt 403, Transcoder zuerst ein No-op
 **HEIC/HEIF wird mit 415 abgelehnt.** `vips` liest HEIC nur mit libheif (HEVC, Patente), das wollen wir nicht mitliefern. Der Fehlertext sagt, dass JPEG oder PNG hochgeladen werden sollen. Preis: iPhone-Nutzer müssen "Kompatibel" statt "Effizient" wählen oder der Browser wandelt um.
 
