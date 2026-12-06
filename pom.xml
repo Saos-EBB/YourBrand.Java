@@ -17,6 +17,7 @@
         <module>mod-auth</module>
         <module>mod-security</module>
         <module>mod-media</module>
+        <module>mod-connections</module>
         <module>app</module>
     </modules>
 
@@ -79,6 +80,11 @@
             <dependency>
                 <groupId>yb</groupId>
                 <artifactId>mod-media</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>yb</groupId>
+                <artifactId>mod-connections</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
