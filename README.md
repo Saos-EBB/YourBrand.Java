@@ -18,9 +18,10 @@ Java-Neubau von YourBrand: ein schlanker Kernel, der pro Mandant in einer eigene
 | `legal` | AGB, Datenschutz, Impressum versioniert, Einwilligungen nur anhängen | [`mod-legal/`](mod-legal/) | [AGENTS.md → Rechtliches](AGENTS.md#rechtliches-modul-legal) |
 | `auth` | Registrierung, Mail-Bestätigung, Login, Geräte, Sessions, Passwort-Reset, Konto-Seite (Export, Löschen), Admin-Rolle | [`mod-auth/`](mod-auth/) | [AGENTS.md → Modul auth](AGENTS.md#modul-auth) |
 | `security` | Blockieren, Wortfilter, Meldungen, Fälle, Strikes, Sperren, Admin-Warteschlange | [`mod-security/`](mod-security/) | [AGENTS.md → Modul security](AGENTS.md#modul-security) |
-| `connections` | Verbindungen: Anfrage, Match bei gegenseitigem Like, Lösen, Seite `/connections` | [`mod-connections/`](mod-connections/) | [AGENTS.md → Modul connections](AGENTS.md#modul-connections) |
+| `connections` | Verbindungen: Anfrage, Match bei gegenseitigem Like, Lösen, Seite `/connections` (Ports `request`, `is_accepted`, `remove`, `related_ids`) | [`mod-connections/`](mod-connections/) | [AGENTS.md → Modul connections](AGENTS.md#modul-connections) |
 | `media` | Fotos, Audio, Video: Upload mit Magic Bytes, Budget, Transkodierung (WebP, VP9/Opus ohne Metadaten), Auslieferung mit Range, stündliches Aufräumen, DSGVO | [`mod-media/`](mod-media/) | [AGENTS.md → Modul media](AGENTS.md#modul-media) |
 | `profile` | Profile: Texte, Interessen, sensible Angaben mit RLS (Geburtsdatum, Standort, verschlüsselte Art.-9-Felder `art9_orientation`, `art9_religion`, `art9_health`), Seiten `/profile/edit` und `/u/{id}`, Ports card, nearby, interests_of, distance_between | [`mod-profile/`](mod-profile/) | [AGENTS.md → Modul profile](AGENTS.md#modul-profile) |
+| `discover` | Entdecken: Präferenzen, Skips, Ranking nach Interessen und Entfernung, Like und Skip | [`mod-discover/`](mod-discover/) | [AGENTS.md → Modul discover](AGENTS.md#modul-discover) |
 | `app` | nur `Main`: Config laden, Kernel starten, baut `app.jar` | [`Main.java`](app/src/main/java/yb/app/Main.java) | – |
 
 Aktiv ist ein Modul, wenn es in `modules` der `tenant.json` steht.

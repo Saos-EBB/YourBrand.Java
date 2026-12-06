@@ -62,7 +62,7 @@ public final class ConnectionsModule implements Module {
     @Override
     public Set<String> dbPorts() {
         return Set.of("connections.request(uuid, uuid)", "connections.is_accepted(uuid, uuid)",
-                "connections.remove(uuid, uuid)");
+                "connections.remove(uuid, uuid)", "connections.related_ids(uuid)");
     }
 
     @Override
