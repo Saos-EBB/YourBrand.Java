@@ -7,9 +7,11 @@ import yb.ports.security.Verdict;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -21,7 +23,8 @@ final class WordFilter implements ContentFilter {
 
     private static final Pattern NAME = Pattern.compile("^[a-z][a-z0-9_]{1,30}$");
 
-    private record Filter(String name, boolean block, List<List<String>> phrases) {
+    /** {@code byFirst}: Phrasen nach ihrem ersten Token, damit {@code check} linear in der Textlänge bleibt. */
+    private record Filter(String name, boolean block, Map<String, List<List<String>>> byFirst) {
     }
 
     private final List<Filter> filters;
@@ -72,7 +75,11 @@ final class WordFilter implements ContentFilter {
                 }
                 phrases.add(tokens);
             }
-            out.add(new Filter(name, m.asText().equals("block"), phrases));
+            Map<String, List<List<String>>> byFirst = new HashMap<>();
+            for (List<String> ph : phrases) {
+                byFirst.computeIfAbsent(ph.get(0), k -> new ArrayList<>()).add(List.copyOf(ph));
+            }
+            out.add(new Filter(name, m.asText().equals("block"), Map.copyOf(byFirst)));
         }
         return new WordFilter(List.copyOf(out));
     }
@@ -100,29 +107,36 @@ final class WordFilter implements ContentFilter {
     }
 
     private static boolean hits(Filter f, List<String> tokens) {
-        for (List<String> phrase : f.phrases()) {
-            if (contains(tokens, phrase)) {
-                return true;
+        for (int i = 0; i < tokens.size(); i++) {
+            List<List<String>> candidates = f.byFirst().get(tokens.get(i));
+            if (candidates == null) {
+                continue;
+            }
+            for (List<String> phrase : candidates) {
+                if (startsAt(tokens, i, phrase)) {
+                    return true;
+                }
             }
         }
         return false;
     }
 
-    private static boolean contains(List<String> tokens, List<String> phrase) {
-        int last = tokens.size() - phrase.size();
-        for (int i = 0; i <= last; i++) {
-            int j = 0;
-            while (j < phrase.size() && tokens.get(i + j).equals(phrase.get(j))) {
-                j++;
-            }
-            if (j == phrase.size()) {
-                return true;
+    private static boolean startsAt(List<String> tokens, int i, List<String> phrase) {
+        if (i + phrase.size() > tokens.size()) {
+            return false;
+        }
+        for (int j = 1; j < phrase.size(); j++) {
+            if (!tokens.get(i + j).equals(phrase.get(j))) {
+                return false;
             }
         }
-        return false;
+        return true;
     }
 
-    /** NFKC, klein, Leetspeak, dann Tokens aus Buchstaben. */
+    /**
+     * NFKC, klein, unsichtbare Zeichen und Kombinationszeichen raus (Zero-Width, Soft Hyphen, Akzente ohne
+     * zusammengesetzte Form), kyrillische und griechische Doppelgänger auf Latein, Leetspeak, dann Tokens aus Buchstaben.
+     */
     static List<String> tokens(String text) {
         String s = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         List<String> out = new ArrayList<>();
@@ -130,7 +144,11 @@ final class WordFilter implements ContentFilter {
         for (int i = 0; i < s.length(); ) {
             int raw = s.codePointAt(i);
             i += Character.charCount(raw);
-            int cp = leet(raw);
+            int type = Character.getType(raw);
+            if (type == Character.FORMAT || type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK) {
+                continue;
+            }
+            int cp = leet(confusable(raw));
             if (Character.isLetter(cp)) {
                 cur.appendCodePoint(cp);
             } else if (cur.length() > 0) {
@@ -153,6 +171,30 @@ final class WordFilter implements ContentFilter {
             case '5' -> 's';
             case '7' -> 't';
             case '@' -> 'a';
+            default -> cp;
+        };
+    }
+
+    /** Kleine Auswahl kyrillischer und griechischer Kleinbuchstaben, die wie lateinische aussehen. */
+    private static int confusable(int cp) {
+        return switch (cp) {
+            case 'а', 'α' -> 'a';
+            case 'в' -> 'b';
+            case 'с', 'ϲ' -> 'c';
+            case 'е', 'ε' -> 'e';
+            case 'һ' -> 'h';
+            case 'і', 'ι' -> 'i';
+            case 'ј' -> 'j';
+            case 'к', 'κ' -> 'k';
+            case 'м' -> 'm';
+            case 'н', 'η' -> 'n';
+            case 'о', 'ο' -> 'o';
+            case 'р', 'ρ' -> 'p';
+            case 'ѕ' -> 's';
+            case 'т', 'τ' -> 't';
+            case 'у', 'υ' -> 'y';
+            case 'х', 'χ' -> 'x';
+            case 'ν' -> 'v';
             default -> cp;
         };
     }

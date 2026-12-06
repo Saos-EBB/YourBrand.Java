@@ -197,6 +197,16 @@ class SecuritySpecTest extends PostgresTest {
         assertEquals(n, probe.events.size(), "UserBlocked-Events: " + probe.events);
     }
 
+    /** Wartet, bis kein Job security.event mehr geplant ist; danach kann kein weiteres Event mehr kommen. */
+    private void awaitNoPendingEvents() throws Exception {
+        long end = System.nanoTime() + 15_000_000_000L;
+        while (System.nanoTime() < end
+                && count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'security.event'") > 0) {
+            Thread.sleep(100);
+        }
+        assertEquals(0, count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'security.event'"));
+    }
+
     private Verdict check(String text) {
         return probe.filter.get().check(text);
     }
@@ -254,7 +264,7 @@ class SecuritySpecTest extends PostgresTest {
         assertEquals(303, block(a, b.toString()).statusCode());
         awaitEvents(1);
         assertEquals(303, block(a, b.toString()).statusCode());
-        Thread.sleep(4000);
+        awaitNoPendingEvents();
         assertEquals(1, count("SELECT count(*) FROM security.blocks WHERE blocker_id = ?", a));
         assertEquals(1, probe.events.size(), "zweites Blockieren löst kein neues Event aus: " + probe.events);
     }
@@ -266,7 +276,7 @@ class SecuritySpecTest extends PostgresTest {
         UUID b = user();
         assertEquals(303, block(a, b.toString()).statusCode());
         awaitEvents(1);
-        Thread.sleep(3000);
+        awaitNoPendingEvents();
         assertEquals(1, probe.events.size());
         assertEquals(a, probe.events.get(0).blocker());
         assertEquals(b, probe.events.get(0).blocked());

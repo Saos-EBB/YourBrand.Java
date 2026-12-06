@@ -3,6 +3,10 @@
 ## 2026-12-06 — security Blocks und Wortfilter
 **Der Wortfilter vergleicht Tokens, keine Teilstrings.** Text und Filterwörter werden normalisiert und an allem, was kein Buchstabe ist, in Tokens zerlegt. Ein Filterwort ist eine Token-Folge. So trifft "ass" nicht "class" und "Scunthorpe" bleibt unbehelligt. Preis: "um-bringen" und "um bringen" umgehen "umbringen". Ein Filter ist Hilfe und keine Garantie, Meldungen und Admins fangen den Rest. Leetspeak steht vor der Zerlegung, deshalb zählen Ziffern in Wörtern als Buchstaben (4bstech3n), aber "ß" und "ss" sind verschieden.
 
+**Grenzen des Wortfilters (bewusst):** Er ist ein Lint gegen gewöhnliche Umgehungen, keine Sicherheitsgrenze. Unsichtbare Zeichen, Kombinationszeichen und eine kleine Liste kyrillisch/griechischer Doppelgänger fängt er ab. Nicht abgefangen: Trennzeichen im Wort ("u.m.b.r.i.n.g.e.n", "um-bringen"), Ziffern außerhalb der Leetspeak-Liste, Doppelgänger aus anderen Schriften (keine volle Unicode-Confusables-Tabelle). Was durchrutscht, landet über Meldungen bei der Moderation (PR B).
+
+**Höchstens 1000 Blocks pro User**, weiche Grenze (parallele Requests können sie knapp überschreiten). Sonst ließe sich durch Block/Entblock im Wechsel beliebig viele `UserBlocked`-Jobs erzeugen und die Tabelle füllen. Keine RLS auf `security.blocks`: die Eingrenzung auf den eigenen User steht in jeder Abfrage (`blocker_id = me`), so wie in auth.
+
 **Die Blockliste zeigt vorerst User-Ids.** Es gibt noch kein Profil, aus dem ein Name käme, und auth bietet keinen Port für Handles. Sobald es das Profil gibt, ersetzt ein Port die Id durch den Anzeigenamen. Ebenso fehlt noch ein Blockieren-Button: Die Route steht, die Oberflächen kommen mit profile und chat.
 
 **Bei der DSGVO-Löschung verschwinden nur die eigenen Blocks.** Wer den gelöschten User blockiert hatte, behält den Block: Er schützt den Blockierenden (die Zeile verweist auf die UUID des Grabsteins und enthält keine Daten des Gelöschten). Die Blocks des Gelöschten selbst sind seine Daten und werden gelöscht.

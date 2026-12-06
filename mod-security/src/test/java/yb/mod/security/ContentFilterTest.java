@@ -10,6 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Wortfilter: Normalisierung, Wortgrenzen, Reihenfolge block vor flag, Config-Fehler (Vertrag PR A). */
 class ContentFilterTest {
@@ -176,5 +177,34 @@ class ContentFilterTest {
             assertThrows(ModuleException.class, () -> filter(json), json);
         }
         assertEquals(List.of("ab"), WordFilter.tokens("ab"));
+    }
+
+    @Test
+    void invisibleCharactersAndCombiningMarksDoNotSplitWords() throws Exception {
+        ContentFilter f = filter(CFG);
+        assertEquals(block("drohung"), f.check("umb\u200Bringen"));
+        assertEquals(block("drohung"), f.check("umb\u00ADringen"));
+        assertEquals(block("drohung"), f.check("um\u2060bri\u200Dngen"));
+        assertEquals(block("drohung"), f.check("umb\u0301ringen"));
+    }
+
+    @Test
+    void cyrillicAndGreekLookalikesAreFolded() throws Exception {
+        ContentFilter f = filter(CFG);
+        assertEquals(block("drohung"), f.check("umbr\u0456ng\u0435n"));   // kyrillisch і und е
+        assertEquals(block("drohung"), f.check("umbringe\u03b7"));          // griechisch η
+    }
+
+    @Test
+    void manyPhrasesAndLongTextStayFast() throws Exception {
+        StringBuilder words = new StringBuilder();
+        for (int i = 0; i < 5000; i++) {
+            words.append(i == 0 ? "" : ",").append("\"wort").append(Integer.toString(i, 26).replaceAll("[0-9]", "x")).append(" ende\"");
+        }
+        ContentFilter f = filter("{\"filters\":[{\"name\":\"viel\",\"mode\":\"block\",\"words\":[" + words + "]}]}");
+        String text = "a ".repeat(500_000);
+        long t0 = System.nanoTime();
+        assertEquals(Verdict.OK, f.check(text));
+        assertTrue(System.nanoTime() - t0 < 2_000_000_000L, "check dauert zu lange");
     }
 }

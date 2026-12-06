@@ -13,6 +13,7 @@ import yb.ports.security.ContentFilter;
 import yb.ports.security.UserBlocked;
 
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,6 +23,9 @@ import java.util.regex.Pattern;
 
 /** Moderation und Schutz: Blockieren (Port is_blocked) und Wortfilter (Port ContentFilter). */
 public final class SecurityModule implements Module {
+
+    /** Obergrenze pro User, weiche Grenze (parallele Requests können sie knapp überschreiten). */
+    static final int MAX_BLOCKS = 1000;
 
     private static final Pattern UUID_FORM =
             Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
@@ -70,7 +74,7 @@ public final class SecurityModule implements Module {
                 return out;
             });
             Web.render(c, "security/blocks.jte", new SecurityViews.Blocks(ids));
-            c.header("Cache-Control", "no-store");
+            c.header("Cache-Control", "no-store");   // nach render: render setzt seinen eigenen Wert
         });
     }
 
@@ -98,12 +102,28 @@ public final class SecurityModule implements Module {
                     }
                 }
             }
+            try (PreparedStatement p = conn.prepareStatement(
+                    "SELECT count(*) FROM security.blocks WHERE blocker_id = ? AND blocked_id <> ?")) {
+                p.setObject(1, me);
+                p.setObject(2, target);
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    if (rs.getInt(1) >= MAX_BLOCKS) {
+                        throw new ApiError(409, "security.too_many_blocks");
+                    }
+                }
+            }
             int n;
             try (PreparedStatement p = conn.prepareStatement(
                     "INSERT INTO security.blocks (blocker_id, blocked_id) VALUES (?, ?) ON CONFLICT DO NOTHING")) {
                 p.setObject(1, me);
                 p.setObject(2, target);
                 n = p.executeUpdate();
+            } catch (SQLException e) {
+                if ("23503".equals(e.getSQLState())) {   // Ziel zwischen role_of und INSERT gelöscht
+                    throw new ApiError(404, "security.not_found");
+                }
+                throw e;
             }
             if (n == 1) {
                 ctx.events().later(new UserBlocked(me, target));

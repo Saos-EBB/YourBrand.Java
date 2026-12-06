@@ -263,7 +263,6 @@ class SecurityBlocksTest extends PostgresTest {
         // Ein weiterer, echter Block löst ein zweites Event aus; das beweist, dass der erste Doppelaufruf keins geplant hat.
         post(alice, "/security/block/" + carol);
         awaitEvents(2);
-        Thread.sleep(500);
         assertEquals(2, probe.seen.size());
         assertEquals(new UserBlocked(alice, bob), probe.seen.get(0));
         assertEquals(new UserBlocked(alice, carol), probe.seen.get(1));
@@ -273,8 +272,13 @@ class SecurityBlocksTest extends PostgresTest {
     void listShowsOnlyOwnBlocksNewestFirst() throws Exception {
         start(null);
         post(alice, "/security/block/" + bob);
-        Thread.sleep(20);
         post(alice, "/security/block/" + carol);
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
+                "UPDATE security.blocks SET created_at = now() - interval '1 minute' WHERE blocker_id = ? AND blocked_id = ?")) {
+            p.setObject(1, alice);
+            p.setObject(2, bob);
+            assertEquals(1, p.executeUpdate());
+        }
         post(bob, "/security/block/" + carol);
         post(carol, "/security/block/" + alice);
 
@@ -383,5 +387,33 @@ class SecurityBlocksTest extends PostgresTest {
                     () -> TestKernel.start(t, secrets(), crypto(), null, List.<Module>of(new StubAuth(), new SecurityModule())), bad);
             resetDb();
         }
+    }
+
+    @Test
+    void blockLimitPerUser() throws Exception {
+        start(null);
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement("""
+                WITH u AS (INSERT INTO auth.users (id, handle, role)
+                           SELECT gen_random_uuid(), 'many' || g, 'user' FROM generate_series(1, ?) g RETURNING id)
+                INSERT INTO security.blocks (blocker_id, blocked_id) SELECT ?, id FROM u""")) {
+            p.setInt(1, SecurityModule.MAX_BLOCKS);
+            p.setObject(2, alice);
+            p.executeUpdate();
+        }
+        HttpResponse<String> r = post(alice, "/security/block/" + bob);
+        assertEquals(409, r.statusCode());
+        assertEquals("security.too_many_blocks", JSON.readTree(r.body()).path("code").asText());
+        assertEquals(SecurityModule.MAX_BLOCKS, count("SELECT count(*) FROM security.blocks WHERE blocker_id = ?", alice));
+        // Ein schon bestehender Block bleibt idempotent, auch an der Grenze
+        UUID existing;
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(
+                "SELECT blocked_id FROM security.blocks WHERE blocker_id = ? LIMIT 1")) {
+            p.setObject(1, alice);
+            try (ResultSet rs = p.executeQuery()) {
+                rs.next();
+                existing = rs.getObject(1, UUID.class);
+            }
+        }
+        assertEquals(303, post(alice, "/security/block/" + existing).statusCode());
     }
 }
