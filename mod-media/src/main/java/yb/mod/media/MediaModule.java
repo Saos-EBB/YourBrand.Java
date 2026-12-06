@@ -25,13 +25,23 @@ public final class MediaModule implements Module {
     /** {@code null}: der echte {@link MediaTranscoder}, gebaut in {@code start(ctx)}. */
     private final Transcoder transcoder;
 
+    private final Proc.ProcFactory procs;
+
     public MediaModule() {
         this.transcoder = null;
+        this.procs = cfg -> new Proc(cfg.processTimeoutSeconds(), cfg.maxParallelTranscodes());
+    }
+
+    /** Für Tests: der echte Transcoder mit einem eigenen {@link Proc}. */
+    MediaModule(Proc.ProcFactory procs) {
+        this.transcoder = null;
+        this.procs = procs;
     }
 
     /** Für Tests: ein eigener Transcoder (z. B. {@link Transcoder#NOOP}, dann braucht es keine externen Programme). */
     public MediaModule(Transcoder transcoder) {
         this.transcoder = Objects.requireNonNull(transcoder, "transcoder");
+        this.procs = null;
     }
 
     @Override
@@ -79,7 +89,7 @@ public final class MediaModule implements Module {
         }
         Transcoder tc = transcoder;
         if (tc == null) {
-            MediaTranscoder real = new MediaTranscoder(ctx, cfg);
+            MediaTranscoder real = new MediaTranscoder(ctx, cfg, procs.create(cfg));
             real.checkTools();
             tc = real;
         }

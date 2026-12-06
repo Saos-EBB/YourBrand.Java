@@ -323,9 +323,9 @@ class MediaTranscodeSpecTest extends PostgresTest {
         String id = upload(owner, "photo", "profile", jpg);
         assertEquals("approved", awaitDone(id));
 
-        assertEquals("media/" + owner + "/" + id + ".webp", col("storage_key", id));
+        assertTrue(col("storage_key", id).matches("media/" + owner + "/" + id + "-[0-9a-f-]{36}\\.webp"), col("storage_key", id));
         assertEquals("image/webp", col("mime", id));
-        Path out = stored("media/" + owner + "/" + id + ".webp");
+        Path out = stored(col("storage_key", id));
         assertTrue(Files.isRegularFile(out));
         assertFalse(Files.exists(original(id)), "Original muss weg sein");
         assertEquals(Long.toString(Files.size(out)), col("bytes", id));
@@ -362,7 +362,7 @@ class MediaTranscodeSpecTest extends PostgresTest {
         assertTrue(ms <= 15_100 && ms >= 13_000, "duration_ms " + ms);
         assertEquals("video/webm", col("mime", id));
         assertTrue(Integer.parseInt(col("height", id)) <= 720);
-        assertEquals("media/" + owner + "/" + id + ".webm", col("storage_key", id));
+        assertTrue(col("storage_key", id).matches("media/" + owner + "/" + id + "-[0-9a-f-]{36}\\.webm"), col("storage_key", id));
         assertTrue(Files.isRegularFile(stored(col("storage_key", id))));
         assertFalse(Files.exists(original(id)));
     }
@@ -388,7 +388,7 @@ class MediaTranscodeSpecTest extends PostgresTest {
         long ms = Long.parseLong(col("duration_ms", id));
         assertTrue(ms <= 60_100 && ms >= 55_000, "duration_ms " + ms);
         assertEquals("audio/ogg", col("mime", id));
-        assertEquals("media/" + owner + "/" + id + ".ogg", col("storage_key", id));
+        assertTrue(col("storage_key", id).matches("media/" + owner + "/" + id + "-[0-9a-f-]{36}\\.ogg"), col("storage_key", id));
         assertTrue(Files.isRegularFile(stored(col("storage_key", id))));
         assertFalse(Files.exists(original(id)));
     }

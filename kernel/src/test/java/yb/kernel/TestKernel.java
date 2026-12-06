@@ -24,7 +24,7 @@ public final class TestKernel {
     public static Kernel startFastJobs(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir,
                                        Iterable<Module> modules) {
         return Kernel.start(cfg, secrets, crypto, tenantDir, modules, new JobSettings(
-                java.time.Duration.ofMillis(200), JobSettings.DEFAULT.retryInterval(),
+                java.time.Duration.ofMillis(200), java.time.Duration.ofMillis(500),
                 JobSettings.DEFAULT.shutdownMaxWait()));
     }
 }

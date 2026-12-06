@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
  * Die Datei wird abgelehnt. {@link ProcInfraException} heißt, die Umgebung ist schuld (Programm nicht startbar oder
  * fehlt, durch ein Signal beendet, z. B. OOM-Killer): Der Job wirft und wird wiederholt.
  */
-final class Proc {
+class Proc {
 
     static final int MAX_OUTPUT = 64 * 1024;
     /** Ein Prozess, der mit Exit 129..159 endet, wurde von einem Signal (1..31) beendet, nicht von sich selbst. */
@@ -47,6 +47,12 @@ final class Proc {
         ProcInfraException(String message) {
             super(message);
         }
+    }
+
+    /** Erzeugt den {@link Proc} aus der Config (Tests setzen eine Attrappe ein). */
+    @FunctionalInterface
+    interface ProcFactory {
+        Proc create(MediaConfig cfg);
     }
 
     /** Ein Platz der Semaphore, gehalten für einen ganzen Job. */
@@ -103,7 +109,8 @@ final class Proc {
         return run(workDir, argv, System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds));
     }
 
-    private String run(Path workDir, List<String> argv, long deadline) throws ProcFailed {
+    /** Überschreibbar für Tests (Fehler einschleusen). */
+    String run(Path workDir, List<String> argv, long deadline) throws ProcFailed {
         long remaining = deadline - System.nanoTime();
         if (remaining <= 0) {
             throw new ProcFailed("deadline");

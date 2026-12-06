@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -108,6 +109,10 @@ class TranscodeTest extends PostgresTest {
     }
 
     private void start(String slug, String mediaJson, boolean securityActive) throws Exception {
+        start(slug, mediaJson, securityActive, null);
+    }
+
+    private void start(String slug, String mediaJson, boolean securityActive, Proc.ProcFactory procs) throws Exception {
         TenantConfig base = tenant(slug, securityActive ? List.of("auth", "security", "media", "probe")
                 : List.of("auth", "media", "probe"));
         Map<String, JsonNode> cfg = new HashMap<>();
@@ -115,7 +120,7 @@ class TranscodeTest extends PostgresTest {
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
                 base.texts(), base.modules(), cfg, null, new TenantConfig.Storage("local", storageDir.toString()));
         kernel = TestKernel.startFastJobs(t, secrets(), crypto(), null,
-                List.<Module>of(new StubAuth(), new StubSecurity(), new MediaModule(), probe));
+                List.<Module>of(new StubAuth(), new StubSecurity(), procs == null ? new MediaModule() : new MediaModule(procs), probe));
         try (Connection c = superuser(); var p = c.prepareStatement(
                 "INSERT INTO auth.users (handle, role) VALUES ('alice', 'user') RETURNING id");
              ResultSet rs = p.executeQuery()) {
@@ -276,7 +281,7 @@ class TranscodeTest extends PostgresTest {
 
         assertEquals("image/webp", one("SELECT mime FROM media.files WHERE id = '" + id + "'"));
         String key = one("SELECT storage_key FROM media.files WHERE id = '" + id + "'");
-        assertEquals("media/" + alice + "/" + id + ".webp", key);
+        assertTrue(key.matches("media/" + alice + "/" + id + "-[0-9a-f-]{36}\\.webp"), key);
         assertTrue(Files.exists(stored(key)));
         assertFalse(Files.exists(stored("media/tmp/" + id)), "Original gelöscht");
         byte[] out = Files.readAllBytes(stored(key));
@@ -311,7 +316,7 @@ class TranscodeTest extends PostgresTest {
         assertEquals("video/webm", one("SELECT mime FROM media.files WHERE id = '" + id + "'"));
         assertTrue(Integer.parseInt(one("SELECT height FROM media.files WHERE id = '" + id + "'")) <= 720);
         String key = one("SELECT storage_key FROM media.files WHERE id = '" + id + "'");
-        assertEquals("media/" + alice + "/" + id + ".webm", key);
+        assertTrue(key.matches("media/" + alice + "/" + id + "-[0-9a-f-]{36}\\.webm"), key);
         assertTrue(Files.exists(stored(key)));
         assertFalse(Files.exists(stored("media/tmp/" + id)));
     }
@@ -333,7 +338,7 @@ class TranscodeTest extends PostgresTest {
         int ms = Integer.parseInt(one("SELECT duration_ms FROM media.files WHERE id = '" + id + "'"));
         assertTrue(ms > 50_000 && ms <= 60_100, "Dauer " + ms);
         assertEquals("audio/ogg", one("SELECT mime FROM media.files WHERE id = '" + id + "'"));
-        assertTrue(Files.exists(stored("media/" + alice + "/" + id + ".ogg")));
+        assertTrue(Files.exists(stored(one("SELECT storage_key FROM media.files WHERE id = '" + id + "'"))));
     }
 
     @Test
@@ -565,7 +570,7 @@ class TranscodeTest extends PostgresTest {
         assertEquals(alice.toString(), one("SELECT subject_id FROM security.cases WHERE ref_id = '" + id + "'"));
         assertNull(one("SELECT reporter_id FROM security.cases WHERE ref_id = '" + id + "'"));
         assertEquals("{\"kind\": \"photo\"}", one("SELECT details FROM security.cases WHERE ref_id = '" + id + "'"));
-        assertTrue(Files.exists(stored("media/" + alice + "/" + id + ".webp")));
+        assertTrue(Files.exists(stored(one("SELECT storage_key FROM media.files WHERE id = '" + id + "'"))));
         assertFalse(Files.exists(stored("media/tmp/" + id)));
     }
 
@@ -589,6 +594,28 @@ class TranscodeTest extends PostgresTest {
         }
         await(id);
         assertTrue(checked, "ffmpeg wurde während des Tests nicht beobachtet");
+    }
+
+    @Test
+    void poisonFileIsRejectedAfterRepeatedCrashes() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        Proc.ProcFactory crashing = cfg -> new Proc(cfg.processTimeoutSeconds(), cfg.maxParallelTranscodes()) {
+            @Override
+            String run(Path workDir, List<String> argv, long deadline) throws ProcFailed {
+                if (argv.contains("-show_format")) {
+                    calls.incrementAndGet();
+                    throw new ProcInfraException("simuliertes Signal");
+                }
+                return super.run(workDir, argv, deadline);
+            }
+        };
+        start("dev", "{\"autoApprove\":true}", false, crashing);
+        String id = upload("?kind=video&purpose=profile", webm(2, "320x240"));
+        assertEquals("rejected", await(id));
+        assertEquals(4, calls.get(), "3 Wiederholungen, dann crash_loop");
+        assertEquals("4", one("SELECT attempts FROM media.files WHERE id = '" + id + "'"));
+        assertFalse(Files.exists(stored("media/tmp/" + id)));
+        assertTrue(await(() -> probe.processed.stream().anyMatch(p -> !p.ok())));
     }
 
     @Test

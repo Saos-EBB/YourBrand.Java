@@ -43,6 +43,8 @@ final class MediaTranscoder implements Transcoder {
     private static final Set<String> AUDIO_FORMATS = Set.of("mp3", "ogg", "mov", "mp4", "m4a", "matroska", "webm");
     private static final Set<String> VIDEO_FORMATS = Set.of("mov", "mp4", "matroska", "webm");
     private static final int MAX_STREAMS = 8;
+    /** Ab dem vierten Versuch ({@code attempts > 3}) wird eine Datei mit Infrastrukturfehler abgelehnt. */
+    private static final int MAX_ATTEMPTS = 3;
     /**
      * Erlaubte Demuxer für ffmpeg und ffprobe ({@code -format_whitelist}), geprüft mit {@code ffmpeg -demuxers}:
      * mov heißt dort "mov,mp4,m4a,3gp,3g2,mj2", matroska "matroska,webm". Ohne die Liste läse ffmpeg auch concat,
@@ -61,7 +63,7 @@ final class MediaTranscoder implements Transcoder {
         }
     }
 
-    private record Row(UUID id, UUID owner, String kind, String purpose, String key, long bytes) {
+    private record Row(UUID id, UUID owner, String kind, String purpose, String key, long bytes, int attempts) {
     }
 
     private record Result(Path file, String mime, String ext, long bytes, Integer durationMs, Integer width,
@@ -74,12 +76,12 @@ final class MediaTranscoder implements Transcoder {
     private final yb.kernel.db.ModuleDb db;
     private final boolean securityActive;
 
-    MediaTranscoder(ModuleContext ctx, MediaConfig cfg) {
+    MediaTranscoder(ModuleContext ctx, MediaConfig cfg, Proc proc) {
         this.ctx = ctx;
         this.cfg = cfg;
         this.db = ctx.db();
         this.securityActive = ctx.tenant().isModuleActive("security");
-        this.proc = new Proc(cfg.processTimeoutSeconds(), cfg.maxParallelTranscodes());
+        this.proc = proc;
     }
 
     /** Prüft beim Start, ob die vier Programme da sind. */
@@ -127,8 +129,16 @@ final class MediaTranscoder implements Transcoder {
             } catch (Reject e) {
                 rejectEarly(row, e.code);
                 return;
+            } catch (Proc.ProcInfraException e) {
+                // Eine Datei, die das Programm immer wieder abstürzen lässt, darf nicht ewig wiederholt werden.
+                if (row.attempts() > MAX_ATTEMPTS) {
+                    rejectEarly(row, "crash_loop");
+                    return;
+                }
+                throw e;
             }
-            String finalKey = "media/" + row.owner() + "/" + row.id() + "." + r.ext();
+            // Pro Lauf ein eigener Schlüssel: Ein paralleler Lauf löscht nie die fertige Datei eines anderen.
+            String finalKey = "media/" + row.owner() + "/" + row.id() + "-" + UUID.randomUUID() + "." + r.ext();
             // Ohne Lock und ohne Verbindung: erst die Datei, dann die kurze tx.
             try (InputStream in = Files.newInputStream(r.file())) {
                 ctx.storage().put(finalKey, in, r.bytes(), r.mime());
@@ -142,6 +152,12 @@ final class MediaTranscoder implements Transcoder {
                 o = (Outcome) res[0];
                 why = (String) res[1];
             } catch (RuntimeException e) {
+                // Unklarer Ausgang (z. B. Verbindungsabbruch beim Commit): Steht unser Schlüssel in der Zeile, ist
+                // der Commit durch, dann bleibt die Datei.
+                if (committedWith(row, finalKey)) {
+                    safeDelete(row.key());
+                    return;
+                }
                 safeDelete(finalKey);
                 throw e;
             }
@@ -160,18 +176,37 @@ final class MediaTranscoder implements Transcoder {
         }
     }
 
+    /** Steht {@code key} jetzt als {@code storage_key} in der Zeile? Fehler beim Nachsehen heißt: nicht löschen. */
+    private boolean committedWith(Row row, String key) {
+        try {
+            return Boolean.TRUE.equals(db.tx(row.owner(), conn -> {
+                try (PreparedStatement p = conn.prepareStatement("SELECT storage_key FROM media.files WHERE id = ?")) {
+                    p.setObject(1, row.id());
+                    try (ResultSet rs = p.executeQuery()) {
+                        return rs.next() && key.equals(rs.getString(1));
+                    }
+                }
+            }));
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
     // ---- Ablauf ----
 
+    /** Zählt den Versuch (für {@code crash_loop}) und liest die Zeile, nur {@code pending} mit {@code media/tmp/…}. */
     private Row read(Connection c, UUID id) throws SQLException {
         try (PreparedStatement p = c.prepareStatement(
-                "SELECT owner_id, kind, purpose, status, storage_key, bytes FROM media.files WHERE id = ?")) {
+                "UPDATE media.files SET attempts = attempts + 1 WHERE id = ? AND status = 'pending' "
+                        + "AND storage_key LIKE 'media/tmp/%' "
+                        + "RETURNING owner_id, kind, purpose, storage_key, bytes, attempts")) {
             p.setObject(1, id);
             try (ResultSet rs = p.executeQuery()) {
-                if (!rs.next() || !"pending".equals(rs.getString(4)) || !rs.getString(5).startsWith("media/tmp/")) {
+                if (!rs.next()) {
                     return null;
                 }
-                return new Row(id, rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(5),
-                        rs.getLong(6));
+                return new Row(id, rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getLong(5), rs.getInt(6));
             }
         }
     }
@@ -457,9 +492,9 @@ final class MediaTranscoder implements Transcoder {
             }
         }
         if ("profile".equals(row.purpose()) && budgetExceeded(c, row, r)) {
-            setRejected(c, row);
-            return new Object[]{Outcome.REJECTED, "budget"};
+            return setRejected(c, row) ? new Object[]{Outcome.REJECTED, "budget"} : new Object[]{Outcome.GONE, null};
         }
+        int updated;
         boolean needsCase = !cfg.autoApprove() && securityActive;
         String status = status();
         try (PreparedStatement p = c.prepareStatement(
@@ -473,7 +508,10 @@ final class MediaTranscoder implements Transcoder {
             p.setObject(6, r.height());
             p.setString(7, status);
             p.setObject(8, row.id());
-            p.executeUpdate();
+            updated = p.executeUpdate();
+        }
+        if (updated != 1) {
+            return new Object[]{Outcome.GONE, null};
         }
         if (needsCase) {
             createCase(c, row);
@@ -533,22 +571,28 @@ final class MediaTranscoder implements Transcoder {
         }
     }
 
-    private void setRejected(Connection c, Row row) throws SQLException {
+    /** Setzt {@code rejected} und löst das Event nur aus, wenn genau eine Zeile geändert wurde. */
+    private boolean setRejected(Connection c, Row row) throws SQLException {
+        int n;
         try (PreparedStatement p = c.prepareStatement(
                 "UPDATE media.files SET status = 'rejected' WHERE id = ? AND status = 'pending' AND storage_key = ?")) {
             p.setObject(1, row.id());
             p.setString(2, row.key());
-            p.executeUpdate();
+            n = p.executeUpdate();
+        }
+        if (n != 1) {
+            return false;
         }
         ctx.events().later(new MediaProcessed(row.id(), row.owner(), false));
+        return true;
     }
 
     /** Abgelehnt vor dem Speichern: Status festschreiben, danach das Original löschen. Kein Throw. */
     private void rejectEarly(Row row, String code) {
-        db.tx(row.owner(), conn -> {
-            setRejected(conn, row);
-            return null;
-        });
+        boolean changed = db.tx(row.owner(), conn -> setRejected(conn, row));
+        if (!changed) {
+            return;
+        }
         safeDelete(row.key());
         LOG.warn("media: Datei {} abgelehnt ({})", row.id(), code);
     }
