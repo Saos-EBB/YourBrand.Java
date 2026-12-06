@@ -115,7 +115,7 @@ class MediaTranscodeSpecTest extends PostgresTest {
         cfg.put("media", JSON.readTree(mediaConfig));
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
                 base.texts(), base.modules(), cfg, null, new TenantConfig.Storage("local", storageRoot.toString()));
-        kernel = TestKernel.start(t, secrets(), crypto(), null,
+        kernel = TestKernel.startFastJobs(t, secrets(), crypto(), null,
                 List.<Module>of(new StubAuth(), new SecurityStub(), new MediaModule(), probe));
     }
 

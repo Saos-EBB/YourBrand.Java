@@ -103,7 +103,12 @@ class TranscodeTest extends PostgresTest {
     // ---- Aufbau ----
 
     private void start(String slug, String mediaJson) throws Exception {
-        TenantConfig base = tenant(slug, List.of("auth", "media", "probe"));
+        start(slug, mediaJson, false);
+    }
+
+    private void start(String slug, String mediaJson, boolean securityActive) throws Exception {
+        TenantConfig base = tenant(slug, securityActive ? List.of("auth", "security", "media", "probe")
+                : List.of("auth", "media", "probe"));
         Map<String, JsonNode> cfg = new HashMap<>();
         cfg.put("media", JSON.readTree(mediaJson));
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
@@ -415,6 +420,166 @@ class TranscodeTest extends PostgresTest {
         assertEquals("approved", await(id));
         String chat = upload("?kind=video&purpose=chat", webm(3, "320x240"));
         assertEquals("approved", await(chat));
+    }
+
+    // ---- Härtung (Review) ----
+
+    @Test
+    void id3PrefixWithHlsPlaylistIsRejected() throws Exception {
+        start("{\"autoApprove\":true}");
+        Path target = gen.resolve("target.webm");
+        Files.write(target, webm(1, "320x240"));
+        String playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2,\nfile:" + target + "\n#EXT-X-ENDLIST\n";
+        String id = upload("?kind=audio&purpose=profile", join(id3(), playlist.getBytes(StandardCharsets.UTF_8)));
+        assertEquals("rejected", await(id));
+        assertFalse(Files.exists(stored("media/tmp/" + id)));
+    }
+
+    @Test
+    void id3PrefixWithConcatScriptIsRejected() throws Exception {
+        start("{\"autoApprove\":true}");
+        Path target = gen.resolve("target2.webm");
+        Files.write(target, webm(1, "320x240"));
+        String script = "ffconcat version 1.0\nfile " + target + "\n";
+        String id = upload("?kind=audio&purpose=profile", join(id3(), script.getBytes(StandardCharsets.UTF_8)));
+        assertEquals("rejected", await(id));
+    }
+
+    private static byte[] id3() {
+        return new byte[]{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0};
+    }
+
+    private static byte[] join(byte[] a, byte[] b) {
+        byte[] r = new byte[a.length + b.length];
+        System.arraycopy(a, 0, r, 0, a.length);
+        System.arraycopy(b, 0, r, a.length, b.length);
+        return r;
+    }
+
+    private String info(Path f) throws Exception {
+        Process p = new ProcessBuilder("ffprobe", "-v", "error", "-print_format", "json", "-show_format",
+                "-show_streams", f.toString()).redirectErrorStream(true).start();
+        String s = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        p.waitFor();
+        return s;
+    }
+
+    @Test
+    void videoMetadataIsStripped() throws Exception {
+        start("{\"autoApprove\":true}");
+        byte[] src = ffmpeg("meta.mkv", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10", "-f", "lavfi", "-i", "sine",
+                "-t", "2", "-c:v", "libvpx-vp9", "-c:a", "libopus", "-metadata", "title=GLOBALSECRET",
+                "-metadata:s:v", "title=VIDSECRET", "-metadata:s:a", "title=AUDSECRET", "-metadata:s:a", "language=deu",
+                "-metadata:s:v", "handler_name=HANDLERSECRET");
+        assertTrue(contains(src, "GLOBALSECRET"));
+        String id = upload("?kind=video&purpose=profile", src);
+        assertEquals("approved", await(id));
+        Path out = stored(one("SELECT storage_key FROM media.files WHERE id = '" + id + "'"));
+        String info = info(out);
+        byte[] bytes = Files.readAllBytes(out);
+        for (String secret : new String[]{"GLOBALSECRET", "VIDSECRET", "AUDSECRET", "HANDLERSECRET", "deu"}) {
+            assertFalse(info.contains(secret), secret + " in " + info);
+            assertFalse(contains(bytes, secret), secret);
+        }
+    }
+
+    @Test
+    void audioMetadataAndCoverAreStripped() throws Exception {
+        start("{\"autoApprove\":true}");
+        Path cover = gen.resolve("cover.jpg");
+        ffmpeg("cover.jpg", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=1", "-frames:v", "1");
+        Path mp3 = gen.resolve("tagged.mp3");
+        run("ffmpeg", "-nostdin", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine", "-i", cover.toString(),
+                "-t", "2", "-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-c:v", "mjpeg", "-id3v2_version", "3",
+                "-disposition:v", "attached_pic", "-metadata", "title=SONGSECRET", "-metadata", "artist=ARTISTSECRET",
+                mp3.toString());
+        assertTrue(contains(Files.readAllBytes(mp3), "SONGSECRET"));
+        String id = upload("?kind=audio&purpose=profile", Files.readAllBytes(mp3));
+        assertEquals("approved", await(id));
+        Path out = stored(one("SELECT storage_key FROM media.files WHERE id = '" + id + "'"));
+        String info = info(out);
+        byte[] bytes = Files.readAllBytes(out);
+        assertFalse(info.contains("SONGSECRET") || info.contains("ARTISTSECRET"), info);
+        assertFalse(info.contains("\"video\""), "kein Cover-Stream: " + info);
+        assertFalse(contains(bytes, "SONGSECRET"));
+        assertFalse(contains(bytes, "ARTISTSECRET"));
+    }
+
+    @Test
+    void outputAtTheSizeCapIsRejected() throws Exception {
+        // Der Upload (niedrige Bitrate) passt unter das Limit, die Umwandlung mit 1500 kbit/s nicht.
+        byte[] small = ffmpeg("small.webm", "-f", "lavfi", "-i", "testsrc=size=640x480:rate=25", "-t", "3",
+                "-c:v", "libvpx-vp9", "-b:v", "20k");
+        assertTrue(small.length < 30_000, "Eingabe " + small.length);
+        start("{\"autoApprove\":true,\"maxUploadBytes\":30000}");
+        String id = upload("?kind=video&purpose=profile", small);
+        assertEquals("rejected", await(id));
+    }
+
+    @Test
+    void tooManyStreamsAreRejected() throws Exception {
+        start("{\"autoApprove\":true}");
+        List<String> args = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            args.addAll(List.of("-f", "lavfi", "-i", "sine=frequency=" + (200 + i * 50)));
+        }
+        args.addAll(List.of("-t", "1", "-c:a", "libopus"));
+        for (int i = 0; i < 9; i++) {
+            args.addAll(List.of("-map", Integer.toString(i)));
+        }
+        byte[] src = ffmpeg("many.mkv", args.toArray(String[]::new));
+        String id = upload("?kind=audio&purpose=profile", src);
+        assertEquals("rejected", await(id));
+    }
+
+    @Test
+    void outsideDevWithoutSecurityAndWithoutAutoApproveFailsToStart() {
+        Exception e = assertThrows(Exception.class, () -> start("prod", "{}", false));
+        Throwable t = e;
+        boolean found = false;
+        while (t != null) {
+            found |= t.getMessage() != null && t.getMessage().contains("braucht security");
+            t = t.getCause();
+        }
+        assertTrue(found, e.toString());
+    }
+
+    @Test
+    void withSecurityActiveTheProcessedFileStaysPending() throws Exception {
+        start("dev", "{}", true);
+        String id = upload("?kind=photo&purpose=profile", jpegWithGps(300, 200));
+        assertTrue(await(() -> {
+            try {
+                return one("SELECT storage_key FROM media.files WHERE id = '" + id + "'").startsWith("media/" + alice);
+            } catch (Exception e) {
+                return false;
+            }
+        }));
+        assertEquals("pending", one("SELECT status FROM media.files WHERE id = '" + id + "'"));
+        assertTrue(Files.exists(stored("media/" + alice + "/" + id + ".webp")));
+        assertFalse(Files.exists(stored("media/tmp/" + id)));
+    }
+
+    @Test
+    void noDbTransactionStaysOpenWhileFfmpegRuns() throws Exception {
+        start("{\"autoApprove\":true}");
+        String id = upload("?kind=video&purpose=profile", webm(15, "1280x720"));
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+        boolean checked = false;
+        while (System.nanoTime() < end && "pending".equals(one("SELECT status FROM media.files WHERE id = '" + id + "'"))) {
+            boolean running = ProcessHandle.allProcesses().anyMatch(p -> p.info().arguments()
+                    .map(a -> String.join(" ", a).contains("yb-media-") && String.join(" ", a).contains("libvpx-vp9"))
+                    .orElse(false));
+            if (running) {
+                assertEquals("0", one("SELECT count(*) FROM pg_stat_activity WHERE usename = 'media' "
+                        + "AND state LIKE 'idle in transaction%'"), "keine offene tx während ffmpeg läuft");
+                checked = true;
+                break;
+            }
+            Thread.sleep(20);
+        }
+        await(id);
+        assertTrue(checked, "ffmpeg wurde während des Tests nicht beobachtet");
     }
 
     @Test
