@@ -49,17 +49,22 @@
 <p><a href="/profile/edit">${page.t("profile.nav.edit")}</a></p>
 @else
 <section class="profile-actions">
+@if(model.securityActive())
 <form method="post" action="/security/block/${model.userId()}" data-action="block">
     <button type="submit">${page.t("profile.block")}</button>
 </form>
-<form method="post" action="/security/report" data-action="report" data-post="/security/report" data-target="#profile-report-result" data-error="${page.t("profile.report.error")}">
+<form method="post" action="/security/report" data-action="report" data-report data-ok="${page.t("profile.report.ok")}" data-error="${page.t("profile.report.error")}">
     <input type="hidden" name="module" value="profile">
     <input type="hidden" name="subject_id" value="${model.userId()}">
-    <input type="hidden" name="category" value="${model.category()}">
+    <p><label>${page.t("profile.report.category")} <select name="category">
+        <option value="${model.category()}">${page.t("profile.report.category." + model.category())}</option>
+    </select></label></p>
     <p><label>${page.t("profile.report.note")} <input name="note" maxlength="1000"></label></p>
     <button type="submit">${page.t("profile.report")}</button>
+    <span data-report-result></span>
 </form>
-<p id="profile-report-result"></p>
+<script src="${page.asset("profile/report.js")}" defer></script>
+@endif
 </section>
 @endif
 </article>

@@ -1,10 +1,16 @@
-// Medien-Upload: Datei roh nach /media/upload (purpose=profile), danach POST /profile/media mit der Id.
-// Ohne JS bleibt nur der Hinweistext. Zeigt außerdem das Restbudget (GET /media/budget).
+// Medien: Datei roh nach /media/upload (purpose=profile), dann das Formular [data-upload-form] (POST /profile/media)
+// mit kind und file_id. Die alte Datei wird danach bei media gelöscht (POST /media/<id>/delete), sonst bliebe sie im
+// Budget. Scheitert das Verknüpfen, wird die neue Datei gelöscht. Ohne JS bleibt nur der Hinweistext.
 (() => {
-  const inputs = document.querySelectorAll('input[data-upload]');
-  if (!inputs.length) return;
+  const form = document.querySelector('form[data-upload-form]');
+  if (!form) return;
   const hint = document.querySelector('[data-upload-hint]');
   if (hint) hint.hidden = true;
+
+  const post = (url, body) => fetch(url, {
+    method: 'POST', credentials: 'same-origin', body, headers: { 'Accept': 'application/json' },
+  });
+  const drop = (id) => (id ? post('/media/' + encodeURIComponent(id) + '/delete').catch(() => {}) : Promise.resolve());
 
   const budget = document.querySelector('[data-budget]');
   if (budget) {
@@ -20,25 +26,37 @@
       .catch(() => {});
   }
 
-  inputs.forEach((input) => {
+  // Entfernen: erst lösen, dann die Datei bei media löschen (gibt das Budget frei).
+  document.querySelectorAll('form[data-remove]').forEach((f) => {
+    f.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const res = await post(f.action, new URLSearchParams(new FormData(f)));
+      if (res.ok) await drop(f.dataset.remove);
+      location.reload();
+    });
+  });
+
+  form.querySelectorAll('input[data-upload]').forEach((input) => {
     input.hidden = false;
     input.addEventListener('change', async () => {
       const file = input.files && input.files[0];
       if (!file) return;
       const kind = input.dataset.upload;
+      const old = document.querySelector('#profile-' + kind + ' [data-media]');
+      const oldId = old ? old.dataset.media : null;
+      let newId = null;
       try {
-        const up = await fetch('/media/upload?kind=' + encodeURIComponent(kind) + '&purpose=profile', {
-          method: 'POST', body: file, credentials: 'same-origin', headers: { 'Accept': 'application/json' },
-        });
+        const up = await post('/media/upload?kind=' + encodeURIComponent(kind) + '&purpose=profile', file);
         if (!up.ok) throw new Error(String(up.status));
-        const { id } = await up.json();
-        const res = await fetch('/profile/media', {
-          method: 'POST', credentials: 'same-origin',
-          body: new URLSearchParams({ kind, file_id: id }),
-        });
+        newId = (await up.json()).id;
+        form.elements.kind.value = kind;
+        form.elements.file_id.value = newId;
+        const res = await post(form.action, new URLSearchParams(new FormData(form)));
         if (!res.ok) throw new Error(String(res.status));
+        await drop(oldId);
         location.reload();
       } catch (e) {
+        await drop(newId);
         input.insertAdjacentText('afterend', input.dataset.error || 'Error');
       }
     });

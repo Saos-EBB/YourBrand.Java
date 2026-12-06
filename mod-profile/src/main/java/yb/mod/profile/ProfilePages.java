@@ -284,10 +284,10 @@ final class ProfilePages {
                 video = rs.getObject(11, UUID.class);
             }
         }
+        // Fremde Interessen verbirgt die RLS auf user_interests: nur der Port interests_of liefert sie (Ids), dann Slugs.
         List<String> interests = new ArrayList<>();
         try (PreparedStatement p = conn.prepareStatement(
-                "SELECT i.slug FROM profile.user_interests ui JOIN profile.interests i ON i.id = ui.interest_id "
-                        + "WHERE ui.user_id = ? ORDER BY i.id")) {
+                "SELECT slug FROM profile.interests WHERE id = ANY (profile.interests_of(?)) ORDER BY id")) {
             p.setObject(1, other);
             try (ResultSet rs = p.executeQuery()) {
                 while (rs.next()) {
@@ -309,7 +309,7 @@ final class ProfilePages {
         }
         return new ProfileViews.Public(other.toString(), name, age, city, bio, about, music, movies, quote, interests,
                 approved(conn, photo, "photo"), approved(conn, audio, "audio"), approved(conn, video, "video"),
-                km, self, "spam");
+                km, self, "spam", securityActive);
     }
 
     /** Die Id nur, wenn media die Datei als freigegeben der erwarteten Art meldet, sonst null (nichts anzeigen). */
@@ -317,10 +317,11 @@ final class ProfilePages {
         if (id == null) {
             return null;
         }
-        try (PreparedStatement p = conn.prepareStatement("SELECT status, kind FROM media.file_info(?)")) {
+        try (PreparedStatement p = conn.prepareStatement("SELECT status, kind, purpose, expires_at FROM media.file_info(?)")) {
             p.setObject(1, id);
             try (ResultSet rs = p.executeQuery()) {
-                return rs.next() && "approved".equals(rs.getString(1)) && kind.equals(rs.getString(2)) ? id.toString() : null;
+                return rs.next() && "approved".equals(rs.getString(1)) && kind.equals(rs.getString(2))
+                        && "profile".equals(rs.getString(3)) && rs.getObject(4) == null ? id.toString() : null;
             }
         }
     }

@@ -370,4 +370,37 @@ class ProfilePagesTest extends PostgresTest {
         exec("UPDATE profile.sensitive SET lat = NULL, lon = NULL WHERE user_id = '" + bob + "'");
         assertFalse(get(alice, "/u/" + bob).body().contains("data-distance"));
     }
+
+    @Test
+    void foreignInterestsAreShownViaPort() throws Exception {
+        seed(alice, "Alice", true, adult(), 48.0, 16.0, null);
+        seed(bob, "Bobby", true, adult(), 48.1, 16.1, null);
+        assertEquals(303, post(bob, "/profile/interests", form("interest", "music")).statusCode());
+        String html = get(alice, "/u/" + bob).body();
+        assertTrue(html.contains("data-interest=\"music\"") && html.contains("Musik"), html);
+    }
+
+    @Test
+    void mediaFormsAndRemoveFormsArePresent() throws Exception {
+        seed(alice, "Alice", true, adult(), 48.0, 16.0, null);
+        String photo = file(alice, "photo", "approved");
+        assertEquals(303, post(alice, "/profile/media", form("kind", "photo", "file_id", photo)).statusCode());
+        String html = get(alice, "/profile/edit").body();
+        assertTrue(html.contains("data-upload-form"));
+        assertTrue(html.contains("data-remove=\"" + photo + "\""), "Entfernen-Formular kennt die Datei (JS löscht sie bei media)");
+    }
+
+    @Test
+    void blockAndReportFormsHiddenWithoutSecurity() throws Exception {
+        kernel.stop();
+        TenantConfig t = tenant("dev", List.of("auth", "media", "legal", "profile"));
+        kernel = TestKernel.start(t, secrets(), crypto(), null,
+                List.<Module>of(new StubAuth(), new StubMedia(), new StubLegal(), new StubSecurity(), new ProfileModule()));
+        seed(alice, "Alice", true, adult(), 48.0, 16.0, null);
+        seed(bob, "Bobby", true, adult(), 48.1, 16.1, null);
+        String html = get(alice, "/u/" + bob).body();
+        assertTrue(html.contains("Bobby"));
+        assertFalse(html.contains("/security/block/"));
+        assertFalse(html.contains("/security/report"));
+    }
 }

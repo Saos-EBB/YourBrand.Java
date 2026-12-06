@@ -59,19 +59,19 @@
 <form method="post" action="/profile/sensitive" data-field="orientation">
     <input type="hidden" name="field" value="orientation">
     <p><label>${page.t("profile.field.orientation")} <input name="value" maxlength="100" value="${model.orientation()}"></label></p>
-    <p><label><input type="checkbox" name="consent"> ${page.t("profile.edit.consent")}</label></p>
+    <p><label><input type="checkbox" name="consent"> ${page.t("profile.edit.consent")}</label> ${page.t("profile.edit.consent_hint")}</p>
     <button type="submit">${page.t("profile.save")}</button>
 </form>
 <form method="post" action="/profile/sensitive" data-field="religion">
     <input type="hidden" name="field" value="religion">
     <p><label>${page.t("profile.field.religion")} <input name="value" maxlength="100" value="${model.religion()}"></label></p>
-    <p><label><input type="checkbox" name="consent"> ${page.t("profile.edit.consent")}</label></p>
+    <p><label><input type="checkbox" name="consent"> ${page.t("profile.edit.consent")}</label> ${page.t("profile.edit.consent_hint")}</p>
     <button type="submit">${page.t("profile.save")}</button>
 </form>
 <form method="post" action="/profile/sensitive" data-field="health">
     <input type="hidden" name="field" value="health">
     <p><label>${page.t("profile.field.health")} <input name="value" maxlength="100" value="${model.health()}"></label></p>
-    <p><label><input type="checkbox" name="consent"> ${page.t("profile.edit.consent")}</label></p>
+    <p><label><input type="checkbox" name="consent"> ${page.t("profile.edit.consent")}</label> ${page.t("profile.edit.consent_hint")}</p>
     <button type="submit">${page.t("profile.save")}</button>
 </form>
 </section>
@@ -85,27 +85,31 @@
     @if(model.photo().present())
     <img src="/media/${model.photo().id()}" alt="${page.t("profile.edit.photo")}" data-media="${model.photo().id()}">
     <p data-status="${model.photo().status()}">${page.t("profile.status." + model.photo().status())}</p>
-    <form method="post" action="/profile/media"><input type="hidden" name="kind" value="photo"><input type="hidden" name="file_id" value=""><button type="submit">${page.t("profile.edit.remove")}</button></form>
+    <form method="post" action="/profile/media" data-remove="${model.photo().id()}"><input type="hidden" name="kind" value="photo"><input type="hidden" name="file_id" value=""><button type="submit">${page.t("profile.edit.remove")}</button></form>
     @endif
-    <input type="file" accept="image/jpeg,image/png,image/webp" data-upload="photo" data-error="${page.t("profile.edit.upload_error")}" hidden>
 </div>
 <div id="profile-audio" data-kind="audio">
     <h3>${page.t("profile.edit.audio")}</h3>
     @if(model.audio().present())
     <audio controls src="/media/${model.audio().id()}" data-media="${model.audio().id()}"></audio>
     <p data-status="${model.audio().status()}">${page.t("profile.status." + model.audio().status())}</p>
-    <form method="post" action="/profile/media"><input type="hidden" name="kind" value="audio"><input type="hidden" name="file_id" value=""><button type="submit">${page.t("profile.edit.remove")}</button></form>
+    <form method="post" action="/profile/media" data-remove="${model.audio().id()}"><input type="hidden" name="kind" value="audio"><input type="hidden" name="file_id" value=""><button type="submit">${page.t("profile.edit.remove")}</button></form>
     @endif
-    <input type="file" accept="audio/*" data-upload="audio" data-error="${page.t("profile.edit.upload_error")}" hidden>
 </div>
 <div id="profile-video" data-kind="video">
     <h3>${page.t("profile.edit.video")}</h3>
     @if(model.video().present())
     <video controls src="/media/${model.video().id()}" data-media="${model.video().id()}"></video>
     <p data-status="${model.video().status()}">${page.t("profile.status." + model.video().status())}</p>
-    <form method="post" action="/profile/media"><input type="hidden" name="kind" value="video"><input type="hidden" name="file_id" value=""><button type="submit">${page.t("profile.edit.remove")}</button></form>
+    <form method="post" action="/profile/media" data-remove="${model.video().id()}"><input type="hidden" name="kind" value="video"><input type="hidden" name="file_id" value=""><button type="submit">${page.t("profile.edit.remove")}</button></form>
     @endif
-    <input type="file" accept="video/mp4,video/quicktime,video/webm" data-upload="video" data-error="${page.t("profile.edit.upload_error")}" hidden>
 </div>
+<form method="post" action="/profile/media" data-upload-form>
+    <input type="hidden" name="kind" value="">
+    <input type="hidden" name="file_id" value="">
+    <p><label>${page.t("profile.edit.photo")} <input type="file" accept="image/jpeg,image/png,image/webp" data-upload="photo" data-error="${page.t("profile.edit.upload_error")}" hidden></label></p>
+    <p><label>${page.t("profile.edit.audio")} <input type="file" accept="audio/*" data-upload="audio" data-error="${page.t("profile.edit.upload_error")}" hidden></label></p>
+    <p><label>${page.t("profile.edit.video")} <input type="file" accept="video/mp4,video/quicktime,video/webm" data-upload="video" data-error="${page.t("profile.edit.upload_error")}" hidden></label></p>
+</form>
 <script src="${page.asset("profile/upload.js")}" defer></script>
 </section>

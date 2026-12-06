@@ -15,6 +15,14 @@
 
 **Media-Budget als JSON-Route statt Template-Daten.** Die Seite braucht das Restbudget, profile darf media-Tabellen nicht lesen. `GET /media/budget` liefert nur die eigenen Summen. `upload.js` füllt `data-budget` damit.
 
+**`distance_between` ist wie `nearby` ein Entfernungs-Orakel.** Wer viele Profilseiten abfragt und zwischendurch den eigenen Standort verschiebt, lernt Rasterzellen des Ziels. Begrenzt durch das Standort-Limit (alle 10 Minuten eine Änderung), das 5-km-Raster und die Stufen. Kein Schutz darüber hinaus.
+
+**Ersetzen und Entfernen von Medien löscht die alte Datei im Browser.** Sonst bliebe sie im Budget (`profile`-Dateien `pending`/`approved` zählen), der User könnte sich nur noch über `/media/{id}/delete` befreien. `upload.js` löscht nach erfolgreichem Verknüpfen die alte Datei (`POST /media/<id>/delete`, nur der Besitzer), bei einem Fehler die neue, und das Entfernen-Formular (`data-remove`) löscht die Datei nach dem Lösen. Gewählt, weil profile kein media-Java aufrufen darf und ein Port `media.release` mehr Fläche bräuchte. Preis: Ohne JS oder bei einem abgebrochenen Browser bleibt die Datei im Budget, der User kann sie über media löschen. Schadet nur dem eigenen Budget. Offen: Port `media.release(uuid)` (SECURITY DEFINER, nur eigene `profile`-Dateien) für serverseitiges Aufräumen. Ein Java-Test des Browser-Ablaufs fehlt, das Freigeben des Budgets durch `/media/{id}/delete` testet `MediaUploadTest`.
+
+**Report-Kategorie bleibt `spam` (offen).** profile kann die `categories` aus security nicht lesen (jedes Modul sieht nur seine Config). Das Auswahlfeld hat nur `spam`. Mandanten mit anderen Kategorien brauchen einen Port oder eine eigene Config in profile.
+
+**Interessen fremder Profile über `interests_of`.** Die RLS auf `user_interests` zeigt nur eigene Zeilen, `003.sql` gibt `profile` darum `EXECUTE` auf den Port, die Seite mappt die Ids auf Slugs.
+
 ## 2026-12-06 — profile Schema, Ports, Art. 9
 **Trilateration: `nearby` rechnet mit gerasterten Positionen (Viewer und Ziel).** Beide Standorte werden auf den Mittelpunkt einer Zelle gelegt (0,05 Grad Breite, 0,05/cos(Breite) Grad Länge, rund 5,6 km, `profile.snap`), erst darauf kommen die 5-km-Stufen. Ohne Raster ließe sich ein Ziel, dessen Stufe bekannt ist, durch Verschieben des eigenen Standorts (alle 10 Minuten) immer genauer eingrenzen. Mit Raster bleibt jede Position innerhalb einer Zelle gleich (Test `nearbyDistanceDoesNotRefineBelowCellSize`). **Restrisiko:** Die Zelle des Ziels (rund 5 km) ist lernbar, und über mehrere Zellgrenzen lässt sich die Zelle erkennen. Das ist gewollt: Grob soll der Ort sichtbar sein.
 
