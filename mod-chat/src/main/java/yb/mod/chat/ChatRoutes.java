@@ -568,7 +568,7 @@ final class ChatRoutes {
                 }
             }
             String sql = "SELECT m.id, m.sender_id, m.body_enc, m.media_id, m.edited_at IS NOT NULL, "
-                    + "m.deleted_at IS NOT NULL, fi.kind "
+                    + "m.deleted_at IS NOT NULL, fi.kind, fi.expires_at "
                     + "FROM chat.messages m LEFT JOIN LATERAL media.file_info(m.media_id) fi ON true "
                     + "WHERE m.a_id = least(?::uuid, ?::uuid) AND m.b_id = greatest(?::uuid, ?::uuid) "
                     + (cursor != null ? "AND m.id < ? " : "")
@@ -603,7 +603,9 @@ final class ChatRoutes {
                         UUID media = rs.getObject(4, UUID.class);
                         list.add(new ChatViews.Message(mid.toString(), me.equals(rs.getObject(2, UUID.class)), text,
                                 deleted, unreadable, rs.getBoolean(5), media == null ? null : media.toString(),
-                                rs.getString(7), Uuid7.instant(mid).toString()));
+                                rs.getString(7), Uuid7.instant(mid).toString(),
+                                media != null && (rs.getString(7) == null
+                                        || (rs.getTimestamp(8) != null && !rs.getTimestamp(8).toInstant().isAfter(java.time.Instant.now())))));
                     }
                 }
             }
@@ -613,10 +615,35 @@ final class ChatRoutes {
                 older = list.get(PAGE - 1).id();
             }
             Collections.reverse(list);
-            return new ChatViews.Conversation(other.toString(), name, list, older, readUpto);
+            return new ChatViews.Conversation(me.toString(), other.toString(), name, list, older, readUpto);
         });
         Web.render(c, "chat/conversation.jte", view);
         c.header("Cache-Control", "no-store");
+    }
+
+    /** Nav-Badge: ungelesene Nachrichten über alle sichtbaren Unterhaltungen (gleiche Regeln wie {@code data-unread}), höchstens 100. */
+    int unreadTotal(UUID me) {
+        return ctx.db().tx(me, conn -> {
+            String sql = "SELECT COALESCE(sum(u.n), 0) FROM chat.conversations c "
+                    + "CROSS JOIN LATERAL (SELECT CASE WHEN c.a_id = ? THEN c.b_id ELSE c.a_id END AS other, "
+                    + "  CASE WHEN c.a_id = ? THEN c.a_read_upto ELSE c.b_read_upto END AS read_upto) o "
+                    + "CROSS JOIN LATERAL (SELECT count(*) AS n FROM (SELECT 1 FROM chat.messages m "
+                    + "  WHERE m.a_id = c.a_id AND m.b_id = c.b_id AND m.sender_id <> ? AND m.deleted_at IS NULL "
+                    + "  AND (o.read_upto IS NULL OR m.id > o.read_upto) "
+                    + "  AND NOT EXISTS (SELECT 1 FROM chat.hidden h WHERE h.user_id = ? AND h.message_id = m.id) "
+                    + "  LIMIT 100) x) u "
+                    + "WHERE (c.a_id = ? OR c.b_id = ?) AND connections.is_accepted(?, o.other) "
+                    + (security ? "AND NOT security.is_blocked(?, o.other) " : "");
+            try (PreparedStatement p = conn.prepareStatement(sql)) {
+                int n = security ? 8 : 7;
+                for (int i = 1; i <= n; i++) {
+                    p.setObject(i, me);
+                }
+                try (ResultSet rs = p.executeQuery()) {
+                    return rs.next() ? (int) Math.min(100, rs.getLong(1)) : 0;
+                }
+            }
+        });
     }
 
     void overview(Context c) {

@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-06 — feat(chat): pages and client
+**Was:** Kernel: `ctx.nav(..., NavBadge)` (Zahl hinter dem Nav-Text, nur für User, nie auf Fehlerseiten, `99+`, wirft der Badge nur WARN). chat: Übersicht und Unterhaltung mit Container, Upload, Presence und Tipp-Anzeige, abgelaufene Medien (`chat.media.expired`), Nav-Badge mit Ungelesen-Summe, `static/chat/chat.js` (WebSocket mit Backoff, Senden per fetch, Gelesen, Tippen, Ping, Presence, Upload), Texte de/en. Tests: `ChatPagesTest` 5, `WebPagesTest` +2.
+**Nicht gebaut:** Live-Update des Nav-Badges, Bearbeiten/Löschen-Knöpfe an per JS angehängten Nachrichten.
+
 ## 2026-12-06 — feat(chat): read receipts, typing, presence
 **Was:** `002.sql` (`chat.peer_flags`), `ChatLive` (WS `chat.read`, `chat.typing`, `chat.ping`, `chat.presence`, Seite `/chat/settings`), `ChatPresence` (Caffeine: 70 s online, 1 Tipp-Signal pro 2 s), `data-read-upto`, Export `settings`, Texte de/en. Tests: `ChatPresenceTest` 9.
 **Nicht gebaut:** Client-JS und Oberfläche (PR C), clusterweite Presence.

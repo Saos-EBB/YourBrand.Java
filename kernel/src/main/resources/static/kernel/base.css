@@ -42,3 +42,4 @@ h1 { font-size: 1.75rem; line-height: 1.25; }
 
 input, button, select, textarea { font: inherit; padding: 0.5rem 0.75rem; }
 button { background: var(--primary); color: var(--bg); border: 0; border-radius: 0.25rem; cursor: pointer; }
+.nav-badge { display: inline-block; min-width: 1.4em; padding: 0 .35em; border-radius: 1em; background: var(--accent, #c00); color: #fff; font-size: .8em; text-align: center; }

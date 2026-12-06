@@ -589,3 +589,11 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Lesemarke bei ausgeschalteten Gelesen-Marken (angenommen):** `chat.read` rückt die eigene Marke auch weiter, wenn `read_receipts` aus ist (der Ungelesen-Zähler braucht sie). Schaltet der User es später ein, sieht die Gegenseite die bis dahin erreichte Position (`data-read-upto`). Das Verhalten bleibt so.
 
 **Tippen prüft vor dem Limit.** Ist das 2-s-Fenster noch zu, wird ohne DB verworfen (nicht verbrauchende Vorprüfung). Ein abgelehntes Signal (nicht verbunden, aus, blockiert) verbraucht das 2-Sekunden-Fenster nicht; jedes Signal kostet aber eine kurze Lese-tx (begrenzt durch `ws.maxMessagesPerSecond`).
+
+
+**chat.js: Medienart unbekannt.** Der WebSocket-Frame `chat.message.new` trägt nur `mediaId`, nicht die Art. Der Client probiert `img`, bei Fehler `audio`, dann `video` (nur Ids, die UUIDs sind, immer per DOM-Knoten). Alternative wäre ein `kind` im Frame (Änderung an PR A), nicht gemacht.
+
+**Nav-Badge läuft auf dem Request-Thread.** Eine Abfrage pro Seite für jeden eingeloggten User, ohne Cache. Bei Last wäre ein kurzer Cache pro User der nächste Schritt; bewusst nicht gebaut.
+
+**`data-text-*` und alte Tests.** Die Attribute der Unterhaltungsseite enthalten die Zeichenfolge `a-text` (`dat`**`a-text`**); `ChatSpecTest.gdprDeleteOwnContentTrue` prüfte per `contains("a-text")` und nutzt jetzt `a-body`.
+
