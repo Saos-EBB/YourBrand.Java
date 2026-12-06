@@ -66,7 +66,7 @@ public final class Jobs {
     public synchronized void register(String module, OneTimeJob<?> job) {
         checkReserved(module, job.name());
         checkName(module, job.name());
-        oneTime.put(job.name(), new OneTime(module, job, true));
+        oneTime.put(job.name(), new OneTime(module, job, !job.withoutTx()));
     }
 
     /**
@@ -76,7 +76,7 @@ public final class Jobs {
     public synchronized <T extends Record> void registerKernelTask(String module, String name, Class<T> type,
                                                                    KernelHandler<T> handler) {
         checkName(module, name);
-        oneTime.put(name, new OneTime(module, new OneTimeJob<>(name, type, (data, c) -> handler.run(data)), false));
+        oneTime.put(name, new OneTime(module, new OneTimeJob<>(name, type, (data, c) -> handler.run(data), true), false));
     }
 
     public synchronized void register(String module, RecurringJob job) {

@@ -14,4 +14,6 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
+      - name: Install media tools (vips, ffmpeg)
+        run: sudo apt-get update && sudo apt-get install -y libvips-tools ffmpeg
       - run: mvn -B verify

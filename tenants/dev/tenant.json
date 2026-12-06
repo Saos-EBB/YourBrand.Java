@@ -13,6 +13,7 @@
   "config": {
     "demo": { "greeting": "servus" },
     "auth": { "leakCheck": true, "devTrustNewDevices": true },
+    "media": { "autoApprove": true },
     "security": { "filters": [ { "name": "beispiel", "mode": "flag", "words": ["gratis coins"] } ] }
   }
 }

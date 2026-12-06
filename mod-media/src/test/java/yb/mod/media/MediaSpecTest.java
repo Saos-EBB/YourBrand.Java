@@ -91,7 +91,7 @@ class MediaSpecTest extends PostgresTest {
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
                 base.texts(), base.modules(), cfg, null, new TenantConfig.Storage("local", storageRoot.toString()));
         kernel = TestKernel.start(t, secrets(), crypto(), null,
-                List.<Module>of(new StubAuth(), new MediaModule(), probe));
+                List.<Module>of(new StubAuth(), new StubSecurity(), new MediaModule(Transcoder.NOOP), probe));
     }
 
     @AfterEach
