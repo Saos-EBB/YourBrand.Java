@@ -381,7 +381,8 @@ class ProfilePagesSpecTest extends PostgresTest {
         assertEquals(400, post("/profile/sensitive", a, "field", "lat", "value", "1", "consent", "on").statusCode());
         assertEquals(400, post("/profile/sensitive", a, "field", "nonsense", "value", "1", "consent", "on").statusCode());
         HttpResponse<String> noConsent = post("/profile/sensitive", a, "field", "religion", "value", "x");
-        assertTrue(noConsent.statusCode() >= 400 && noConsent.statusCode() < 500, "" + noConsent.statusCode());
+        // Vertrag: consent = false leert das Feld und speichert nichts (kein Fehler)
+        assertEquals(303, noConsent.statusCode());
         assertEquals("false", col("religion IS NOT NULL", "sensitive", a));
     }
 
