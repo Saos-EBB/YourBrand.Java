@@ -32,7 +32,9 @@ import java.util.List;
 final class LegalImport {
 
     private static final Logger LOG = LoggerFactory.getLogger(LegalImport.class);
-    static final List<String> KINDS = List.of("terms", "privacy", "imprint");
+    /** Die letzten drei sind Einwilligungstexte für sensible Profilfelder (Art. 9 DSGVO), alle optional. */
+    static final List<String> KINDS = List.of("terms", "privacy", "imprint",
+            "art9_orientation", "art9_religion", "art9_health");
     private static final List<String> REQUIRED = List.of("terms", "privacy");
     private static final int MAX_BYTES = 1024 * 1024;
     /** Advisory-Lock-Namespace (ASCII "LEGA") und Schlüssel des Imports, Zwei-int-Form. */

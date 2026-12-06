@@ -109,6 +109,29 @@ class LegalTest extends PostgresTest {
     }
 
     @Test
+    void art9KindsAreOptionalDocumentsWithOwnPage() throws Exception {
+        allDocs(" v1");
+        start("legaltest");
+        assertEquals(List.of(), query("SELECT kind FROM legal.documents WHERE kind LIKE 'art9\\_%'"));
+        assertEquals(404, status("/legal/art9_health"));
+        kernel.stop();
+        doc("art9_health.de.md", "Einwilligung Gesundheit");
+        doc("art9_religion.en.md", "Consent religion");
+        start("legaltest");
+        assertEquals(List.of("art9_health:de:1", "art9_religion:en:1"),
+                query("SELECT kind || ':' || lang || ':' || version FROM legal.documents WHERE kind LIKE 'art9\\_%' ORDER BY 1"));
+        assertEquals(200, status("/legal/art9_health"));
+        assertEquals(404, status("/legal/art9_orientation"));
+        // Die CHECK-Constraints lassen die neuen Arten für Einwilligungen zu, unbekannte weiterhin nicht.
+        try (Connection c = superuser(); Statement s = c.createStatement()) {
+            s.execute("INSERT INTO legal.consents (user_id, document_id, kind, version) "
+                    + "SELECT gen_random_uuid(), id, kind, version FROM legal.documents WHERE kind = 'art9_health'");
+            assertThrows(SQLException.class, () -> s.execute("INSERT INTO legal.consents (user_id, document_id, kind, version) "
+                    + "SELECT gen_random_uuid(), id, 'art9_other', version FROM legal.documents LIMIT 1"));
+        }
+    }
+
+    @Test
     void newFileMakesNewVersionSameFileDoesNot() throws Exception {
         allDocs(" v1");
         start("legaltest");
