@@ -12,6 +12,11 @@ public interface Transcoder {
 
     void process(UUID fileId, Connection c) throws SQLException;
 
+    /** {@code false}: der Job läuft ohne tx ({@code c} ist null) und öffnet kurze Transaktionen selbst. */
+    default boolean needsTx() {
+        return true;
+    }
+
     /** Bis zur Transkodierung (PR B): die Datei bleibt {@code pending}. */
     Transcoder NOOP = (fileId, c) -> {
     };
