@@ -379,3 +379,19 @@ Javalin loggt beim Start mehrere Info-Zeilen, Banner abgeschaltet. Der Handoff v
 ## 2026-12-04 — Jackson 2 statt Jackson 3
 Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Jackson 2, `com.fasterxml.jackson`), geprüft im Bytecode von `JavalinState`. `JavalinJackson3` gibt es nur optional. Deshalb `jackson-databind` 2.x, aktuell 2.23.0. Javalin 7.3.0 bringt dieselbe Version mit.
 
+
+## 2026-12-06 — security Admin-Warteschlange
+**Owner erfüllt `Access.role("admin")` im Kernel.** Der Owner ist per Definition mindestens Admin. Statt in jeder Route zwei Rollen zu nennen (und es bei der nächsten zu vergessen), prüft `Access.Role.allows` genau diese eine Kombination, für Routen und Nav. Keine allgemeine Hierarchie. `Access.role("owner")` bleibt strikt.
+
+**`details.kind` kommt von media, nicht aus einer Abfrage.** security darf media nicht kennen (media `uses` security, umgekehrt ein Zyklus). media setzt `{"kind":"photo"}` beim Anlegen des Falls. Es ist Eingabe: nur `photo`, `audio`, `video` erzeugen ein Element, alles andere bleibt Text. Der Link `/media/<ref_id>` nutzt die typisierte UUID, nie `module` oder Freitext.
+
+**Strike und Sperre lassen den Fall offen, `approve`/`reject` setzen `decided`, `close` setzt `closed`.** Mehrere Maßnahmen zum selben Fall sind erlaubt (Strike, dann Sperre), der Admin schließt den Fall bewusst. Ein nicht offener Fall nimmt keine Aktion mehr an (409). Restrisiko: Der Statuscheck vor Strike/Sperre ist eine eigene Lese-tx, ein paralleles `close` kann dazwischenkommen, das Ergebnis ist dann eine Maßnahme zu einem gerade geschlossenen Fall (im Protokoll sichtbar).
+
+## 2026-12-06 — security Admin-Warteschlange: Review
+**Aktion in einer tx mit Zeilensperre.** Statuscheck und Strike/Sperre laufen in derselben tx nach `SELECT … FOR UPDATE` auf den Fall (`Moderation` hat Überladungen mit `Connection`). Das schließt die Lücke aus der ersten Fassung. Die WebSocket-Trennung bleibt nach dem Commit.
+
+**Strike und Sperre auch auf `decided`.** Ablauf: Medium ablehnen (`decided`), danach den Uploader sperren, ohne den Fall vorher wieder zu öffnen. Nur `closed` blockt Sanktionen (409 `security.case_closed`), `approve`, `reject` und `close` brauchen `open`. Geändert in `AdminQueueSpecTest`: `closedOrDecidedCaseIs409ForEveryAction` ist jetzt `closedCaseIs409ForEveryAction` plus `decidedCaseOnlyAllowsSanctions`.
+
+**Doppelter Strike ist 409 `security.already_struck`.** Vorher war er still ein No-op mit 303, der Admin hätte einen Erfolg gesehen. `Moderation.strike` selbst bleibt idempotent. Eine befristete Sperre, die kürzer ist als eine bestehende, wird als Event protokolliert, verkürzt die Sperre aber nie (`greatest` in `security.ban`).
+
+**Offene Frage für Kevin:** Dürfen Admins andere Admins verwarnen und sperren? Heute ja, nur der Owner ist geschützt. Soll ein Admin vor anderen Admins geschützt sein (nur der Owner darf Admins sperren)?
