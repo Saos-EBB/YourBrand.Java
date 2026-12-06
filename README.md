@@ -18,6 +18,7 @@ Java-Neubau von YourBrand: ein schlanker Kernel, der pro Mandant in einer eigene
 | `legal` | AGB, Datenschutz, Impressum versioniert, Einwilligungen nur anhängen | [`mod-legal/`](mod-legal/) | [AGENTS.md → Rechtliches](AGENTS.md#rechtliches-modul-legal) |
 | `auth` | Registrierung, Mail-Bestätigung, Login, Geräte, Sessions, Passwort-Reset, Konto-Seite (Export, Löschen), Admin-Rolle | [`mod-auth/`](mod-auth/) | [AGENTS.md → Modul auth](AGENTS.md#modul-auth) |
 | `security` | Blockieren, Wortfilter (Fälle und Sperren folgen) | [`mod-security/`](mod-security/) | [AGENTS.md → Modul security](AGENTS.md#modul-security) |
+| `media` | Fotos, Audio, Video: Upload mit Magic Bytes, Budget, Auslieferung mit Range | [`mod-media/`](mod-media/) | [AGENTS.md → Modul media](AGENTS.md#modul-media) |
 | `app` | nur `Main`: Config laden, Kernel starten, baut `app.jar` | [`Main.java`](app/src/main/java/yb/app/Main.java) | – |
 
 Aktiv ist ein Modul, wenn es in `modules` der `tenant.json` steht.

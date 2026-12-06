@@ -30,6 +30,7 @@ mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.s
 mod-legal/             yb.mod.legal – Dokumente (terms/privacy/imprint, versioniert), Einwilligungen (nur anhängen), Seiten /legal/*
 mod-auth/              yb.mod.auth – Konten: Registrierung, E-Mail-Bestätigung, Setup-Token, Login, Geräte, Sessions, PrincipalResolver, Passwort-Reset, Konto-Seite, DSGVO, Admin-Rolle, Argon2id, Leak-Prüfung
 mod-security/          yb.mod.security – Blockieren (Port is_blocked, Event UserBlocked), Wortfilter (Port ContentFilter), Seite /security/blocks
+mod-media/             yb.mod.media – Fotos, Audio, Video: Upload (Magic Bytes, Budget, Tageslimit), Auslieferung mit Range, Löschen, Ports file_info und claim
 app/                   yb.app – nur Main: ConfigLoader → Kernel.start; baut app.jar (Shade)
 tenants/<slug>/tenant.json   eine Datei pro Mandant, committet, ohne Secrets
 tenants/<slug>/texts/<sprache>.properties   optionale Text-Overrides des Mandanten
@@ -282,6 +283,29 @@ Blockieren und Wortfilter (Fälle, Strikes und Sperren folgen). `requires()` ist
 - **`ContentFilter`:** `ctx.port(ContentFilter.class).check(text)` ergibt `Verdict` `OK`, `FLAG(liste)` oder `BLOCK(liste)`. Text und Wörter werden gleich normalisiert (NFKC, `toLowerCase(Locale.ROOT)`, Leetspeak 0→o 1→i 3→e 4→a 5→s 7→t @→a), unsichtbare Zeichen (Zero-Width, Soft Hyphen) und Kombinationszeichen entfernt, häufige kyrillische und griechische Doppelgänger (а, е, о, р, с, і, η …) auf Latein abgebildet und in Tokens aus Buchstaben zerlegt, alles andere trennt. Der Aufwand ist linear in der Textlänge (Phrasen nach erstem Token indiziert). Ein Wort kann mehrere Tokens haben ("gratis coins") und trifft eine gleiche Token-Folge. Nur ganze Tokens: "ass" trifft nicht "class", "um-bringen" trifft nicht "umbringen". Eine `block`-Liste gewinnt vor jeder `flag`-Liste, bei mehreren gilt die erste in Config-Reihenfolge. `null` und leer sind `OK`.
 - **DSGVO:** Export der eigenen Blocks, Löschen entfernt Blocks mit `blocker_id = user`. Blocks, in denen der User blockiert wurde, bleiben.
 - **Tests:** mod-security kennt mod-auth nicht, die Tests nutzen `StubAuth` (Principal aus dem Header `X-Test-User`, Migration unter `src/test/resources/db/auth`).
+
+## Modul media
+
+Fotos, Audio und Video (PR A: Upload, Budget, Auslieferung; Transkodierung und Aufräumen folgen). `requires()` ist `auth`, `dbPorts` sind `media.file_info(uuid)` und `media.claim(uuid, uuid, text)`. Braucht `storage` in `tenant.json` (sonst Startfehler). `uses()` ist leer, bis `security` existiert (der Kernel verlangt, dass jedes genannte Modul geladen ist).
+
+```json
+"media": { "maxUploadBytes": 26214400, "profileBudgetBytes": 10485760, "profileAudioMaxMs": 60000,
+           "profileVideoMaxMs": 15000, "chatDailyUploads": 20, "chatRetentionDays": 7 }
+```
+
+Alles optional (Werte oben sind die Defaults), Werte ganzzahlig und > 0, `maxUploadBytes` höchstens 4 GiB, sonst Startfehler. `profileAudioMaxMs` und `profileVideoMaxMs` braucht erst die Transkodierung.
+
+- **Upload:** `POST /media/upload?kind=photo|audio|video&purpose=profile|chat`, Body = rohe Datei (kein Multipart), `Content-Length` (> 0, sonst 400 `media.bad_request`) und `Origin` Pflicht, `Access.USER`, `HEAVY`. Falsche oder fehlende Parameter: 400 `media.bad_request`. Der `Content-Type` des Clients wird ignoriert, die ersten 64 Bytes bestimmen den Container (`MagicBytes`), er muss zur `kind` passen, sonst 415 `media.unsupported_type`. Erlaubt: Foto JPEG, PNG, WebP. Audio MP3, Ogg, M4A, WebM. Video MP4/MOV, WebM. **HEIC/HEIF ist nicht erlaubt** (415).
+- **Ablauf:** Billige Vorprüfung (Budget bzw. Tageslimit, eine kurze Lese-tx ohne Lock: bei Verstoß sofort 413/429, nichts wird gespeichert), Original nach `media/tmp/<uuidv7>` (gestreamt, nie ganz im Speicher), dann **eine** tx: `media.reserve(...)` (maßgeblich: Advisory Lock pro Owner, dann Prüfung und INSERT; nur für die Rolle `media` ausführbar), Job `media.transcode` einplanen. Schlägt die Reservierung fehl, löscht der Handler die Datei wieder. Antwort 201 `{"id":"…","status":"pending"}`.
+- **Budget (`purpose=profile`):** Summe `bytes` der eigenen `profile`-Dateien mit Status `pending` oder `approved` plus neue Bytes über `profileBudgetBytes`: 413 `media.budget_exceeded`. Die Dauer ist bis zur Transkodierung 0.
+- **Tageslimit (`purpose=chat`):** mehr als `chatDailyUploads` eigene Chat-Uploads seit Mitternacht UTC: 429 `media.daily_limit`. `expires_at` = jetzt + `chatRetentionDays`. Chat zählt nicht ins Budget. Der Zähler steht in `media.chat_daily (owner_id, day, n)` (Tag in UTC) und wird von `reserve` unter dem Lock erhöht: **Löschen zählt nicht zurück**.
+- **Auslieferung:** `GET /media/{id}` (`Access.USER`). Freigegebene **Profil**-Dateien sieht jeder eingeloggte User, alles andere (`pending`, `rejected` und **alle Chat-Dateien**, auch freigegebene) nur der Besitzer und Rollen `admin`/`owner`. Chat-Mitglieder sehen Chat-Medien erst, wenn chat (H18) die Mitgliedschaft über einen Port liefert. Keine UUID, unbekannt oder nicht sichtbar: **404 `media.not_found`, nie 403**. Danach `expires_at <= now()`: 410 `media.expired` (auch für den Besitzer). Header: `Content-Type` aus der DB, `Content-Disposition: inline`, `Cache-Control: private, max-age=3600` nur für freigegebene Dateien ohne `expires_at`, sonst `private, no-store`, `X-Content-Type-Options: nosniff`, `Accept-Ranges: bytes`.
+- **Range:** ein Bereich (`a-b`, `a-`, `-n`) gibt 206 mit `Content-Range` für **alle** Arten (Javalins `writeSeekableStream` tut das nur für Audio/Video und läuft async, darum eigene Auslieferung). Hinter dem Ende: 416 `media.range_invalid` mit `Content-Range: bytes */<n>`. Mehrere Bereiche, andere Einheit oder kaputte Syntax: ignoriert, 200 mit allem.
+- **Löschen:** `POST /media/{id}/delete`, nur der Besitzer (sonst 404), löscht erst die Zeile (Commit, gibt das Budget frei), dann die Datei. Scheitert das Löschen der Datei, steht WARN mit der Datei-Id im Log und eine Waise bleibt in `media/tmp` (Aufräumen: PR C). 204.
+- **Ports** (SECURITY DEFINER): `media.file_info(uuid)` liefert `owner_id, kind, purpose, status, expires_at` (leer für unbekannt). `media.claim(file, user, purpose)` ist wahr, wenn die Datei `user` gehört, `purpose` passt, nicht `rejected` und nicht abgelaufen ist. Ein anderes Modul ruft `claim` auf, bevor es eine Datei-Id speichert. **`file_info` liefert `owner_id` und `status` für jede Id**: nur geprüfte Konsumenten (profile, chat) dürfen es in `dbUses` nennen.
+- **`Transcoder`:** Der Job `media.transcode` ruft `Transcoder.process(fileId, c)` (idempotent). In PR A tut die Implementierung nichts, die Datei bleibt `pending` (also nur für Besitzer und Admin sichtbar). `new MediaModule(Transcoder)` für Tests und PR B.
+- **GDPR:** Export: Metadaten (`id, kind, purpose, status, bytes, created_at`, kein Storage-Key). Löschen: Zähler, alle eigenen Zeilen und Dateien, idempotent. **Anders als beim HTTP-Löschen** löscht der Hook die Dateien innerhalb der tx (Zeilen zuerst, dann Storage): Scheitert ein Storage-Delete, rollt die tx zurück und der Job wird wiederholt (Retry-Semantik des Kernels).
+- **Tests:** `mod-media` testet gegen `StubAuth` (`X-Test-User: <uuid>` macht den User aus `auth.users` zum Principal, Tabelle in `src/test/resources/db/auth/001.sql`), weil ein Modul kein anderes `mod-*` kennen darf.
 
 ## Rechtliches (Modul legal)
 

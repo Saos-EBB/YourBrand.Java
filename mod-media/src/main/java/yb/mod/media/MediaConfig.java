@@ -1,0 +1,44 @@
+package yb.mod.media;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import yb.kernel.module.ModuleException;
+
+/** Config-Block {@code config.media}. Alles optional, Werte sind > 0, Fehler sind Startfehler. */
+record MediaConfig(long maxUploadBytes, long profileBudgetBytes, int profileAudioMaxMs, int profileVideoMaxMs,
+                   int chatDailyUploads, int chatRetentionDays) {
+
+    static final long MAX_UPLOAD_LIMIT = 4L << 30;
+
+    static MediaConfig parse(JsonNode cfg) {
+        MediaConfig c = new MediaConfig(
+                number(cfg, "maxUploadBytes", 25L * 1024 * 1024),
+                number(cfg, "profileBudgetBytes", 10L * 1024 * 1024),
+                (int) intNumber(cfg, "profileAudioMaxMs", 60_000),
+                (int) intNumber(cfg, "profileVideoMaxMs", 15_000),
+                (int) intNumber(cfg, "chatDailyUploads", 20),
+                (int) intNumber(cfg, "chatRetentionDays", 7));
+        if (c.maxUploadBytes > MAX_UPLOAD_LIMIT) {
+            throw new ModuleException("media.maxUploadBytes darf höchstens 4 GiB sein");
+        }
+        return c;
+    }
+
+    private static long number(JsonNode cfg, String key, long def) {
+        JsonNode n = cfg.get(key);
+        if (n == null || n.isNull()) {
+            return def;
+        }
+        if (!n.isIntegralNumber() || !n.canConvertToLong() || n.asLong() <= 0) {
+            throw new ModuleException("media." + key + " muss eine ganze Zahl > 0 sein");
+        }
+        return n.asLong();
+    }
+
+    private static long intNumber(JsonNode cfg, String key, int def) {
+        long v = number(cfg, key, def);
+        if (v > Integer.MAX_VALUE) {
+            throw new ModuleException("media." + key + " ist zu groß");
+        }
+        return v;
+    }
+}
