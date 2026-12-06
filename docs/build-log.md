@@ -1,5 +1,11 @@
 # Build-Log
 
+## 2026-12-06 — feat(discover): deck and grid pages
+**Was:** Seiten `GET /discover` (Deck mit Karte, leer, ohne Profil, Match-Hinweis), `GET /discover/grid` (Filter, höchstens 60 Kacheln), `GET/POST /discover/preferences`, Nav-Eintrag, `deck.js` (Wischen, Pfeiltasten, fetch), Texte de+en (auch `discover.interest.*`), Templates mit jte. Like antwortet ohne fetch bei `accepted` mit 303 auf `/discover?match=<id>`. Neuer `dbUses`-Eintrag `connections.is_accepted(uuid, uuid)` für die Match-Prüfung.
+**Tests:** 13 in `DiscoverPagesTest`. `StubConnections` bekommt `is_accepted`, `DiscoverTest` erwartet das neue `Location` beim Match.
+**Nicht gebaut:** Super-Likes, Boosts, Score-Modelle (nicht verlangt). Filter nach `wants` weiter offen.
+**Offen:** Ohne Standort ist "leer" vom Fall "kein Standort" nicht zu unterscheiden (kein Port liefert das). Grid-Interessenfilter wirkt nur auf gemeinsame Interessen.
+
 ## 2026-12-06 — feat(discover): preferences, skips, ranking
 **Was:** Neues Modul `mod-discover`: `preferences` und `skips` mit RLS (`FORCE`), `discover.rank` (INVOKER, Ausschlüsse, Score aus Interessen und gestufter Entfernung), `Discovery` (Caffeine-Cache pro Viewer, Neuprüfung beim Abholen in einer Abfrage, Präferenzen prüfen und speichern), Routen `POST /discover/like|skip/{userId}`, Rate-Limit, Job `discover.skip_cleanup`, DSGVO-Hook. In connections: Port `related_ids` (`003.sql`).
 **Tests:** 23 in `DiscoverTest`, 45 in `DiscoverSpecTest` (Ranking, RLS, IDOR, Block-Orakel, Cache, DSGVO).

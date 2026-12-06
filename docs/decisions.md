@@ -535,3 +535,12 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Offen: Interessen-Slugs.** discover darf `profile.interests` nicht lesen und trägt die Slugs fest in `Interests` (gleiche Reihenfolge wie die Seed-Zeilen). Wird in profile eine Interesse eingefügt oder umsortiert, stimmt die Liste nicht mehr. Sauber wäre ein Port `profile.interest_slugs` (Folge-PR in profile).
 
 **Rate-Limit pro JVM.** `actionsPerHour` zählt in Caffeine (höchstens 100000 User, ein Fenster pro User ab der ersten Aktion). Bei mehreren Instanzen gilt es pro Instanz, bei Verdrängung beginnt das Fenster neu. Das harte Limit gegen Anfrage-Spam bleibt `connections` (200 offene, Abkühlzeit).
+
+## 2026-12-06 — discover: Seiten
+**Match-Hinweis nur nach Prüfung.** `?match=<id>` ist Eingabe des Clients. Angezeigt wird er nur, wenn `connections.is_accepted(me, id)` wahr ist, nie bei offener Anfrage (`related_ids` hätte beides geliefert). Der Port kommt neu in `dbUses`. Das verrät nichts, was der User nicht schon weiß (es geht nur um seine eigenen Verbindungen).
+
+**Kein Standort ist "leer".** Der Hinweis auf `/profile/edit` erscheint nur ohne eigene Karte. Ob ein User mit Karte keinen Standort hat, sagt kein Port (`nearby` ist dann leer). Sicherste Variante: kein neuer Port nur dafür, der leere Zustand verlinkt die Präferenzen. Offen, falls profile später `has_location` anbietet.
+
+**Grid-Interessenfilter.** discover kennt nur die gemeinsamen Interessen der Kandidaten, nicht alle. Der Filter lässt daher einen Kandidaten zu, wenn mindestens eines der gewählten Interessen gemeinsam ist. Das Grid und das Deck teilen sich Rangliste und Neuprüfung, es gibt keine zweite Datenquelle (kein Umgehen von Block, Skip und Verbindung).
+
+**`wants` als Textfeld.** Ohne Geschlechterliste in profile gibt es keine Auswahl: bestehende Werte als Checkboxen, ein Feld zum Hinzufügen (`[a-z_]{1,30}`, serverseitig geprüft).

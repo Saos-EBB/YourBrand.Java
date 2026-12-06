@@ -185,6 +185,27 @@ final class Discovery {
         });
     }
 
+    /** Hat der Viewer eine veröffentlichte Karte? Ohne sie gibt es kein Deck (Hinweis auf /profile/edit). */
+    boolean hasProfile(UUID viewer) {
+        return db.tx(viewer, c -> hasCard(c, viewer));
+    }
+
+    /** Wahr nur, wenn {@code me} und {@code other} wirklich verbunden sind (Port is_accepted), nie bei offener Anfrage. */
+    boolean isMatch(UUID me, UUID other) {
+        if (me.equals(other)) {
+            return false;
+        }
+        return db.tx(me, c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT connections.is_accepted(?, ?)")) {
+                p.setObject(1, me);
+                p.setObject(2, other);
+                try (ResultSet rs = p.executeQuery()) {
+                    return rs.next() && rs.getBoolean(1);
+                }
+            }
+        });
+    }
+
     // ---- Präferenzen ----
 
     Preferences get(UUID user) {

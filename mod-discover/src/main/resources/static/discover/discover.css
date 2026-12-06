@@ -1,0 +1,7 @@
+.discover-card { max-width: 24rem; margin: 0 auto; touch-action: pan-y; user-select: none; }
+.discover-card img { width: 100%; height: auto; border-radius: 0.5rem; }
+.discover-actions { display: flex; gap: 1rem; justify-content: space-between; }
+.discover-interests { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.discover-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1rem; }
+.discover-grid img { width: 100%; height: auto; }
+.discover-match { font-weight: bold; }

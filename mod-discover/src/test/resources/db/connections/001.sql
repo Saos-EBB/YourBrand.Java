@@ -65,3 +65,13 @@ AS $$
       AND (status = 'accepted' OR requested_by = p_user)
 $$;
 REVOKE EXECUTE ON FUNCTION related_ids(uuid) FROM PUBLIC;
+
+-- Wie das echte is_accepted: Reihenfolge egal, nur Status accepted.
+CREATE FUNCTION is_accepted(p_a uuid, p_b uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, connections, pg_temp
+AS $$
+    SELECT coalesce(p_a IS DISTINCT FROM p_b AND EXISTS (
+        SELECT 1 FROM connections.links
+        WHERE a_id = least(p_a, p_b) AND b_id = greatest(p_a, p_b) AND status = 'accepted'), false)
+$$;
+REVOKE EXECUTE ON FUNCTION is_accepted(uuid, uuid) FROM PUBLIC;

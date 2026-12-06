@@ -330,10 +330,10 @@ class DiscoverTest extends PostgresTest {
         HttpResponse<String> r = post(alice, "/discover/like/" + bob, true);
         assertEquals(200, r.statusCode());
         assertEquals("pending", JSON.readTree(r.body()).get("result").asText());
-        // ohne fetch-Header: 303 auf /discover
+        // ohne fetch-Header: 303 auf /discover (bei Match mit ?match=<id>)
         r = post(bob, "/discover/like/" + alice, false);
         assertEquals(303, r.statusCode());
-        assertEquals("/discover", r.headers().firstValue("Location").orElse(null));
+        assertEquals("/discover?match=" + alice, r.headers().firstValue("Location").orElse(null));   // Match: Hinweis auf der Seite
         assertEquals("accepted", status());
         r = post(bob, "/discover/like/" + alice, true);
         assertEquals("accepted", JSON.readTree(r.body()).get("result").asText());

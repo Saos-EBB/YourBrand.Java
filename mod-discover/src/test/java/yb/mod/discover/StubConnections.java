@@ -15,7 +15,8 @@ public final class StubConnections implements Module {
 
     @Override
     public Set<String> dbPorts() {
-        return Set.of("connections.request(uuid, uuid)", "connections.related_ids(uuid)");
+        return Set.of("connections.request(uuid, uuid)", "connections.related_ids(uuid)",
+                "connections.is_accepted(uuid, uuid)");
     }
 
     @Override
