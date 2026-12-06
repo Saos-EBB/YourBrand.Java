@@ -460,6 +460,8 @@ final class MediaTranscoder implements Transcoder {
             setRejected(c, row);
             return new Object[]{Outcome.REJECTED, "budget"};
         }
+        boolean needsCase = !cfg.autoApprove() && securityActive;
+        String status = status();
         try (PreparedStatement p = c.prepareStatement(
                 "UPDATE media.files SET storage_key = ?, mime = ?, bytes = ?, duration_ms = ?, width = ?, height = ?, "
                         + "status = ? WHERE id = ?")) {
@@ -469,9 +471,12 @@ final class MediaTranscoder implements Transcoder {
             p.setObject(4, r.durationMs());
             p.setObject(5, r.width());
             p.setObject(6, r.height());
-            p.setString(7, status());
+            p.setString(7, status);
             p.setObject(8, row.id());
             p.executeUpdate();
+        }
+        if (needsCase) {
+            createCase(c, row);
         }
         ctx.events().later(new MediaProcessed(row.id(), row.owner(), true));
         return new Object[]{Outcome.DONE, null};
@@ -479,7 +484,7 @@ final class MediaTranscoder implements Transcoder {
 
     /**
      * Status nach der Umwandlung. {@code autoApprove}: freigegeben. Sonst wartet die Datei auf die Prüfung durch
-     * security ({@code pending}), die Zuweisung eines Falls kommt mit {@code security.create_case}. Ohne security
+     * security ({@code pending}), dafür legt {@link #createCase} in derselben tx einen Fall an. Ohne security
      * (nur im Mandanten dev möglich, sonst Startfehler): freigegeben mit WARN.
      */
     private String status() {
@@ -487,7 +492,6 @@ final class MediaTranscoder implements Transcoder {
             return "approved";
         }
         if (securityActive) {
-            LOG.warn("media: media_review ohne Fall, Datei bleibt pending");
             return "pending";
         }
         LOG.warn("media: security ist nicht aktiv, Datei wird ohne Prüfung freigegeben");
@@ -511,6 +515,21 @@ final class MediaTranscoder implements Transcoder {
                 boolean timed = !"photo".equals(row.kind());
                 return bytes > cfg.profileBudgetBytes() || (timed && dur > max + DURATION_SLACK_MS);
             }
+        }
+    }
+
+    /**
+     * Fall {@code media_review} über den Port von security, in der tx des UPDATE (kein Fall ohne Status, kein Status
+     * ohne Fall). {@code details.kind} sagt der Admin-Oberfläche, wie sie die Datei anzeigt (security kennt media nicht).
+     */
+    private void createCase(Connection c, Row row) throws SQLException {
+        String details = JSON.createObjectNode().put("kind", row.kind()).toString();
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT security.create_case('media_review', NULL::text, 'media', ?, ?, NULL::uuid, ?::jsonb)")) {
+            p.setObject(1, row.id());
+            p.setObject(2, row.owner());
+            p.setString(3, details);
+            p.execute();
         }
     }
 

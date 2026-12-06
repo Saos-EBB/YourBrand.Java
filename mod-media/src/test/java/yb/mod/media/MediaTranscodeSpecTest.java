@@ -84,18 +84,6 @@ class MediaTranscodeSpecTest extends PostgresTest {
         }
     }
 
-    /** Leeres Modul "security", falls media es in uses() nennt. */
-    static final class SecurityStub implements Module {
-        @Override
-        public String name() {
-            return "security";
-        }
-
-        @Override
-        public void start(ModuleContext c) {
-        }
-    }
-
     @TempDir
     Path storageRoot;
     @TempDir
@@ -116,7 +104,7 @@ class MediaTranscodeSpecTest extends PostgresTest {
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
                 base.texts(), base.modules(), cfg, null, new TenantConfig.Storage("local", storageRoot.toString()));
         kernel = TestKernel.startFastJobs(t, secrets(), crypto(), null,
-                List.<Module>of(new StubAuth(), new SecurityStub(), new MediaModule(), probe));
+                List.<Module>of(new StubAuth(), new StubSecurity(), new MediaModule(), probe));
     }
 
     private void startDev(String extra) throws Exception {

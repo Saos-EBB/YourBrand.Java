@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -556,6 +557,14 @@ class TranscodeTest extends PostgresTest {
             }
         }));
         assertEquals("pending", one("SELECT status FROM media.files WHERE id = '" + id + "'"));
+        // Ein Fall media_review, in derselben tx angelegt, mit details.kind für die Admin-Oberfläche.
+        assertEquals("1", one("SELECT count(*) FROM security.cases WHERE ref_id = '" + id + "'"));
+        assertEquals("media_review", one("SELECT kind FROM security.cases WHERE ref_id = '" + id + "'"));
+        assertEquals("media", one("SELECT module FROM security.cases WHERE ref_id = '" + id + "'"));
+        assertEquals("media", one("SELECT source FROM security.cases WHERE ref_id = '" + id + "'"));
+        assertEquals(alice.toString(), one("SELECT subject_id FROM security.cases WHERE ref_id = '" + id + "'"));
+        assertNull(one("SELECT reporter_id FROM security.cases WHERE ref_id = '" + id + "'"));
+        assertEquals("{\"kind\": \"photo\"}", one("SELECT details FROM security.cases WHERE ref_id = '" + id + "'"));
         assertTrue(Files.exists(stored("media/" + alice + "/" + id + ".webp")));
         assertFalse(Files.exists(stored("media/tmp/" + id)));
     }

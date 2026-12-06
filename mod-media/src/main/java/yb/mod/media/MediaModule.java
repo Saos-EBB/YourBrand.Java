@@ -50,6 +50,12 @@ public final class MediaModule implements Module {
     }
 
     @Override
+    public Set<String> dbUses() {
+        // Nur mit aktivem security (uses): Fall media_review für Dateien, die auf die Prüfung warten.
+        return Set.of("security.create_case(text, text, text, uuid, uuid, uuid, jsonb)");
+    }
+
+    @Override
     public Set<String> uses() {
         return Set.of("security");
     }
