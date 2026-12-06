@@ -1,5 +1,10 @@
 # Build-Log
 
+## 2026-12-06 — feat(chat): conversations and encrypted messages
+**Was:** Neues Modul `mod-chat` (`001.sql`: `conversations`, `messages`, `hidden`, `settings` mit RLS und knappen Spaltenrechten). Senden, Verlauf mit Keyset-Pagination (50), Bearbeiten, Löschen für mich und für alle, Übersicht mit Ungelesen-Zähler, WebSocket `chat.message.new|edited|deleted`, DSGVO-Hook, Wortfilter (BLOCK 422, FLAG legt `filter_hit` ohne Text an), Rate-Limit, Texte de/en. Nachrichten-Ids als uuidv7 aus Java (`Uuid7`), Text AES-GCM mit AAD `chat.messages.body_enc:<id>`. media: `005.sql` (`media.shares`, Port `media.share`), `GET /media/{id}` für Share-Betrachter, DSGVO löscht Shares als Betrachter. `chat` ist in `tenants/dev` aktiv.
+**Tests:** `ChatTest` (24) mit Attrappen `StubAuth`, `StubConnections`, `StubProfile`, `StubMedia`, `StubSecurity`; `MediaUploadTest` um 3 Fälle für `share` und die Auslieferung erweitert.
+**Nicht gebaut:** Gelesen-Marken, Tippen, Online (PR B), Client-JS und Upload-Button (PR C), Entzug des Shares beim Löschen für alle.
+
 ## 2026-12-06 — feat(connections): requests, matches, removal
 **Was:** Neues Modul `mod-connections`: Tabelle mit RLS, Ports `request` (prüft `from` = User der tx, Lock pro Paar, Blockprüfung, Limit 200), `is_accepted`, `remove`. Seite `/connections`, Routen request/accept/decline/withdraw/remove, WebSocket `connections.request` und `connections.match`, Abo auf `UserBlocked`, DSGVO-Hook. 12 Tests (`ConnectionsTest`) mit Attrappen für auth, security und profile.
 **Nicht gebaut:** keine Gruppen, keine Notizen, keine Mail-Benachrichtigung, kein Layout-Hook für den Hinweis auf allen Seiten.

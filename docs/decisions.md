@@ -1,5 +1,22 @@
 # Entscheidungen
 
+## 2026-12-06 — chat Nachrichten, Medien, Filter
+**Server-Key statt Ende-zu-Ende.** `body_enc` ist AES-GCM mit dem Kernel-Key, AAD `chat.messages.body_enc:<id>`: Eine Kopie in eine andere Zeile lässt sich nicht lesen, die Seite zeigt dann `chat.unreadable` statt eines 500. Wer Key und DB hat, liest alles. Ende-zu-Ende wäre ein eigenes Modul (Filter, Meldungen und Moderation gingen dann serverseitig nicht mehr).
+
+**Id in Java.** Die AAD enthält die Id, also muss sie vor dem INSERT feststehen. `Uuid7` ist streng monoton pro JVM (Zähler im selben ms, bei Überlauf oder Uhr rückwärts wird die letzte ms erhöht). Mehrere JVMs (Blue-Green) sind nur ms-genau geordnet, für die Keyset-Pagination reicht das (sie sortiert nach der Id selbst, `id < before` auf derselben Ordnung).
+
+**IDOR: 404 und RLS doppelt.** Fremde Unterhaltungen und Nachrichten sind 404: Die Abfragen filtern auf den User, und die RLS der Rolle `chat` tut es zusätzlich (auch gegen Fehler im Code, mit Test über die Rollen-Verbindung). Lesen ohne Verbindung oder mit Block ist 404 (verrät keinen Block), Senden ist 403 `chat.not_connected` (so vorgegeben).
+
+**Medien über `media.share`.** Ein Chat-Bild gehört dem Absender, media liefert Chat-Dateien nur Besitzer und Admins. Statt chat Leserechte auf `media.files` zu geben, schreibt der neue Port `media.share(file, viewer)` eine Zeile in `media.shares`, die `GET /media/{id}` für den Betrachter öffnet (nur freigegeben, nicht abgelaufen, sonst 404). Der Port prüft den Besitzer über den User der tx, nicht über ein Argument. Sicherste Variante: Der Share wird in derselben tx wie die Nachricht geschrieben, die Datei muss `approved` sein. **Offen:** Löscht der Absender die Nachricht "für alle", bleibt der Share bis zum Ablauf der Datei (7 Tage) oder bis der Besitzer sie löscht. Die Gegenseite hat die Id gesehen und kann das Bild so noch abrufen. Ein `media.unshare` wäre ein weiterer Port. `file_info` läuft für jede Id (Art der Datei für die Anzeige), wie bei profile nur für einen geprüften Konsumenten.
+
+**Wortfilter: kein Text im Fall.** Bei `FLAG` legt chat `security.create_case('filter_hit', <liste>, 'chat', <nachricht>, <absender>, NULL, {"lists":[…]})` an, **ohne den Nachrichtentext**. Der Text ist serverseitig verschlüsselt, security hat keinen Port zum Entschlüsseln, und ein Fall mit Klartext lieferte jede private Nachricht an Admins. **Offene Frage für Kevin:** Wie sollen Admins markierte Inhalte sehen? (a) Ein Port in chat, der nur für die Rolle `security` (Admin-Aktion mit Audit-Event im Fall) die Nachricht entschlüsselt. (b) Nur über eine Meldung der Gegenseite, die den Text mitschickt. (c) Nur Fälle ohne Inhalt (jetzt): Admins sehen Absender, Liste, Zeit und die Nachrichten-Id. Gewählt ist (c), weil es die Privatsphäre nicht ohne Entscheidung aufweicht.
+
+**Rate-Limit und Filter vor der tx.** Das Limit zählt jeden gültigen Versuch (auch gefilterte und später scheiternde), pro JVM (Caffeine, höchstens 100000 User, Fenster eine Minute ab dem ersten Versuch). Mit mehreren JVMs gilt es pro JVM. Der Filter läuft vor der tx, damit eine geblockte Nachricht nichts schreibt (auch keine Unterhaltung).
+
+**Löschen ohne Verbindungsprüfung.** Eigene Nachrichten lassen sich auch nach einem Block oder Lösen der Verbindung für alle löschen oder ausblenden, Bearbeiten nicht. Die Übersicht zeigt nur Unterhaltungen mit bestehender Verbindung ohne Block, "Gelöschter User" erscheint daher nur, wenn die Verbindung noch steht, aber kein Profil mehr da ist.
+
+**DSGVO und Shares.** `media.shares` hängt per Cascade an Datei und User. Weil die auth-Löschung ein Grabstein ist (der FK greift nie), löscht der media-Hook die Shares als Betrachter ausdrücklich.
+
 ## 2026-12-06 — profile Schema, Ports, Art. 9
 **Trilateration: `nearby` rechnet mit gerasterten Positionen (Viewer und Ziel).** Beide Standorte werden auf den Mittelpunkt einer Zelle gelegt (0,05 Grad Breite, 0,05/cos(Breite) Grad Länge, rund 5,6 km, `profile.snap`), erst darauf kommen die 5-km-Stufen. Ohne Raster ließe sich ein Ziel, dessen Stufe bekannt ist, durch Verschieben des eigenen Standorts (alle 10 Minuten) immer genauer eingrenzen. Mit Raster bleibt jede Position innerhalb einer Zelle gleich (Test `nearbyDistanceDoesNotRefineBelowCellSize`). **Restrisiko:** Die Zelle des Ziels (rund 5 km) ist lernbar, und über mehrere Zellgrenzen lässt sich die Zelle erkennen. Das ist gewollt: Grob soll der Ort sichtbar sein.
 

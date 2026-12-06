@@ -23,6 +23,7 @@ Vor dem ersten Start `.env` anlegen und die Keys erzeugen, siehe [README → Sta
 | [`mod-connections/`](../mod-connections/) | Verbindungen: Anfrage, Match bei gegenseitigem Like, Lösen, Seite `/connections` (Ports `request`, `is_accepted`, `remove`) | [AGENTS.md → Modul connections](../AGENTS.md#modul-connections) |
 | [`mod-media/`](../mod-media/) | Fotos, Audio, Video hochladen (Budget, Tageslimit), per vips/ffmpeg umwandeln (ohne Metadaten) und ausliefern, räumt Abgelaufenes und Waisen auf (Storage-Journal) | [AGENTS.md → Modul media](../AGENTS.md#modul-media) |
 | [`mod-profile/`](../mod-profile/) | Profile mit sensiblen Angaben (RLS, Art.-9-Felder `art9_*` verschlüsselt mit Einwilligung über legal), Interessen; Ports `card`, `nearby` (Raster, gestufte Entfernung, nie Koordinaten), `interests_of` | [AGENTS.md → Modul profile](../AGENTS.md#modul-profile) |
+| [`mod-chat/`](../mod-chat/) | 1:1-Chat: Unterhaltungen und verschlüsselte Nachrichten (nur mit Verbindung, ohne Block), Bearbeiten, Löschen, Wortfilter, Rate-Limit, Seiten `/chat`; Chat-Medien über `media.share` | [AGENTS.md → Modul chat](../AGENTS.md#modul-chat) |
 | [`app/`](../app/src/main/java/yb/app/Main.java) | Nur `Main`, baut `app.jar` | – |
 | [`tenants/<slug>/`](../tenants/dev/) | Eine `tenant.json` pro Mandant (ohne Secrets), dazu Texte und Rechtstexte | [README → Mandant wählen](../README.md#mandant-wählen-yb_tenant) |
 | [`deploy/db/init/`](../deploy/db/init/00-roles.sh) | Legt die DB-Rollen und das Schema `ext` an | [AGENTS.md → Migrationen](../AGENTS.md#migrationen-und-db-zugriff) |
