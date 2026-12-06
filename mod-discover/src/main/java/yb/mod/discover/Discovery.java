@@ -40,6 +40,9 @@ final class Discovery {
     private final boolean security;
     private final Cache<UUID, List<Ranked>> lists = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofMinutes(2)).maximumSize(10_000).build();
+    /** Viewer mit leerer Rangliste (10 s), damit ein User ohne Treffer nicht bei jedem Request neu rankt. */
+    private final Cache<UUID, Boolean> empties = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofSeconds(10)).maximumSize(10_000).build();
     /** Aktionen pro User und Stunde, pro JVM. Caffeine kann bei Last verdrängen (dann beginnt das Fenster neu). */
     private final Cache<UUID, AtomicInteger> actions = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofHours(1)).maximumSize(100_000).build();
@@ -52,7 +55,11 @@ final class Discovery {
 
     // ---- Rangliste ----
 
-    /** Die ersten {@code n} gültigen Vorschläge (höchstens 100) in Rangfolge. Ändert nichts, Like und Skip entfernen sie. */
+    /**
+     * Die ersten {@code n} gültigen Vorschläge (höchstens 100) in Rangfolge. Ändert nichts, Like und Skip entfernen sie.
+     * Ohne eigene Karte des Viewers ist die Liste leer. Leere Ranglisten werden 10 s gemerkt (kein Ranking pro Request),
+     * danach wird neu gerankt. Hat die Neuprüfung eine gecachte, nicht leere Liste ganz geleert, wird einmal frisch gerankt.
+     */
     List<Candidate> next(UUID viewer, int n) {
         if (viewer == null) {
             throw new IllegalArgumentException("viewer fehlt");
@@ -61,36 +68,44 @@ final class Discovery {
             return List.of();
         }
         int want = Math.min(n, MAX_NEXT);
-        List<Ranked> list = lists.getIfPresent(viewer);
-        if (list == null) {
-            list = rank(viewer);
-            if (!list.isEmpty()) {
-                lists.put(viewer, list);   // leere Listen nicht cachen: ein neu gesetzter Standort wirkt sofort
-            }
-        }
-        if (list.isEmpty()) {
+        if (empties.getIfPresent(viewer) != null) {
             return List.of();
         }
-        List<Ranked> cached = list;
-        Map<UUID, Card> valid = db.tx(viewer, c -> revalidate(c, viewer, cached));
-        List<Candidate> out = new ArrayList<>();
-        boolean pruned = false;
-        for (Ranked r : cached) {
-            Card card = valid.get(r.userId());
-            if (card == null) {
-                pruned = true;
-            } else if (out.size() < want) {
-                out.add(new Candidate(r.userId(), card.name(), card.age(), r.distanceKm(), card.photo(),
-                        Interests.slugs(r.shared())));
+        List<Ranked> list = lists.getIfPresent(viewer);
+        boolean fromCache = list != null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (list == null) {
+                list = rank(viewer);
+                if (list.isEmpty()) {
+                    empties.put(viewer, Boolean.TRUE);
+                    return List.of();
+                }
+                lists.put(viewer, list);
             }
+            List<Ranked> cached = list;
+            Map<UUID, Card> valid = db.tx(viewer, c -> revalidate(c, viewer, cached));
+            List<Candidate> out = new ArrayList<>();
+            for (Ranked r : cached) {
+                Card card = valid.get(r.userId());
+                if (card != null && out.size() < want) {
+                    out.add(new Candidate(r.userId(), card.name(), card.age(), r.distanceKm(), card.photo(),
+                            Interests.slugs(r.shared())));
+                }
+            }
+            if (valid.size() < cached.size()) {
+                lists.asMap().computeIfPresent(viewer, (k, l) -> {
+                    List<Ranked> keep = l.stream().filter(r -> valid.containsKey(r.userId())).toList();
+                    return keep.isEmpty() ? null : keep;
+                });
+            }
+            if (!out.isEmpty() || !fromCache) {
+                return List.copyOf(out);
+            }
+            fromCache = false;   // alles ungültig geworden: einmal frisch ranken
+            lists.invalidate(viewer);
+            list = null;
         }
-        if (pruned) {
-            lists.asMap().computeIfPresent(viewer, (k, l) -> {
-                List<Ranked> keep = l.stream().filter(r -> valid.containsKey(r.userId())).toList();
-                return keep.isEmpty() ? null : keep;
-            });
-        }
-        return List.copyOf(out);
+        return List.of();
     }
 
     private record Card(String name, int age, UUID photo) {
@@ -99,6 +114,9 @@ final class Discovery {
     private List<Ranked> rank(UUID viewer) {
         return db.tx(viewer, c -> {
             List<Ranked> out = new ArrayList<>();
+            if (!hasCard(c, viewer)) {
+                return List.<Ranked>of();
+            }
             try (PreparedStatement p = c.prepareStatement(
                     "SELECT user_id, distance_km, shared FROM discover.rank(?, ?, ?, ?)")) {
                 p.setObject(1, viewer);
@@ -131,6 +149,7 @@ final class Discovery {
         Object[] ids = list.stream().map(Ranked::userId).toArray();
         String sql = "SELECT k.user_id, k.display_name, k.age, k.main_photo_id FROM profile.card k "
                 + "WHERE k.user_id = ANY (?) AND k.user_id <> ? "
+                + "AND EXISTS (SELECT 1 FROM profile.card v WHERE v.user_id = ?) "
                 + "AND NOT EXISTS (SELECT 1 FROM discover.skips s WHERE s.viewer_id = ? AND s.target_id = k.user_id "
                 + "AND s.skipped_at > now() - interval '30 days') "
                 + "AND k.user_id <> ALL (ARRAY(SELECT connections.related_ids(?)))"
@@ -142,8 +161,9 @@ final class Discovery {
             p.setObject(2, viewer);
             p.setObject(3, viewer);
             p.setObject(4, viewer);
+            p.setObject(5, viewer);
             if (security) {
-                p.setObject(5, viewer);
+                p.setObject(6, viewer);
             }
             try (ResultSet rs = p.executeQuery()) {
                 while (rs.next()) {
@@ -210,6 +230,7 @@ final class Discovery {
             return null;
         });
         lists.invalidate(user);
+        empties.invalidate(user);
     }
 
     // ---- Aktionen ----
@@ -230,6 +251,32 @@ final class Discovery {
     }
 
     /**
+     * Gemeinsame Prüfung für Like und Skip, in der tx des Users: der Viewer braucht eine Karte (sonst 409
+     * {@code discover.no_profile}, nur er selbst erfährt das), das Ziel muss eine Karte haben und darf nicht in
+     * beiden Richtungen blockiert sein (sonst 404 {@code discover.not_found}, nicht von "unbekannt" zu unterscheiden).
+     */
+    private void visible(Connection c, UUID me, UUID target) throws SQLException {
+        if (!hasCard(c, me)) {
+            throw new ApiError(409, "discover.no_profile");
+        }
+        if (!hasCard(c, target)) {
+            throw new ApiError(404, "discover.not_found");
+        }
+        if (security) {
+            try (PreparedStatement p = c.prepareStatement("SELECT security.is_blocked(?, ?)")) {
+                p.setObject(1, me);
+                p.setObject(2, target);
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    if (rs.getBoolean(1)) {
+                        throw new ApiError(404, "discover.not_found");
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * Like = {@code connections.request}. Ziel ohne Karte, unbekannt oder blockiert: gleiches 404 (kein Orakel für
      * Blockierungen). Rückgabe {@code pending} oder {@code accepted}.
      */
@@ -239,9 +286,7 @@ final class Discovery {
             throw new ApiError(400, "discover.self");
         }
         String result = db.tx(me, c -> {
-            if (!hasCard(c, target)) {
-                throw new ApiError(404, "discover.not_found");
-            }
+            visible(c, me, target);
             try (PreparedStatement p = c.prepareStatement("SELECT connections.request(?, ?)")) {
                 p.setObject(1, me);
                 p.setObject(2, target);
@@ -274,9 +319,7 @@ final class Discovery {
             throw new ApiError(400, "discover.self");
         }
         db.tx(me, c -> {
-            if (!hasCard(c, target)) {
-                throw new ApiError(404, "discover.not_found");
-            }
+            visible(c, me, target);
             try (PreparedStatement p = c.prepareStatement(
                     "INSERT INTO discover.skips (viewer_id, target_id) VALUES (?, ?) "
                             + "ON CONFLICT (viewer_id, target_id) DO UPDATE SET skipped_at = now()")) {

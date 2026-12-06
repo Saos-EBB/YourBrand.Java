@@ -10,7 +10,7 @@ import java.util.List;
  */
 final class Interests {
 
-    private static final List<String> SLUGS = List.of(
+    static final List<String> SLUGS = List.of(
             "music", "movies", "series", "books", "travel", "hiking", "cycling", "running", "swimming",
             "fitness", "yoga", "football", "tennis", "climbing", "skiing", "dancing", "cooking", "baking",
             "wine", "coffee", "photography", "painting", "theatre", "concerts", "festivals", "gaming",

@@ -438,6 +438,7 @@ class DiscoverTest extends PostgresTest {
         // Karte weg (nicht mehr veröffentlicht): ebenfalls raus
         UUID erin = card("erin", 30);
         near(alice, erin, 10);
+        discover.discovery().save(alice, Preferences.DEFAULTS);   // die leere Liste wurde 10 s gemerkt
         assertEquals(List.of(erin), discover.discovery().next(alice, 10).stream().map(Candidate::userId).toList());
         exec("DELETE FROM profile.cards WHERE user_id = ?", erin);
         assertEquals(List.of(), discover.discovery().next(alice, 10));
@@ -580,5 +581,74 @@ class DiscoverTest extends PostgresTest {
     void candidateCarriesNoUnknownSlugs() {
         assertEquals(List.of("music", "cars"), Interests.slugs(new int[] {1, 0, 40, 41}));
         assertNotNull(Interests.slugs(new int[0]));
+    }
+
+    @Test
+    void skipOnBlockedTargetIsNotFoundAndWritesNothing() throws Exception {
+        start(null);
+        block(alice, bob);          // alice hat bob blockiert
+        block(carol, alice);        // carol hat alice blockiert
+        for (UUID t : List.of(bob, carol)) {
+            HttpResponse<String> r = post(alice, "/discover/skip/" + t, true);
+            assertEquals(404, r.statusCode());
+            assertEquals("discover.not_found", JSON.readTree(r.body()).get("code").asText());
+        }
+        HttpResponse<String> unknown = post(alice, "/discover/skip/" + UUID.randomUUID(), true);
+        assertEquals(404, unknown.statusCode());
+        assertEquals(0, count("SELECT count(*) FROM discover.skips"));
+        assertEquals(200, post(alice, "/discover/skip/" + dave, true).statusCode());
+    }
+
+    @Test
+    void viewerWithoutCardCannotLikeSkipOrList() throws Exception {
+        start(null);
+        UUID ghost = UUID.randomUUID();
+        exec("INSERT INTO auth.users (id, handle, role) VALUES (?, 'ghost', 'user')", ghost);
+        near(ghost, bob, 10);
+        for (String path : List.of("/discover/like/" + bob, "/discover/skip/" + bob)) {
+            HttpResponse<String> r = post(ghost, path, true);
+            assertEquals(409, r.statusCode());
+            assertEquals("discover.no_profile", JSON.readTree(r.body()).get("code").asText());
+        }
+        assertEquals(0, count("SELECT count(*) FROM discover.skips"));
+        assertEquals(0, count("SELECT count(*) FROM connections.links"));
+        assertEquals(List.of(), discover.discovery().next(ghost, 5));
+        // Karte verschwindet nach dem Caching: die Neuprüfung liefert nichts mehr
+        near(alice, bob, 10);
+        assertEquals(1, discover.discovery().next(alice, 5).size());
+        exec("DELETE FROM profile.cards WHERE user_id = ?", alice);
+        assertEquals(List.of(), discover.discovery().next(alice, 5));
+    }
+
+    @Test
+    void emptyListsAreCachedBrieflyAndFullyInvalidatedListsReRank() throws Exception {
+        start(null);
+        assertEquals(List.of(), discover.discovery().next(alice, 5));
+        near(alice, bob, 10);
+        assertEquals(List.of(), discover.discovery().next(alice, 5));      // leer wird 10 s gemerkt
+        discover.discovery().save(alice, Preferences.DEFAULTS);            // Präferenzen verwerfen das Merken
+        assertEquals(List.of(bob), discover.discovery().next(alice, 5).stream().map(Candidate::userId).toList());
+        // gecachte Liste wird komplett ungültig, ein neuer Kandidat ist inzwischen da: ein frisches Ranking im selben Aufruf
+        block(alice, bob);
+        near(alice, carol, 20);
+        assertEquals(List.of(carol), discover.discovery().next(alice, 5).stream().map(Candidate::userId).toList());
+    }
+
+    @Test
+    void interestSlugsMatchProfileSeed() throws Exception {
+        java.nio.file.Path sql = java.nio.file.Path.of("..", "mod-profile", "src", "main", "resources", "db", "profile", "001.sql");
+        if (!java.nio.file.Files.exists(sql)) {
+            sql = java.nio.file.Path.of("mod-profile", "src", "main", "resources", "db", "profile", "001.sql");
+        }
+        String text = java.nio.file.Files.readString(sql);
+        int from = text.indexOf("INSERT INTO interests (slug) VALUES");
+        assertTrue(from >= 0, "Seed in profile/001.sql nicht gefunden");
+        String stmt = text.substring(from, text.indexOf(';', from));
+        List<String> seed = new ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("'([a-z_]+)'").matcher(stmt);
+        while (m.find()) {
+            seed.add(m.group(1));
+        }
+        assertEquals(seed, Interests.SLUGS);
     }
 }
