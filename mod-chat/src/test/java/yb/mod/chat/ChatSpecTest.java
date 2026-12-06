@@ -614,7 +614,9 @@ class ChatSpecTest extends PostgresTest {
         for (String bad : List.of("{\"nope\": 1}", "{\"maxLength\": 0}", "{\"ratePerMinute\": 0}", "{\"maxLength\": \"x\"}")) {
             sockets.forEach(Ws::close);
             sockets.clear();
-            kernel.stop();
+            if (kernel != null) {   // nach dem ersten Durchlauf läuft kein Kernel mehr
+                kernel.stop();
+            }
             kernel = null;
             assertThrows(Exception.class, () -> startKernel(bad), bad);
             kernel = null;
@@ -866,7 +868,8 @@ class ChatSpecTest extends PostgresTest {
         UUID m1 = insertMessage(a, b, "klartext-eins");
         UUID m2 = insertMessage(b, a, "klartext-zwei");
         update("UPDATE chat.messages SET body_enc = (SELECT body_enc FROM chat.messages WHERE id = ?) WHERE id = ?", m1, m2);
-        HttpResponse<String> r = history(a, b);
+        // als b lesen: m1 ist dann fremd (kein Bearbeiten-Formular mit vorbelegtem Text), m2 unlesbar
+        HttpResponse<String> r = history(b, a);
         assertEquals(200, r.statusCode());
         assertEquals(1, r.body().split("klartext-eins", -1).length - 1, "Klartext von m1 nur an seiner eigenen Stelle");
         assertFalse(segment(r.body(), m2).contains("klartext-eins"));
@@ -1270,7 +1273,8 @@ class ChatSpecTest extends PostgresTest {
         UUID mb = lastMessage(a, b);
         UUID ma = messageIds(a, b).get(0);
         update("INSERT INTO chat.hidden (user_id, message_id) VALUES (?, ?)", a, mb);
-        update("INSERT INTO chat.hidden (user_id, message_id) VALUES (?, ?)", b, ma);
+        // b blendet seine eigene Nachricht aus (nicht die von a), damit b danach "Nachricht gelöscht" sieht
+        update("INSERT INTO chat.hidden (user_id, message_id) VALUES (?, ?)", b, mb);
         update("INSERT INTO chat.settings (user_id) VALUES (?)", a);
         update("INSERT INTO chat.settings (user_id) VALUES (?)", b);
         GdprService g = probe.ctx.get().port(GdprService.class);
@@ -1285,8 +1289,9 @@ class ChatSpecTest extends PostgresTest {
             assertEquals(1, count("SELECT count(*) FROM chat.hidden WHERE user_id = ?", b), "fremde hidden bleibt");
             assertEquals(1, count("SELECT count(*) FROM chat.settings WHERE user_id = ?", b));
         }
-        String html = history(b, a).body();
-        assertTrue(html.contains("Nachricht gelöscht"));
+        HttpResponse<String> hr = history(b, a);
+        String html = hr.body();
+        assertTrue(html.contains("Nachricht gelöscht"), hr.statusCode() + " " + html);
         assertFalse(html.contains("a-text"));
     }
 
