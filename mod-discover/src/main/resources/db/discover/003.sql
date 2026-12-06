@@ -66,3 +66,6 @@ BEGIN
     END LOOP;
 END
 $$;
+
+REVOKE EXECUTE ON FUNCTION rank(uuid, integer, integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION rank(uuid, integer, integer, integer) TO discover;

@@ -68,7 +68,7 @@ final class DiscoverPages {
         String raw = c.queryParam("match");
         if (raw != null && UUID_FORM.matcher(raw).matches()) {
             UUID other = UUID.fromString(raw);
-            if (discovery.isMatch(me, other)) {
+            if (discovery.consumeMatch(me, other)) {
                 matchId = other.toString();
             }
         }
@@ -152,13 +152,15 @@ final class DiscoverPages {
     }
 
     private void prefsSave(Context c) {
-        List<String> wants = new ArrayList<>();
+        UUID me = me(c);
+        discovery.countAction(me);
+        List<String> wants = new ArrayList<>();   // Doppelte bleiben: Preferences.valid() lehnt sie mit 400 ab (Spec-Test)
         for (String w : c.formParams("wants")) {
             if (!w.isBlank()) {
                 wants.add(w.strip());
             }
         }
-        discovery.save(me(c), new Preferences(prefInt(c.formParam("radius_km")), prefInt(c.formParam("age_min")),
+        discovery.save(me, new Preferences(prefInt(c.formParam("radius_km")), prefInt(c.formParam("age_min")),
                 prefInt(c.formParam("age_max")), List.copyOf(wants)));
         c.status(303).header("Location", "/discover/preferences");
     }

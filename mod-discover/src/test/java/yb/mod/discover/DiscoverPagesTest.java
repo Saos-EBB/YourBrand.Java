@@ -276,4 +276,31 @@ class DiscoverPagesTest extends PostgresTest {
         assertFalse(Files.readString(js).contains("innerHTML"));
         assertEquals(200, get(null, "/static/discover/deck.js", false).statusCode());
     }
+
+    @Test
+    void matchMarkerIsConsumedOnce() throws Exception {
+        near(alice, bob, 10);
+        near(bob, alice, 10);
+        post(bob, "/discover/like/" + alice, "", true);
+        post(alice, "/discover/like/" + bob, "", true);
+        assertTrue(get(alice, "/discover?match=" + bob, false).body().contains("data-match"));
+        assertFalse(get(alice, "/discover?match=" + bob, false).body().contains("data-match"));
+        // der andere Beteiligte hat keinen Marker (er hat nicht zuletzt geliked)
+        assertFalse(get(bob, "/discover?match=" + alice, false).body().contains("data-match"));
+    }
+
+    @Test
+    void rankIsExecutableOnlyByDiscover() throws Exception {
+        String sig = "discover.rank(uuid, integer, integer, integer)";
+        assertEquals("f", one("SELECT has_function_privilege('public', '" + sig + "', 'EXECUTE')"));
+        assertEquals("f", one("SELECT has_function_privilege('profile', '" + sig + "', 'EXECUTE')"));
+        assertEquals("t", one("SELECT has_function_privilege('discover', '" + sig + "', 'EXECUTE')"));
+    }
+
+    private static String one(String sql) throws Exception {
+        try (Connection c = superuser(); PreparedStatement p = c.prepareStatement(sql); ResultSet rs = p.executeQuery()) {
+            rs.next();
+            return rs.getString(1);
+        }
+    }
 }

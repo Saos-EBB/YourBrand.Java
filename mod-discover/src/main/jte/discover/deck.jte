@@ -8,11 +8,11 @@
 @if(model.state().equals("no_profile"))
 <p data-no-profile>${page.t("discover.no_profile_hint")} <a href="/profile/edit">${page.t("discover.no_profile_link")}</a></p>
 @elseif(model.state().equals("empty"))
-<p data-empty>${page.t("discover.empty")} <a href="/discover/preferences">${page.t("discover.empty_link")}</a></p>
+<p data-empty>${page.t("discover.empty")} <a href="/discover/preferences">${page.t("discover.empty_link")}</a> ${page.t("discover.empty_hint")} <a href="/profile/edit">${page.t("discover.no_profile_link")}</a></p>
 @else
 <article class="discover-card" data-card="${model.card().userId()}">
 @if(model.card().photoId() != null)
-<img src="/media/${model.card().photoId()}" alt="${model.card().name()}" data-media="${model.card().photoId()}">
+<img src="/media/${model.card().photoId()}" alt="${model.card().name()}" draggable="false" data-media="${model.card().photoId()}">
 @endif
 <h1><span data-name>${model.card().name()}</span>, <span data-age>${model.card().age()}</span></h1>
 <p data-distance>${page.t("discover.distance", model.card().distanceKm())}</p>

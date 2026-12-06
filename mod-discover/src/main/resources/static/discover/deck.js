@@ -6,6 +6,7 @@
 
   const reload = async (url) => {
     const res = await fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'text/html', 'X-Requested-With': 'fetch' } });
+    if (!res.ok) throw new Error('reload ' + res.status);
     const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
     const fresh = doc.querySelector('[data-deck]');
     if (!fresh) throw new Error('no deck');
@@ -54,7 +55,7 @@
 
   document.addEventListener('keydown', (ev) => {
     if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    if (ev.target instanceof Element && ev.target.closest('input, textarea, select')) return;
+    if (ev.target instanceof Element && ev.target.closest('button, a, input, textarea, select')) return;
     if (ev.key === 'ArrowRight') press('like');
     else if (ev.key === 'ArrowLeft') press('skip');
   });

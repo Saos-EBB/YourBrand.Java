@@ -49,8 +49,7 @@ public final class DiscoverModule implements Module {
     @Override
     public Set<String> dbUses() {
         return Set.of("profile.nearby(uuid, integer)", "profile.interests_of(uuid)", "profile.card",
-                "connections.request(uuid, uuid)", "connections.related_ids(uuid)",
-                "connections.is_accepted(uuid, uuid)", "security.is_blocked(uuid, uuid)");
+                "connections.request(uuid, uuid)", "connections.related_ids(uuid)", "security.is_blocked(uuid, uuid)");
     }
 
     @Override
@@ -70,7 +69,7 @@ public final class DiscoverModule implements Module {
             UUID me = Http.requirePrincipal(c).userId();
             String result = d.like(me, target(c));
             // Gegenseitiges Like: ohne JS zeigt /discover?match=<id> den Treffer (die Seite prüft ihn erneut).
-            answer(c, result, "accepted".equals(result) ? "/discover?match=" + target(c) : "/discover");
+            answer(c, result, "accepted".equals(result) ? "/discover?match=" + target(c).toString() : "/discover");
         });
         ctx.route(HandlerType.POST, "/discover/skip/{userId}", RouteClass.NORMAL, Access.USER, c -> {
             UUID me = Http.requirePrincipal(c).userId();

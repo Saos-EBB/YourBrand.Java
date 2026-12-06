@@ -47,6 +47,10 @@ final class Discovery {
     private final Cache<UUID, AtomicInteger> actions = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofHours(1)).maximumSize(100_000).build();
 
+    /** Treffer-Marker (me > other) nach einem Like mit Ergebnis accepted, 10 min. */
+    private final Cache<String, Boolean> matches = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofMinutes(10)).maximumSize(100_000).build();
+
     Discovery(ModuleDb db, DiscoverConfig cfg, boolean security) {
         this.db = db;
         this.cfg = cfg;
@@ -191,20 +195,17 @@ final class Discovery {
         return db.tx(viewer, c -> hasCard(c, viewer));
     }
 
-    /** Wahr nur, wenn {@code me} und {@code other} wirklich verbunden sind (Port is_accepted), nie bei offener Anfrage. */
-    boolean isMatch(UUID me, UUID other) {
-        if (me.equals(other)) {
-            return false;
-        }
-        return db.tx(me, c -> {
-            try (PreparedStatement p = c.prepareStatement("SELECT connections.is_accepted(?, ?)")) {
-                p.setObject(1, me);
-                p.setObject(2, other);
-                try (ResultSet rs = p.executeQuery()) {
-                    return rs.next() && rs.getBoolean(1);
-                }
-            }
-        });
+    /**
+     * Einmaliger Treffer-Hinweis: nur wenn {@code like} für genau dieses Paar {@code accepted} lieferte (10 min), und er
+     * wird beim ersten Abfragen verbraucht. Eine gefälschte oder fremde Id findet nichts. Pro JVM (Caffeine).
+     */
+    boolean consumeMatch(UUID me, UUID other) {
+        return matches.asMap().remove(me + ">" + other) != null;
+    }
+
+    /** Zählt eine Aktion ins Stundenlimit (auch für das Speichern der Präferenzen). */
+    void countAction(UUID user) {
+        limit(user);
     }
 
     // ---- Präferenzen ----
@@ -331,6 +332,9 @@ final class Discovery {
             throw new ApiError(404, "discover.not_found");   // blocked
         }
         forget(me, target);
+        if ("accepted".equals(result)) {
+            matches.put(me + ">" + target, Boolean.TRUE);
+        }
         return result;
     }
 
