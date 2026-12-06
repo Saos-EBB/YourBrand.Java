@@ -515,8 +515,9 @@ class MediaCleanupSpecTest extends PostgresTest {
         journal(kB, "1 hour");
         exec("INSERT INTO media.chat_daily (owner_id, day, n) VALUES ('" + b + "', (now() AT TIME ZONE 'UTC')::date, 1)");
 
+        // Betrachter ist b (eingeloggt): freigegebene Profil-Dateien sieht jeder eingeloggte User
         URI profileUri = URI.create("http://127.0.0.1:" + kernel.port() + "/media/" + profile);
-        assertEquals(200, http.send(HttpRequest.newBuilder(profileUri).GET().build(),
+        assertEquals(200, http.send(HttpRequest.newBuilder(profileUri).header("X-Test-User", b.toString()).GET().build(),
                 HttpResponse.BodyHandlers.ofByteArray()).statusCode());
 
         GdprService gdpr = probe.ctx.get().port(GdprService.class);
@@ -533,7 +534,7 @@ class MediaCleanupSpecTest extends PostgresTest {
         assertFalse(journaled(kPending));
         assertFalse(journaled(kChat));
         assertEquals(0, count("chat_daily", "owner_id = '" + a + "'"));
-        assertEquals(404, http.send(HttpRequest.newBuilder(profileUri).GET().build(),
+        assertEquals(404, http.send(HttpRequest.newBuilder(profileUri).header("X-Test-User", b.toString()).GET().build(),
                 HttpResponse.BodyHandlers.ofByteArray()).statusCode());
 
         // Fremde Daten unberührt
