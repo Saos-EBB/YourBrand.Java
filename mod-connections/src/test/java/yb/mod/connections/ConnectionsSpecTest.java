@@ -167,12 +167,13 @@ class ConnectionsSpecTest extends PostgresTest {
         }
     }
 
+    // Postgres ordnet uuid byteweise (= Hex-Text), Javas UUID.compareTo vorzeichenbehaftet
     private static UUID lo(UUID x, UUID y) {
-        return x.compareTo(y) < 0 ? x : y;
+        return x.toString().compareTo(y.toString()) < 0 ? x : y;
     }
 
     private static UUID hi(UUID x, UUID y) {
-        return x.compareTo(y) < 0 ? y : x;
+        return x.toString().compareTo(y.toString()) < 0 ? y : x;
     }
 
     private int rows(UUID x, UUID y) throws Exception {
@@ -705,13 +706,14 @@ class ConnectionsSpecTest extends PostgresTest {
 
     // ---- Block-Event ----
 
+    // later() plant den Job <auslösendes Modul>.event, hier also probe.event
     private void awaitNoEventJobs() throws Exception {
         long end = System.nanoTime() + 20_000_000_000L;
         while (System.nanoTime() < end
-                && count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'connections.event'") > 0) {
+                && count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'probe.event'") > 0) {
             Thread.sleep(100);
         }
-        assertEquals(0, count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'connections.event'"));
+        assertEquals(0, count("SELECT count(*) FROM kernel.scheduled_tasks WHERE task_name = 'probe.event'"));
     }
 
     private void emitBlocked(UUID blocker, UUID blocked) {
