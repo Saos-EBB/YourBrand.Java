@@ -755,4 +755,146 @@ class MediaUploadTest extends PostgresTest {
     void missingStorageIsAStartError() {
         assertThrows(ModuleException.class, () -> start(null, null));
     }
+
+    // ---- share (Chat-Dateien für die Gegenseite) ----
+
+    /** Ruft den Port als {@code owner} auf (Superuser, {@code app.user_id} gesetzt: der Port prüft den User der tx). */
+    private boolean share(UUID owner, String file, UUID viewer) throws Exception {
+        try (Connection c = superuser()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement p = c.prepareStatement("SELECT set_config('app.user_id', ?, true)")) {
+                p.setString(1, owner == null ? "" : owner.toString());
+                p.execute();
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT media.share(?, ?)")) {
+                p.setObject(1, UUID.fromString(file));
+                p.setObject(2, viewer);
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    boolean r = rs.getBoolean(1);
+                    c.commit();
+                    return r;
+                }
+            }
+        }
+    }
+
+    @Test
+    void sharePortOnlyForOwnApprovedLiveChatFile() throws Exception {
+        start(null);
+        UUID carol = user("carol", "user");
+        String chat = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        assertFalse(share(alice, chat, bob), "noch pending");
+        exec("UPDATE media.files SET status = 'approved' WHERE id = '" + chat + "'");
+        assertFalse(share(bob, chat, carol), "nicht der Besitzer");
+        assertFalse(share(null, chat, bob), "kein User in der tx");
+        assertFalse(share(alice, chat, alice), "an sich selbst");
+        assertFalse(share(alice, chat, null), "ohne Betrachter");
+        assertFalse(share(alice, chat, UUID.randomUUID()), "unbekannter Betrachter");
+        assertFalse(share(alice, UUID.randomUUID().toString(), bob), "unbekannte Datei");
+        assertEquals("0", one("SELECT count(*) FROM media.shares"));
+        assertTrue(share(alice, chat, bob));
+        assertTrue(share(alice, chat, bob), "idempotent");
+        assertEquals("1", one("SELECT count(*) FROM media.shares"));
+
+        String profile = uploadOk(alice, "?kind=photo&purpose=profile", jpeg(500));
+        exec("UPDATE media.files SET status = 'approved' WHERE id = '" + profile + "'");
+        assertFalse(share(alice, profile, bob), "Profil-Dateien sind schon offen");
+        String old = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        exec("UPDATE media.files SET status = 'approved', expires_at = now() - interval '1 minute' WHERE id = '" + old + "'");
+        assertFalse(share(alice, old, bob), "abgelaufen");
+        assertEquals("1", one("SELECT count(*) FROM media.shares"));
+        // Der Port ist für die Rolle media (und PUBLIC) nicht ausführbar: nur Module mit dbUses bekommen ihn.
+        try (Connection c = module("media"); Statement s = c.createStatement()) {
+            assertEquals("42501", assertThrows(java.sql.SQLException.class,
+                    () -> s.executeQuery("SELECT media.share(gen_random_uuid(), gen_random_uuid())")).getSQLState());
+        }
+    }
+
+    @Test
+    void sharedViewerSeesApprovedChatFileUntilItExpires() throws Exception {
+        start(null);
+        UUID carol = user("carol", "user");
+        byte[] data = jpeg(700);
+        String chat = uploadOk(alice, "?kind=photo&purpose=chat", data);
+        exec("UPDATE media.files SET status = 'approved' WHERE id = '" + chat + "'");
+        assertEquals(404, get(bob, chat, null).statusCode());
+        assertTrue(share(alice, chat, bob));
+        HttpResponse<byte[]> r = get(bob, chat, null);
+        assertEquals(200, r.statusCode());
+        assertEquals("private, no-store", r.headers().firstValue("Cache-Control").orElse(null));
+        assertEquals(206, get(bob, chat, "bytes=0-9").statusCode());
+        assertEquals(404, get(carol, chat, null).statusCode(), "ohne Share weiter 404");
+        assertEquals(200, get(alice, chat, null).statusCode());
+        // Share gilt nur für freigegebene Dateien: abgelehnt oder zurück auf pending ist wieder 404.
+        exec("UPDATE media.files SET status = 'rejected' WHERE id = '" + chat + "'");
+        assertEquals(404, get(bob, chat, null).statusCode());
+        exec("UPDATE media.files SET status = 'approved', expires_at = now() - interval '1 minute' WHERE id = '" + chat + "'");
+        assertEquals(404, get(bob, chat, null).statusCode(), "abgelaufen: für Betrachter 404");
+        assertEquals(410, get(alice, chat, null).statusCode(), "für den Besitzer 410");
+        // Ohne Ablauf wieder sichtbar, und Löschen der Datei nimmt den Share mit (Cascade).
+        exec("UPDATE media.files SET expires_at = NULL WHERE id = '" + chat + "'");
+        assertEquals(200, get(bob, chat, null).statusCode());
+        assertEquals(204, delete(alice, chat).statusCode());
+        assertEquals("0", one("SELECT count(*) FROM media.shares"));
+        assertEquals(404, get(bob, chat, null).statusCode());
+    }
+
+    @Test
+    void gdprDeleteRemovesSharesAsViewer() throws Exception {
+        start(null);
+        String chat = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        exec("UPDATE media.files SET status = 'approved' WHERE id = '" + chat + "'");
+        assertTrue(share(alice, chat, bob));
+        MediaGdpr hook = new MediaGdpr(new LocalDiskStorage(storageDir.resolve("dev"), "media"));
+        try (Connection c = module("media")) {
+            c.setAutoCommit(false);
+            hook.delete(bob, new yb.kernel.gdpr.DeleteOptions(true), c);
+            hook.delete(bob, new yb.kernel.gdpr.DeleteOptions(true), c);
+            c.commit();
+        }
+        assertEquals("0", one("SELECT count(*) FROM media.shares"));
+        assertEquals("1", one("SELECT count(*) FROM media.files"), "Datei des Besitzers bleibt");
+    }
+
+    private boolean unshare(UUID owner, String file, UUID viewer) throws Exception {
+        try (Connection c = superuser()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement p = c.prepareStatement("SELECT set_config('app.user_id', ?, true)")) {
+                p.setString(1, owner == null ? "" : owner.toString());
+                p.execute();
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT media.unshare(?, ?)")) {
+                p.setObject(1, UUID.fromString(file));
+                p.setObject(2, viewer);
+                try (ResultSet rs = p.executeQuery()) {
+                    rs.next();
+                    boolean r = rs.getBoolean(1);
+                    c.commit();
+                    return r;
+                }
+            }
+        }
+    }
+
+    @Test
+    void unshareOnlyByOwnerAndShareExpiryIsChecked() throws Exception {
+        start(null);
+        String chat = uploadOk(alice, "?kind=photo&purpose=chat", jpeg(500));
+        exec("UPDATE media.files SET status = 'approved' WHERE id = '" + chat + "'");
+        assertTrue(share(alice, chat, bob));
+        assertNotNull(one("SELECT expires_at::text FROM media.shares"), "Share erbt den Ablauf der Datei");
+        assertEquals(200, get(bob, chat, null).statusCode());
+        assertFalse(unshare(bob, chat, bob), "nicht der Besitzer");
+        assertFalse(unshare(null, chat, bob), "kein User in der tx");
+        assertEquals(200, get(bob, chat, null).statusCode());
+        assertTrue(unshare(alice, chat, bob));
+        assertFalse(unshare(alice, chat, bob), "zweites Mal nichts");
+        assertEquals(404, get(bob, chat, null).statusCode());
+        assertTrue(share(alice, chat, bob));
+        exec("UPDATE media.shares SET expires_at = now() - interval '1 minute'");
+        assertEquals(404, get(bob, chat, null).statusCode(), "Share abgelaufen");
+        assertTrue(share(alice, chat, bob), "erneutes Freigeben setzt den Ablauf neu");
+        assertEquals(200, get(bob, chat, null).statusCode());
+    }
 }

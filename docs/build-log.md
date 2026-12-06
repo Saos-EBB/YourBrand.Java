@@ -6,6 +6,14 @@
 **Nicht gebaut:** Super-Likes, Boosts, Score-Modelle (nicht verlangt). Filter nach `wants` weiter offen.
 **Offen:** Ohne Standort ist "leer" vom Fall "kein Standort" nicht zu unterscheiden (kein Port liefert das). Der Grid-Interessenfilter nutzt alle Interessen des Kandidaten (`rank` liefert sie seit `003.sql`).
 
+## 2026-12-06 — fix(chat): review fixes
+**Was:** `media.unshare` und `shares.expires_at` (Serving prüft ihn), Unshare bei "für alle löschen" und nach `UserBlocked`, `chat.mark_read` statt UPDATE-Recht auf `conversations`, Trigger für `media_id` (nur NULL), `editMinutes` (403 `chat.edit_expired`), Startfehler ohne `ContentFilter`, Bidi- und Zero-Width-Zeichen entfernt, `origin/main` gemergt. Tests: `ChatTest` 30, `ChatSpecTest` 45, `MediaUploadTest` 36.
+
+## 2026-12-06 — feat(chat): conversations and encrypted messages
+**Was:** Neues Modul `mod-chat` (`001.sql`: `conversations`, `messages`, `hidden`, `settings` mit RLS und knappen Spaltenrechten). Senden, Verlauf mit Keyset-Pagination (50), Bearbeiten, Löschen für mich und für alle, Übersicht mit Ungelesen-Zähler, WebSocket `chat.message.new|edited|deleted`, DSGVO-Hook, Wortfilter (BLOCK 422, FLAG legt `filter_hit` ohne Text an), Rate-Limit, Texte de/en. Nachrichten-Ids als uuidv7 aus Java (`Uuid7`), Text AES-GCM mit AAD `chat.messages.body_enc:<id>`. media: `005.sql` (`media.shares`, Port `media.share`), `GET /media/{id}` für Share-Betrachter, DSGVO löscht Shares als Betrachter. `chat` ist in `tenants/dev` aktiv.
+**Tests:** `ChatTest` (24) mit Attrappen `StubAuth`, `StubConnections`, `StubProfile`, `StubMedia`, `StubSecurity`; `MediaUploadTest` um 3 Fälle für `share` und die Auslieferung erweitert.
+**Nicht gebaut:** Gelesen-Marken, Tippen, Online (PR B), Client-JS und Upload-Button (PR C), (Entzug des Shares: im Review-Fix nachgeholt).
+
 ## 2026-12-06 — feat(discover): preferences, skips, ranking
 **Was:** Neues Modul `mod-discover`: `preferences` und `skips` mit RLS (`FORCE`), `discover.rank` (INVOKER, Ausschlüsse, Score aus Interessen und gestufter Entfernung), `Discovery` (Caffeine-Cache pro Viewer, Neuprüfung beim Abholen in einer Abfrage, Präferenzen prüfen und speichern), Routen `POST /discover/like|skip/{userId}`, Rate-Limit, Job `discover.skip_cleanup`, DSGVO-Hook. In connections: Port `related_ids` (`003.sql`).
 **Tests:** 23 in `DiscoverTest`, 45 in `DiscoverSpecTest` (Ranking, RLS, IDOR, Block-Orakel, Cache, DSGVO).
