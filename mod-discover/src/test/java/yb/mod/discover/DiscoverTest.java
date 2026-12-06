@@ -18,6 +18,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.time.Duration;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -337,6 +343,53 @@ class DiscoverTest extends PostgresTest {
         assertEquals("accepted", status());
         r = post(bob, "/discover/like/" + alice, true);
         assertEquals("accepted", JSON.readTree(r.body()).get("result").asText());
+    }
+
+    private static final class Frames implements WebSocket.Listener {
+        final BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        private final StringBuilder part = new StringBuilder();
+
+        @Override
+        public void onOpen(WebSocket ws) {
+            ws.request(1);
+        }
+
+        @Override
+        public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+            part.append(data);
+            if (last) {
+                frames.add(part.toString());
+                part.setLength(0);
+            }
+            ws.request(1);
+            return null;
+        }
+    }
+
+    private Frames connectWs(UUID user) {
+        Frames f = new Frames();
+        http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5))
+                .header("Origin", ORIGIN).header("X-Test-User", user.toString())
+                .buildAsync(URI.create("ws://localhost:" + kernel.port() + "/ws"), f).join();
+        return f;
+    }
+
+    @Test
+    void matchIsPushedOnlyWhenAccepted() throws Exception {
+        start(null);
+        Frames a = connectWs(alice);
+        Frames b = connectWs(bob);
+        assertEquals("pending", JSON.readTree(post(alice, "/discover/like/" + bob, true).body()).get("result").asText());
+        assertEquals(null, a.frames.poll(500, TimeUnit.MILLISECONDS));
+        assertEquals(null, b.frames.poll(500, TimeUnit.MILLISECONDS));
+        assertEquals("accepted", JSON.readTree(post(bob, "/discover/like/" + alice, true).body()).get("result").asText());
+        for (var entry : Map.of(a, bob, b, alice).entrySet()) {
+            String frame = entry.getKey().frames.poll(5, TimeUnit.SECONDS);
+            assertNotNull(frame);
+            JsonNode n = JSON.readTree(frame);
+            assertEquals("discover.match", n.get("type").asText());
+            assertEquals(entry.getValue().toString(), n.path("data").get("with").asText());
+        }
     }
 
     private String status() throws Exception {

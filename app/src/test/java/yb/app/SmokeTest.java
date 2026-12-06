@@ -222,16 +222,16 @@ class SmokeTest extends PostgresTest {
         profile(a, "Alice", "1995-04-12", 48.2082, 16.3738);
         profile(b, "Bob", "1993-09-30", 48.2100, 16.3700);
 
-        // 3. A liked B (discover), B nimmt an, Match per WS
+        // 3. A und B liken sich über discover, Match per WS. discover sendet discover.match;
+        // connections.match schicken nur die Routen von connections (hier nicht benutzt).
         Frames wsA = a.ws();
         Frames wsB = b.ws();
         JsonNode r = JSON.readTree(a.post("/discover/like/" + idb, Map.of()).body());
         assertEquals("pending", r.path("result").asText());
-        // discover.like schickt kein WS-Event (nur die Routen von connections tun das): B nimmt per connections an.
-        HttpResponse<byte[]> accepted = b.post("/connections/" + ida + "/accept", Map.of());
-        assertTrue(accepted.statusCode() < 400, new String(accepted.body(), StandardCharsets.UTF_8));
-        assertEquals(idb.toString(), wsA.await("connections.match").path("with").asText());
-        assertEquals(ida.toString(), wsB.await("connections.match").path("with").asText());
+        r = JSON.readTree(b.post("/discover/like/" + ida, Map.of()).body());
+        assertEquals("accepted", r.path("result").asText());
+        assertEquals(idb.toString(), wsA.await("discover.match").path("with").asText());
+        assertEquals(ida.toString(), wsB.await("discover.match").path("with").asText());
 
         // 4. Chat: WS beim Empfänger, Klartext nicht in der DB
         String text = "Hallo Bob, geheimer-klartext-4711";
