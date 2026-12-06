@@ -1,5 +1,8 @@
 # Entscheidungen
 
+## 2026-12-06 — Repo öffentlich, alle Rechte vorbehalten
+**Öffentlich lesbar, keine Lizenz.** Das Repo ist öffentlich (Portfolio, außerdem kostenlose GitHub-Actions-Minuten), `LICENSE` behält alle Rechte vor: lesen ja, verwenden nein. Die Git-Historie enthielt vor dem Umstellen nur Platzhalter-Secrets (`.env.example`, `change-me`), echte Secrets stehen nur in `.env` (nie committet).
+
 ## 2026-12-06 — chat Review-Fixes
 **Freigaben sind widerrufbar und begrenzt.** `media.unshare` (nur der Besitzer, über den User der tx) nimmt `shares` zurück. "Für alle löschen" ruft es in derselben tx, außer eine andere nicht gelöschte Nachricht desselben Absenders in der Unterhaltung nutzt die Datei noch. `shares.expires_at` ist der Ablauf der Datei, ein Port-Argument für `chatRetentionDays` gab es nicht und braucht es nicht: Chat-Dateien laufen immer `chatRetentionDays` nach dem Upload ab, die Freigabe (später) also nie nach der Frist ab Freigabe. Gewählt wurde **beides**: Der Ablauf begrenzt entfernte Verbindungen ohne Handler, und `UserBlocked` (später, gegen `security.is_blocked` geprüft, unter dem Besitzer als `app.user_id`) entzieht bei einer Blockierung sofort in beide Richtungen. Eine gelöste Verbindung entzieht nichts (nur der Ablauf).
 
