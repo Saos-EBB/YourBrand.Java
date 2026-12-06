@@ -1,5 +1,10 @@
 # Build-Log
 
+## 2026-12-06 — feat(devseed): seed test users for dev
+**Was:** Neues Modul `mod-devseed` (nur Mandant dev, sonst Startfehler): Job `devseed.seed` legt `seed_01`… mit verifiziertem Konto, veröffentlichtem Profil (Alter 20 bis 45, Standort im Kreis, 3 bis 6 Interessen) und generiertem Foto an, `devseed.attach_photos` setzt das Foto nach der Freigabe. Seite `/devseed` (Owner): alle Seed-User liken mich, 3 Matches mit Nachricht. Neue Seed-Ports in `ports/yb.ports.devseed` (`SeedAccounts`, `SeedProfiles`, `SeedMedia`, `SeedChat`), von auth, profile, media und chat nur im Mandanten dev registriert. Dafür gekapselt: `Accounts.insertUser`, `MediaUploads.store`, `ChatRoutes.deliver` (Routen nutzen denselben Code). `tenants/dev` aktiviert `devseed`.
+**Tests:** `DevseedTest` 7, `AuthSeedTest` 3, `ProfileSeedTest` 2, `MediaSeedTest` 3, `ChatTest` +2.
+**Nicht gebaut:** kein Test mit allen echten Modulen (Handoff 19 PR B), kein DSGVO-Hook (devseed speichert nichts).
+
 ## 2026-12-06 — feat(discover): deck and grid pages
 **Was:** Seiten `GET /discover` (Deck mit Karte, leer, ohne Profil, Match-Hinweis), `GET /discover/grid` (Filter, höchstens 60 Kacheln), `GET/POST /discover/preferences`, Nav-Eintrag, `deck.js` (Wischen, Pfeiltasten, fetch), Texte de+en (auch `discover.interest.*`), Templates mit jte. Like antwortet ohne fetch bei `accepted` mit 303 auf `/discover?match=<id>`. Der Match-Hinweis kommt aus einem einmaligen Marker, nicht aus einem Port.
 **Tests:** 13 in `DiscoverPagesTest`, 36 in `DiscoverPagesSpecTest` (Test-Autor). `DiscoverTest` erwartet das neue `Location` beim Match. Review-Fixes: ACL von `rank` in `003.sql` (mit Test), Match-Marker in Caffeine statt `is_accepted`, Limit bei den Präferenzen (Dedupe von `wants` entfällt: der Spec-Test verlangt 400 bei Doppelten), `deck.js` (`res.ok`, Tasten), Hinweis auf `/profile/edit` im leeren Zustand.

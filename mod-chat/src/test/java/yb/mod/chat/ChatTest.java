@@ -104,6 +104,7 @@ class ChatTest extends PostgresTest {
     }
 
     Probe probe = new Probe();
+    String slug = "dev";
 
     private void start(String chatJson, boolean security) throws Exception {
         start(chatJson, security, new StubSecurity());
@@ -117,7 +118,7 @@ class ChatTest extends PostgresTest {
             names.add(1, "security");
         }
         mods.add(securityModule);   // der Kernel kennt uses()-Module immer, aktiv nur mit Eintrag in names
-        TenantConfig base = tenant("dev", names);
+        TenantConfig base = tenant(slug, names);
         Map<String, JsonNode> cfg = chatJson == null ? Map.of() : Map.of("chat", JSON.readTree(chatJson));
         TenantConfig t = new TenantConfig(base.slug(), base.name(), base.http(), base.db(), base.jobs(), base.ws(),
                 base.texts(), base.modules(), cfg);
@@ -133,6 +134,29 @@ class ChatTest extends PostgresTest {
 
     private void start() throws Exception {
         start("{\"ratePerMinute\": 1000}", true);
+    }
+
+    @Test
+    void seedPortIsOfferedOnlyInDevAndSendsThroughTheNormalPath() throws Exception {
+        start();
+        yb.ports.devseed.SeedChat seed = probe.ctx.optionalPort(yb.ports.devseed.SeedChat.class).orElseThrow();
+        seed.send(alice, bob, "Hallo vom Seed");
+        assertEquals(1, count("SELECT count(*) FROM chat.messages WHERE sender_id = ?", alice));
+        // verschlüsselt, nie Klartext in der Spalte
+        assertFalse(one("SELECT encode(body_enc, 'escape') FROM chat.messages").contains("Hallo vom Seed"));
+        // ohne angenommene Verbindung: Fehler der tx, keine Nachricht
+        assertThrows(yb.kernel.http.ApiError.class, () -> seed.send(alice, carol, "nein"));
+        assertEquals(1, count("SELECT count(*) FROM chat.messages"));
+        // der Filter gilt auch für den Seed
+        assertThrows(yb.kernel.http.ApiError.class, () -> seed.send(alice, bob, "verboten"));
+        assertEquals(1, count("SELECT count(*) FROM chat.messages"));
+    }
+
+    @Test
+    void seedPortIsNotOfferedOutsideDev() throws Exception {
+        slug = "acme";
+        start();
+        assertTrue(probe.ctx.optionalPort(yb.ports.devseed.SeedChat.class).isEmpty());
     }
 
     private UUID user(String handle) throws Exception {
