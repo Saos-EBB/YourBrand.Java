@@ -17,7 +17,7 @@ final class MediaServing {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(MediaServing.class);
 
     private record Row(UUID owner, String status, String purpose, String mime, long bytes, String key, boolean expired,
-                       boolean hasExpiry) {
+                       boolean hasExpiry, boolean shared) {
     }
 
     /** Ergebnis von {@link #parseRange}: kein Range-Header (oder einer, der ignoriert wird). */
@@ -39,22 +39,26 @@ final class MediaServing {
         Row row = ctx.db().tx(p.userId(), conn -> {
             try (PreparedStatement s = conn.prepareStatement(
                     "SELECT owner_id, status, purpose, mime, bytes, storage_key, (expires_at IS NOT NULL AND expires_at <= now()), "
-                            + "expires_at IS NOT NULL "
+                            + "expires_at IS NOT NULL, "
+                            + "(purpose = 'chat' AND status = 'approved' AND (expires_at IS NULL OR expires_at > now()) "
+                            + "AND EXISTS (SELECT 1 FROM media.shares s WHERE s.file_id = files.id AND s.viewer_id = ?)) "
                             + "FROM media.files WHERE id = ?")) {
-                s.setObject(1, id);
+                s.setObject(1, p.userId());
+                s.setObject(2, id);
                 try (ResultSet rs = s.executeQuery()) {
                     return rs.next()
                             ? new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
-                            rs.getLong(5), rs.getString(6), rs.getBoolean(7), rs.getBoolean(8))
+                            rs.getLong(5), rs.getString(6), rs.getBoolean(7), rs.getBoolean(8), rs.getBoolean(9))
                             : null;
                 }
             }
         });
-        // Freigegebene Profil-Dateien sieht jeder eingeloggte User. Alles andere (nicht freigegeben, und Chat-Dateien
-        // immer, bis chat per Port die Mitgliedschaft liefert) sieht nur der Besitzer oder ein Admin.
+        // Freigegebene Profil-Dateien sieht jeder eingeloggte User. Eine Chat-Datei sieht zusätzlich, wem der Besitzer
+        // sie über media.share freigegeben hat (nur freigegeben und nicht abgelaufen, sonst 404). Alles andere (nicht
+        // freigegeben, Chat-Dateien ohne Share) sieht nur der Besitzer oder ein Admin.
         // Sonst 404, nie 403: Existenz bleibt geheim.
         boolean open = "approved".equals(row == null ? null : row.status()) && "profile".equals(row.purpose());
-        if (row == null || (!open && !row.owner().equals(p.userId()) && !privileged(p))) {
+        if (row == null || (!open && !row.shared() && !row.owner().equals(p.userId()) && !privileged(p))) {
             throw new ApiError(404, "media.not_found");
         }
         if (row.key() == null) {

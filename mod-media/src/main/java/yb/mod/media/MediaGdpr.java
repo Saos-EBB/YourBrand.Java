@@ -71,6 +71,11 @@ final class MediaGdpr implements GdprHook {
             p.setObject(1, user);
             p.executeUpdate();
         }
+        // Freigaben der eigenen Dateien gehen per Cascade mit den Zeilen, hier die als Betrachter.
+        try (PreparedStatement p = c.prepareStatement("DELETE FROM media.shares WHERE viewer_id = ?")) {
+            p.setObject(1, user);
+            p.executeUpdate();
+        }
         List<String> keys = new ArrayList<>();
         try (PreparedStatement p = c.prepareStatement("DELETE FROM media.files WHERE owner_id = ? RETURNING storage_key")) {
             p.setObject(1, user);

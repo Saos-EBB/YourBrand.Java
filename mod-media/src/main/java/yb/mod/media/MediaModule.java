@@ -69,7 +69,7 @@ public final class MediaModule implements Module {
 
     @Override
     public Set<String> dbPorts() {
-        return Set.of("media.file_info(uuid)", "media.claim(uuid, uuid, text)");
+        return Set.of("media.file_info(uuid)", "media.claim(uuid, uuid, text)", "media.share(uuid, uuid)");
     }
 
     @Override
