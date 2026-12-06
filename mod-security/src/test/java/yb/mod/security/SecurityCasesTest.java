@@ -483,6 +483,11 @@ class SecurityCasesTest extends PostgresTest {
         ApiError past = assertThrows(ApiError.class,
                 () -> security.moderation().ban(bob, c, Instant.now().minusSeconds(60), owner, "x"));
         assertEquals("security.bad_request", past.code());
+        UUID other = newCase(alice, "spam");
+        ApiError mismatch = assertThrows(ApiError.class,
+                () -> security.moderation().ban(bob, other, Instant.now().plusSeconds(3600), owner, "x"));
+        assertEquals(400, mismatch.status());
+        assertEquals("security.case_mismatch", mismatch.code());
         assertEquals(0, count("SELECT count(*) FROM security.bans"));
         assertEquals(1, count("SELECT count(*) FROM auth.users WHERE id = ? AND banned_until IS NULL", bob));
         security.moderation().ban(bob, c, Instant.now().plusSeconds(3600), owner, "ok");

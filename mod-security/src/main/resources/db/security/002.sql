@@ -107,7 +107,7 @@ GRANT EXECUTE ON FUNCTION create_case(text, text, text, uuid, uuid, uuid, jsonb)
 
 -- Intern (nicht in dbPorts, läuft mit den Rechten des Aufrufers, also nur der Rolle security):
 -- Sperre. Owner sind geschützt (YB010), unbekannte oder gelöschte User ebenso (YB011), ohne Fall oder mit until in der
--- Vergangenheit gibt es YB013.
+-- Vergangenheit gibt es YB013, ein Fall gegen einen anderen User YB012.
 CREATE FUNCTION ban(p_user uuid, p_case uuid, p_until timestamptz, p_actor uuid, p_reason text) RETURNS void
     LANGUAGE plpgsql VOLATILE SET search_path = pg_catalog, security, pg_temp
 AS $$
@@ -126,6 +126,9 @@ BEGIN
     END IF;
     IF v_role = 'owner' THEN
         RAISE EXCEPTION 'ban: owner ist geschützt' USING ERRCODE = 'YB010';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM security.cases c WHERE c.id = p_case AND c.subject_id = p_user) THEN
+        RAISE EXCEPTION 'ban: Fall gehört nicht zu diesem User' USING ERRCODE = 'YB012';
     END IF;
     -- dauerhaft (until NULL) gewinnt immer, sonst die spätere Frist; eine kürzere Sperre ersetzt nie eine längere
     INSERT INTO security.bans (user_id, case_id, until) VALUES (p_user, p_case, p_until)
@@ -159,7 +162,7 @@ DECLARE
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended('security.user:' || p_user::text, 0));
     IF p_count < 1 OR p_days < 1 OR p_ban_days < 1 THEN
-        RAISE EXCEPTION 'add_strike: Config ungültig';
+        RAISE EXCEPTION 'add_strike: Config ungültig' USING ERRCODE = 'YB015';   -- Serverfehler, kein Client-Fehler
     END IF;
     v_role := auth.role_of(p_user);
     IF v_role IS NULL THEN
