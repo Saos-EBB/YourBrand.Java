@@ -26,8 +26,11 @@ final class MediaServing {
 
     private final ModuleContext ctx;
 
-    MediaServing(ModuleContext ctx) {
+    private final MediaJournal journal;
+
+    MediaServing(ModuleContext ctx, MediaJournal journal) {
         this.ctx = ctx;
+        this.journal = journal;
     }
 
     void serve(Context c) throws Exception {
@@ -107,7 +110,11 @@ final class MediaServing {
                 s.setObject(1, id);
                 s.setObject(2, p.userId());
                 try (ResultSet rs = s.executeQuery()) {
-                    return rs.next() ? rs.getString(1) : null;
+                    String k = rs.next() ? rs.getString(1) : null;
+                    if (k != null) {
+                        MediaJournal.addIn(conn, k);
+                    }
+                    return k;
                 }
             }
         });
@@ -115,9 +122,10 @@ final class MediaServing {
             throw new ApiError(404, "media.not_found");
         }
         // Erst die Zeile (Commit), dann die Datei: Scheitert das Löschen, ist das Budget frei und eine Waise bleibt
-        // in media/tmp, die das Aufräumen (PR C) entfernt. Umgekehrt gäbe es eine Zeile ohne Datei.
+        // in media/tmp, die media.cleanup entfernt. Umgekehrt gäbe es eine Zeile ohne Datei.
         try {
             ctx.storage().delete(key);
+            journal.remove(key);
         } catch (RuntimeException e) {
             LOG.warn("media: Datei {} nach dem Löschen der Zeile nicht entfernt ({})", id, e.getClass().getSimpleName());
         }

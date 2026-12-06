@@ -20,6 +20,8 @@ import java.util.UUID;
 /** DSGVO-Hook von media (Grundform): Export der Metadaten, Löschen aller eigenen Dateien. */
 final class MediaGdpr implements GdprHook {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(MediaGdpr.class);
+
     private final Storage storage;
 
     MediaGdpr(Storage storage) {
@@ -31,7 +33,7 @@ final class MediaGdpr implements GdprHook {
         ObjectNode out = JsonNodeFactory.instance.objectNode();
         ArrayNode files = out.putArray("files");
         try (PreparedStatement p = c.prepareStatement(
-                "SELECT id, kind, purpose, status, bytes, created_at FROM media.files WHERE owner_id = ? ORDER BY created_at, id")) {
+                "SELECT id, kind, purpose, status, mime, bytes, duration_ms, width, height, created_at, expires_at FROM media.files WHERE owner_id = ? ORDER BY created_at, id")) {
             p.setObject(1, user);
             try (ResultSet rs = p.executeQuery()) {
                 while (rs.next()) {
@@ -40,12 +42,27 @@ final class MediaGdpr implements GdprHook {
                     f.put("kind", rs.getString(2));
                     f.put("purpose", rs.getString(3));
                     f.put("status", rs.getString(4));
-                    f.put("bytes", rs.getLong(5));
-                    f.put("created_at", rs.getObject(6, OffsetDateTime.class).toString());
+                    f.put("mime", rs.getString(5));
+                    f.put("bytes", rs.getLong(6));
+                    putInt(f, "duration_ms", rs, 7);
+                    putInt(f, "width", rs, 8);
+                    putInt(f, "height", rs, 9);
+                    f.put("created_at", rs.getObject(10, OffsetDateTime.class).toString());
+                    OffsetDateTime exp = rs.getObject(11, OffsetDateTime.class);
+                    f.put("expires_at", exp == null ? null : exp.toString());
                 }
             }
         }
         return out;
+    }
+
+    private static void putInt(ObjectNode f, String name, ResultSet rs, int col) throws SQLException {
+        int v = rs.getInt(col);
+        if (rs.wasNull()) {
+            f.putNull(name);
+        } else {
+            f.put(name, v);
+        }
     }
 
     @Override
@@ -63,9 +80,17 @@ final class MediaGdpr implements GdprHook {
                 }
             }
         }
-        // Storage.delete ist für fehlende Dateien ein No-op: ein zweiter Aufruf ändert nichts.
+        // Die Zeilen sind weg (Commit mit der Hook-tx). Jeder Schlüssel geht erst ins Journal und verlässt es nur nach
+        // erfolgreichem Löschen: Was scheitert, räumt media.cleanup später weg. Storage.delete ist für fehlende
+        // Dateien ein No-op, ein zweiter Aufruf ändert nichts.
         for (String key : keys) {
-            storage.delete(key);
+            MediaJournal.addIn(c, key);
+            try {
+                storage.delete(key);
+                MediaJournal.removeIn(c, key);
+            } catch (RuntimeException e) {
+                LOG.warn("media: Datei bei DSGVO-Löschung nicht entfernt ({})", e.getClass().getSimpleName());
+            }
         }
     }
 }
