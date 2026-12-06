@@ -20,7 +20,7 @@ Vor dem ersten Start `.env` anlegen und die Keys erzeugen, siehe [README → Sta
 | [`mod-legal/`](../mod-legal/) | Versionierte Rechtstexte und Einwilligungen, die nur angehängt werden | [AGENTS.md → Rechtliches](../AGENTS.md#rechtliches-modul-legal) |
 | [`mod-auth/`](../mod-auth/) | Registrierung, Login, Geräte, Sessions, Principal, Reset, Konto-Seite `/account` | [AGENTS.md → Modul auth](../AGENTS.md#modul-auth) |
 | [`mod-security/`](../mod-security/) | Blockieren (Port `is_blocked`), Wortfilter (`ContentFilter`), Meldungen, Fälle, Strikes, Sperren, Admin-Warteschlange (Port `create_case`) | [AGENTS.md → Modul security](../AGENTS.md#modul-security) |
-| [`mod-media/`](../mod-media/) | Fotos, Audio, Video hochladen (Budget, Tageslimit), per vips/ffmpeg umwandeln (ohne Metadaten) und ausliefern | [AGENTS.md → Modul media](../AGENTS.md#modul-media) |
+| [`mod-media/`](../mod-media/) | Fotos, Audio, Video hochladen (Budget, Tageslimit), per vips/ffmpeg umwandeln (ohne Metadaten) und ausliefern, räumt Abgelaufenes und Waisen auf (Storage-Journal) | [AGENTS.md → Modul media](../AGENTS.md#modul-media) |
 | [`mod-profile/`](../mod-profile/) | Profile mit sensiblen Angaben (RLS, Art.-9-Felder `art9_*` verschlüsselt mit Einwilligung über legal), Interessen; Ports `card`, `nearby` (Raster, gestufte Entfernung, nie Koordinaten), `interests_of` | [AGENTS.md → Modul profile](../AGENTS.md#modul-profile) |
 | [`app/`](../app/src/main/java/yb/app/Main.java) | Nur `Main`, baut `app.jar` | – |
 | [`tenants/<slug>/`](../tenants/dev/) | Eine `tenant.json` pro Mandant (ohne Secrets), dazu Texte und Rechtstexte | [README → Mandant wählen](../README.md#mandant-wählen-yb_tenant) |
