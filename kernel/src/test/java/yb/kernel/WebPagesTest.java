@@ -41,6 +41,8 @@ class WebPagesTest extends PostgresTest {
     private static final String BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
     private static final UUID USER = UUID.randomUUID();
 
+    private static final java.util.Map<UUID, Integer> BADGES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final AtomicInteger BADGE_CALLS = new AtomicInteger();
     private static final AtomicInteger RESOLVES = new AtomicInteger();
     private static Kernel kernel;
     private static HttpClient client;
@@ -69,6 +71,14 @@ class WebPagesTest extends PostgresTest {
             ctx.nav("webnav.public", "/w/public", Access.PUBLIC, 10);
             ctx.nav("webnav.admin", "/w/admin", Access.role("admin"), 30);
             ctx.nav("webnav.guest", "/w/guest", Access.GUEST, 5);
+            ctx.nav("webnav.badge", "/w/badge", Access.USER, 40, u -> {
+                Integer n = BADGES.get(u);
+                if (n == null) {
+                    throw new IllegalStateException("badge kaputt");
+                }
+                BADGE_CALLS.incrementAndGet();
+                return n;
+            });
             ctx.route(HandlerType.GET, "/w/public", RouteClass.LIGHT, Access.PUBLIC, c -> c.result("public"));
             ctx.route(HandlerType.GET, "/w/user", RouteClass.LIGHT, Access.USER, c -> c.result("user"));
             ctx.route(HandlerType.GET, "/w/gone", RouteClass.LIGHT, Access.PUBLIC, c -> {
@@ -124,6 +134,40 @@ class WebPagesTest extends PostgresTest {
         // Reihenfolge nach order: öffentlich (10), Mein Bereich (20), Verwaltung (30)
         assertTrue(admin.indexOf("Öffentlich") < admin.indexOf("Mein Bereich"));
         assertTrue(admin.indexOf("Mein Bereich") < admin.indexOf("Verwaltung"));
+    }
+
+    @Test
+    void navBadgeShowsCountOnlyForUserAboveZeroAndCapsAt99() throws Exception {
+        UUID u = UUID.randomUUID();
+        BADGES.put(u, 0);
+        assertFalse(send(req("/").header("X-Test-User", u.toString())).body().contains("data-nav-badge"));
+
+        BADGES.put(u, 7);
+        String body = send(req("/").header("X-Test-User", u.toString())).body();
+        assertTrue(body.contains("<span class=\"nav-badge\" data-nav-badge>7</span>"), body);
+        assertTrue(body.indexOf("Posteingang") < body.indexOf("data-nav-badge"), body);
+
+        BADGES.put(u, 99);
+        assertTrue(send(req("/").header("X-Test-User", u.toString())).body().contains("data-nav-badge>99<"));
+        BADGES.put(u, 100);
+        assertTrue(send(req("/").header("X-Test-User", u.toString())).body().contains("data-nav-badge>99+<"));
+    }
+
+    @Test
+    void navBadgeIsNotCalledForGuestsOrErrorPagesAndFailureOnlyDropsTheNumber() throws Exception {
+        int before = BADGE_CALLS.get();
+        assertFalse(send(req("/")).body().contains("data-nav-badge"));
+        UUID u = UUID.randomUUID();
+        BADGES.put(u, 5);
+        String err = send(req("/nope").header("Accept", BROWSER).header("X-Test-User", u.toString())).body();
+        assertFalse(err.contains("data-nav-badge"), err);
+        assertEquals(before, BADGE_CALLS.get());
+
+        UUID broken = UUID.randomUUID();   // nicht in BADGES: der Badge wirft
+        HttpResponse<String> res = send(req("/").header("X-Test-User", broken.toString()));
+        assertEquals(200, res.statusCode());
+        assertTrue(res.body().contains("Posteingang"), res.body());
+        assertFalse(res.body().contains("data-nav-badge"), res.body());
     }
 
     @Test
