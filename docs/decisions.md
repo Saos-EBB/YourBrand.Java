@@ -1,5 +1,30 @@
 # Entscheidungen
 
+## 2026-12-06 — profile Seiten: eine 404, Entfernung als Port, Medien nur freigegeben
+**Eine einzige 404 für alles Unsichtbare.** `/u/{id}` antwortet für unbekannt, nicht veröffentlicht, minderjährig, gelöscht, gesperrt, blockiert und für Nicht-UUIDs gleich (`profile.not_found`, gleiche Seite). Sonst ließe sich über die Antwort erkennen, wer blockiert hat oder gesperrt ist. Das eigene unveröffentlichte Profil ist dort auch 404 (die Bearbeitungsseite zeigt es).
+
+
+**Entfernung über `profile.distance_between(viewer, other)`, nicht über `nearby`.** `nearby` liefert Listen bis 500 Zeilen, für eine Profilseite wäre das ein Orakel für beliebige Ziele. Der Port prüft `p_viewer = kernel.current_user_id()` (sonst NULL), beide Profile sichtbar und mit Standort, und gibt dieselbe 5-km-Stufe auf dem Raster. Für Ziele ohne Standort oder unsichtbare Ziele ist die Antwort NULL, die Seite zeigt dann nichts. **Restrisiko wie bei `nearby`:** Wer viele Profilseiten abfragt und zwischendurch den eigenen Standort verschiebt (höchstens alle 10 Minuten), lernt Rasterzellen des Ziels, nicht Punkte. Begrenzt durch Standort-Limit, Raster und Stufen, mehr nicht.
+
+**Medien eines Profils nur bei `approved` und passender Art.** Die Seite fragt `media.file_info` je Datei, ein Profil kann also keine `pending` oder abgelehnte Datei anderen zeigen, und eine Datei der falschen Art (Audio als Foto) wird nie ausgespielt. `setMedia` prüft Art und Besitz schon beim Speichern. Der Besitzer sieht seine Dateien mit Status. `file_info` liefert `owner_id` für jede Id: profile gibt sie nie aus.
+
+**Fremde Profile nur über `card`.** Bio und Texte kommen per JOIN `card` + `profiles`: Veröffentlicht, 18+, nicht gelöscht und nicht gesperrt gelten dort an einer Stelle. Dafür bekommt die Rolle `profile` `SELECT` auf die eigene View.
+
+**Art.-9-Werte nur auf der eigenen Seite.** Die öffentliche Seite hat kein Feld dafür. Die eigene Seite zeigt den entschlüsselten Wert (no-store) und den Standort nur als "gespeichert". Kein Prefill der Koordinaten, weil nichts davon zurück in Formulare oder Logs wandern soll.
+
+
+**Media-Budget als JSON-Route statt Template-Daten.** Die Seite braucht das Restbudget, profile darf media-Tabellen nicht lesen. `GET /media/budget` liefert nur die eigenen Summen. `upload.js` füllt `data-budget` damit.
+
+
+
+**Report-Kategorie bleibt `spam` (offen).** profile kann die `categories` aus security nicht lesen (jedes Modul sieht nur seine Config). Das Auswahlfeld hat nur `spam`. Mandanten mit anderen Kategorien brauchen einen Port oder eine eigene Config in profile.
+
+**Ersetzen und Entfernen von Medien: erst lösen und löschen, dann hochladen.** Profil-Dateien mit Status `pending` oder `approved` zählen ins Budget. Würde man erst die neue Datei hochladen, sprengte ein Austausch bei vollem Budget das Limit (413). `upload.js` löst darum beim Ersetzen zuerst die alte Datei (`POST /profile/media` mit leerer `file_id`), löscht sie bei media (`POST /media/<id>/delete`, nur der Besitzer) und lädt dann die neue hoch und verknüpft sie. **Scheitert der Upload, ist der Platz leer** (die Seite zeigt den Fehler), das ist gewollt. Scheitert das Verknüpfen der neuen Datei, löscht das Skript sie wieder. Das Entfernen-Formular löst und löscht ebenso. Alle `fetch`-POSTs an `/profile/*` laufen mit `redirect: 'manual'`: Erfolg ist `opaqueredirect`, 303 oder 2xx, ein fehlgeschlagenes GET nach dem Redirect kann nie dazu führen, dass eine verknüpfte Datei gelöscht wird. Gewählt statt eines Ports `media.release(uuid)` (SECURITY DEFINER, nur eigene `profile`-Dateien, serverseitiges Aufräumen, **offen**), weil profile kein media-Java aufrufen darf. Preis: Ohne JS oder bei abgebrochenem Browser bleibt die Datei im Budget, der User löscht sie über media. Ein Java-Test des Browser-Ablaufs fehlt, das Freigeben des Budgets durch `/media/{id}/delete` testet `MediaUploadTest`.
+
+**Report-Kategorie fest `spam` (offen).** profile kann die `categories` aus security nicht lesen (jedes Modul sieht nur seine Config), das Auswahlfeld hat nur `spam`. Mandanten mit anderen Kategorien brauchen einen Port oder eine eigene Config in profile. Ohne JS zeigt das Melden die rohe JSON-Antwort (201), mit JS (`report.js`) einen Text.
+
+**Interessen fremder Profile über `interests_of`.** Die RLS auf `user_interests` zeigt nur eigene Zeilen, `003.sql` gibt `profile` darum `EXECUTE` auf den Port, die Seite mappt die Ids auf Slugs.
+
 ## 2026-12-06 — profile Schema, Ports, Art. 9
 **Trilateration: `nearby` rechnet mit gerasterten Positionen (Viewer und Ziel).** Beide Standorte werden auf den Mittelpunkt einer Zelle gelegt (0,05 Grad Breite, 0,05/cos(Breite) Grad Länge, rund 5,6 km, `profile.snap`), erst darauf kommen die 5-km-Stufen. Ohne Raster ließe sich ein Ziel, dessen Stufe bekannt ist, durch Verschieben des eigenen Standorts (alle 10 Minuten) immer genauer eingrenzen. Mit Raster bleibt jede Position innerhalb einer Zelle gleich (Test `nearbyDistanceDoesNotRefineBelowCellSize`). **Restrisiko:** Die Zelle des Ziels (rund 5 km) ist lernbar, und über mehrere Zellgrenzen lässt sich die Zelle erkennen. Das ist gewollt: Grob soll der Ort sichtbar sein.
 

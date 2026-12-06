@@ -533,6 +533,33 @@ class MediaUploadTest extends PostgresTest {
         assertEquals(404, get(bob, id, "bytes=0-1").statusCode());
     }
 
+    // ---- Budget-Anzeige ----
+
+    @Test
+    void budgetShowsOnlyOwnProfileUsage() throws Exception {
+        start(null);
+        String a = uploadOk(alice, "?kind=photo&purpose=profile", jpeg(500));
+        uploadOk(alice, "?kind=photo&purpose=chat", jpeg(700));   // Chat zählt nicht
+        uploadOk(bob, "?kind=photo&purpose=profile", jpeg(900));
+        String au = uploadOk(alice, "?kind=audio&purpose=profile", ogg(300));
+        exec("UPDATE media.files SET duration_ms = 12000 WHERE id = '" + au + "'");
+        exec("UPDATE media.files SET status = 'rejected' WHERE id = '" + a + "'");   // abgelehnt zählt nicht
+        HttpResponse<byte[]> r = send(HttpRequest.newBuilder(URI.create(base() + "/media/budget"))
+                .header("Accept", "application/json").header("X-Test-User", alice.toString()).GET());
+        assertEquals(200, r.statusCode());
+        assertEquals("no-store", r.headers().firstValue("Cache-Control").orElse(""));
+        JsonNode j = JSON.readTree(r.body());
+        assertEquals(300, j.path("usedBytes").asLong());
+        assertEquals(10485760, j.path("budgetBytes").asLong());
+        assertEquals(12000, j.path("audioMs").asLong());
+        assertEquals(60000, j.path("audioMaxMs").asLong());
+        assertEquals(0, j.path("videoMs").asLong());
+        assertEquals(15000, j.path("videoMaxMs").asLong());
+        HttpResponse<byte[]> anon = send(HttpRequest.newBuilder(URI.create(base() + "/media/budget"))
+                .header("Accept", "application/json").GET());
+        assertEquals(401, anon.statusCode());
+    }
+
     // ---- Ports ----
 
     @Test

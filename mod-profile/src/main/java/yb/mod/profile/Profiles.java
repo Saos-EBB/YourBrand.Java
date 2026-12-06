@@ -30,6 +30,8 @@ final class Profiles {
     static final int MAX_SENSITIVE = 100;
     /** Mindestabstand zwischen zwei Standortänderungen (gegen Trilateration fremder Positionen). */
     static final int LOCATION_MINUTES = 10;
+    private static final Map<String, String> MEDIA_COLUMNS =
+            Map.of("photo", "main_photo_id", "audio", "audio_id", "video", "video_id");
     private static final Pattern SLUG = Pattern.compile("^[a-z_]{2,30}$");
     /** Erlaubte Felder und ihre Spalte: nie einen Spaltennamen aus der Eingabe bauen. */
     private static final Map<String, String> SENSITIVE_COLUMNS =
@@ -257,11 +259,13 @@ final class Profiles {
         });
     }
 
-    /** {@code fileId} muss dem User gehören und für {@code profile} benutzbar sein ({@code media.claim}), null entfernt das Foto. */
-    void setMainPhoto(UUID user, UUID fileId) {
-        if (user == null) {
+    /** Foto, Audio oder Video: {@code fileId} muss dem User gehören, für {@code profile} benutzbar sein ({@code media.claim}) und zur Art passen; null entfernt. */
+    void setMedia(UUID user, String kind, UUID fileId) {
+        String column = kind == null ? null : MEDIA_COLUMNS.get(kind);
+        if (user == null || column == null) {
             throw invalid();
         }
+        ApiError bad = new ApiError(400, "photo".equals(kind) ? "profile.photo_invalid" : "profile.media_invalid");
         db.tx(user, c -> {
             requireProfile(c, user);
             if (fileId != null) {
@@ -273,18 +277,32 @@ final class Profiles {
                         ok = rs.next() && rs.getBoolean(1);
                     }
                 }
+                if (ok) {
+                    try (PreparedStatement p = c.prepareStatement("SELECT kind FROM media.file_info(?)")) {
+                        p.setObject(1, fileId);
+                        try (ResultSet rs = p.executeQuery()) {
+                            ok = rs.next() && kind.equals(rs.getString(1));
+                        }
+                    }
+                }
                 if (!ok) {
-                    throw new ApiError(400, "profile.photo_invalid");
+                    throw bad;
                 }
             }
+            // Spalte kommt aus der festen Map, nie aus der Eingabe.
             try (PreparedStatement p = c.prepareStatement(
-                    "UPDATE profile.profiles SET main_photo_id = ?, updated_at = now() WHERE user_id = ?")) {
+                    "UPDATE profile.profiles SET " + column + " = ?, updated_at = now() WHERE user_id = ?")) {
                 p.setObject(1, fileId);
                 p.setObject(2, user);
                 p.executeUpdate();
             }
             return null;
         });
+    }
+
+    /** {@code fileId} muss ein eigenes, benutzbares Foto sein ({@code media.claim}, Art {@code photo}), null entfernt es. */
+    void setMainPhoto(UUID user, UUID fileId) {
+        setMedia(user, "photo", fileId);
     }
 
     // ---- Helfer in der tx ----
