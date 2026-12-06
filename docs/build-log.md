@@ -5,6 +5,12 @@
 **Tests:** `DevseedTest` 7, `AuthSeedTest` 3, `ProfileSeedTest` 2, `MediaSeedTest` 3, `ChatTest` +2.
 **Nicht gebaut:** kein Test mit allen echten Modulen (Handoff 19 PR B), kein DSGVO-Hook (devseed speichert nichts).
 
+## 2026-12-06 — feat(discover): deck and grid pages
+**Was:** Seiten `GET /discover` (Deck mit Karte, leer, ohne Profil, Match-Hinweis), `GET /discover/grid` (Filter, höchstens 60 Kacheln), `GET/POST /discover/preferences`, Nav-Eintrag, `deck.js` (Wischen, Pfeiltasten, fetch), Texte de+en (auch `discover.interest.*`), Templates mit jte. Like antwortet ohne fetch bei `accepted` mit 303 auf `/discover?match=<id>`. Der Match-Hinweis kommt aus einem einmaligen Marker, nicht aus einem Port.
+**Tests:** 13 in `DiscoverPagesTest`, 36 in `DiscoverPagesSpecTest` (Test-Autor). `DiscoverTest` erwartet das neue `Location` beim Match. Review-Fixes: ACL von `rank` in `003.sql` (mit Test), Match-Marker in Caffeine statt `is_accepted`, Limit bei den Präferenzen (Dedupe von `wants` entfällt: der Spec-Test verlangt 400 bei Doppelten), `deck.js` (`res.ok`, Tasten), Hinweis auf `/profile/edit` im leeren Zustand.
+**Nicht gebaut:** Super-Likes, Boosts, Score-Modelle (nicht verlangt). Filter nach `wants` weiter offen.
+**Offen:** Ohne Standort ist "leer" vom Fall "kein Standort" nicht zu unterscheiden (kein Port liefert das). Der Grid-Interessenfilter nutzt alle Interessen des Kandidaten (`rank` liefert sie seit `003.sql`).
+
 ## 2026-12-06 — feat(chat): read receipts, typing, presence
 **Was:** `002.sql` (`chat.peer_flags`), `ChatLive` (WS `chat.read`, `chat.typing`, `chat.ping`, `chat.presence`, Seite `/chat/settings`), `ChatPresence` (Caffeine: 70 s online, 1 Tipp-Signal pro 2 s), `data-read-upto`, Export `settings`, Texte de/en. Tests: `ChatPresenceTest` 9.
 **Nicht gebaut:** Client-JS und Oberfläche (PR C), clusterweite Presence.
