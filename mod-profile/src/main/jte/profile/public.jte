@@ -57,7 +57,7 @@
     <input type="hidden" name="module" value="profile">
     <input type="hidden" name="subject_id" value="${model.userId()}">
     <p><label>${page.t("profile.report.category")} <select name="category">
-        <option value="${model.category()}">${page.t("profile.report.category." + model.category())}</option>
+        <option value="spam">${page.t("profile.report.category.spam")}</option>
     </select></label></p>
     <p><label>${page.t("profile.report.note")} <input name="note" maxlength="1000"></label></p>
     <button type="submit">${page.t("profile.report")}</button>

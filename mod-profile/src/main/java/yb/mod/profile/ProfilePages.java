@@ -309,7 +309,7 @@ final class ProfilePages {
         }
         return new ProfileViews.Public(other.toString(), name, age, city, bio, about, music, movies, quote, interests,
                 approved(conn, photo, "photo"), approved(conn, audio, "audio"), approved(conn, video, "video"),
-                km, self, "spam", securityActive);
+                km, self, securityActive);
     }
 
     /** Die Id nur, wenn media die Datei als freigegeben der erwarteten Art meldet, sonst null (nichts anzeigen). */

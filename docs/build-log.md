@@ -1,7 +1,7 @@
 # Build-Log
 
 ## 2026-12-06 — feat(profile): Seiten
-**Was:** `/profile/edit` (Texte, Geburtsdatum, Standort, Art. 9, Interessen, Medien) mit POST-Routen, `/u/{userId}` (nur über `card`, eine 404 für alles Unsichtbare, Entfernung über den neuen Port `distance_between`, Blockieren und Melden), `002.sql` (`audio_id`, `video_id`, `distance_between`), `setMedia` prüft die Art per `media.file_info`, `static/profile/{geo,upload}.js` und `profile.css`, Texte de/en. media: `GET /media/budget`. Tests `ProfilePagesTest` (12) und ein Test in `MediaUploadTest`.
+**Was:** `/profile/edit` (Texte, Geburtsdatum, Standort, Art. 9, Interessen, Medien) mit POST-Routen, `/u/{userId}` (nur über `card`, eine 404 für alles Unsichtbare, Entfernung über den neuen Port `distance_between`, Blockieren und Melden), `002.sql` (`audio_id`, `video_id`, `distance_between`), `setMedia` prüft die Art per `media.file_info`, `static/profile/{geo,upload,report}.js` und `profile.css`, Texte de/en. media: `GET /media/budget`. Tests `ProfilePagesTest` (15), `ProfilePagesSpecTest` (26, Test-Autor), ein Test in `MediaUploadTest`. Review-Fixes: Interessen über `interests_of` (`003.sql`), Medienformular, Ersetzen löst und löscht zuerst, `redirect: 'manual'`, Block/Melden nur mit security, Kategorie-Auswahl (nur `spam`), Erfolgstext beim Melden. Ohne JS zeigt das Melden die rohe JSON-Antwort.
 **Nicht gebaut:** Retro-Profilseite, Matching-Score, Geocodierung, Auswahl der Report-Kategorie, Redirect mit Fehlermeldung im Formular (ein 400 zeigt die allgemeine Fehlerseite), Zuschneiden von Fotos.
 
 ## 2026-12-06 — feat(profile): Schema, nearby, card, DSGVO

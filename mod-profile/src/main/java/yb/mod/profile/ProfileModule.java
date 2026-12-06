@@ -51,7 +51,7 @@ public final class ProfileModule implements Module {
         new ProfilePages(ctx, profiles, ctx.crypto().fields()).register();
     }
 
-    /** Paket-privat: für die Seiten (nächster PR) und Tests, erst nach {@code start}. */
+    /** Paket-privat: für die Tests, erst nach {@code start}. */
     Profiles profiles() {
         Profiles p = profiles;
         if (p == null) {

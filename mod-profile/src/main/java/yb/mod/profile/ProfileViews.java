@@ -25,6 +25,6 @@ public final class ProfileViews {
     /** Die Ansicht fremder Profile (und des eigenen veröffentlichten): kein Geburtsdatum, keine Koordinaten, keine Art.-9-Werte. */
     public record Public(String userId, String displayName, int age, String city, String bio, String aboutMe, String music,
                   String movies, String quote, List<String> interests, String photoId, String audioId, String videoId,
-                  Integer distanceKm, boolean self, String category, boolean securityActive) {
+                  Integer distanceKm, boolean self, boolean securityActive) {
     }
 }
