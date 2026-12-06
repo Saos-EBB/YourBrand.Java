@@ -16,7 +16,11 @@ public final class ChatViews {
     }
 
     /** Eine Unterhaltung: älteste Nachricht der Seite zuerst, {@code olderBefore} ist die Id für "ältere" (sonst null). */
-    public record Conversation(String otherId, String name, List<Message> messages, String olderBefore) {
+    public record Conversation(String otherId, String name, List<Message> messages, String olderBefore,
+                               String readUpto) {
+    }
+
+    public record Settings(boolean readReceipts, boolean typing, boolean online) {
     }
 
     public record Row(String otherId, String name, String last, boolean lastDeleted, boolean lastUnreadable, int unread) {

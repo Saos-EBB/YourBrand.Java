@@ -571,3 +571,14 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Offen: Interessen-Slugs.** discover darf `profile.interests` nicht lesen und trägt die Slugs fest in `Interests` (gleiche Reihenfolge wie die Seed-Zeilen). Wird in profile eine Interesse eingefügt oder umsortiert, stimmt die Liste nicht mehr. Sauber wäre ein Port `profile.interest_slugs` (Folge-PR in profile).
 
 **Rate-Limit pro JVM.** `actionsPerHour` zählt in Caffeine (höchstens 100000 User, ein Fenster pro User ab der ersten Aktion). Bei mehreren Instanzen gilt es pro Instanz, bei Verdrängung beginnt das Fenster neu. Das harte Limit gegen Anfrage-Spam bleibt `connections` (200 offene, Abkühlzeit).
+
+## 2026-12-06 — chat: Gelesen, Tippen, Online
+**Auge um Auge.** Gelesen-Marken und Online sieht und sendet nur, wer sie selbst zeigt. Tippen hängt nur am Schalter des Absenders. Fremde Schalter liest chat nur über `chat.peer_flags` (DEFINER, nur mit Unterhaltung), nicht über eine weitere RLS-Policy auf `settings`.
+
+**`mark_read` meldet auch ohne Fortschritt `true`** (001, geprüft in `ChatTest`). Ob die Marke weiterrückte, misst `chat.read` selbst (Marke vor und nach dem Aufruf) und sendet nur dann.
+
+**Presence und Tippen liegen nur im Speicher, pro JVM.** Mehrere Instanzen sehen sich bei `chat.presence` nicht gegenseitig (Ping auf anderer Instanz), das Tipp-Limit gilt pro Instanz. Wer offline wirkt, obwohl er online ist, ist die schwächere Fehlerrichtung. Offen: gemeinsamer Speicher.
+
+**`chat.presence` legt die Unterhaltungszeile an**, wenn Verbundene noch nie geschrieben haben, weil `peer_flags` sie braucht. Die Zeile enthält nur User-Ids und taucht in `/chat` ohne Nachricht nicht auf. Gefragt wird die Datenbank nur für Ids, die in den letzten 70 s gepingt haben (höchstens 100 pro Anfrage).
+
+**Tippen prüft vor dem Limit.** Ein abgelehntes Signal (nicht verbunden, aus, blockiert) verbraucht das 2-Sekunden-Fenster nicht; jedes Signal kostet aber eine kurze Lese-tx (begrenzt durch `ws.maxMessagesPerSecond`).

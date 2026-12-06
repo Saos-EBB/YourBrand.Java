@@ -5,7 +5,7 @@
 @if(model.olderBefore() != null)
 <p><a href="/chat/${model.otherId()}?before=${model.olderBefore()}" data-older="${model.olderBefore()}">${page.t("chat.older")}</a></p>
 @endif
-<ul id="chat-messages">
+<ul id="chat-messages" data-read-upto="${model.readUpto()}">
 @for(var m : model.messages())
     <li data-message="${m.id()}" data-at="${m.at()}" data-mine="${m.mine() ? "1" : null}">
         @if(m.deleted())
