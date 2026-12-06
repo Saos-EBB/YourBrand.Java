@@ -399,8 +399,14 @@ class ChatPresenceSpecTest extends PostgresTest {
             asUser(c, a);
             try (PreparedStatement p = c.prepareStatement("SELECT * FROM chat.peer_flags(?)")) {
                 p.setObject(1, b);
+                // Vertrag geändert (Review): peer_flags braucht keine Unterhaltung mehr, jeder Aufrufer prüft vorher
+                // die Verbindung. Geliefert werden nur die drei Flags.
                 try (ResultSet rs = p.executeQuery()) {
-                    assertFalse(rs.next(), "ohne Unterhaltung keine Zeile");
+                    assertTrue(rs.next(), "Flags auch ohne Unterhaltung");
+                    assertEquals(3, rs.getMetaData().getColumnCount());
+                    assertFalse(rs.getBoolean("read_receipts"));
+                    assertFalse(rs.getBoolean("typing"));
+                    assertFalse(rs.getBoolean("online"));
                 }
             }
             try (PreparedStatement p = c.prepareStatement("SELECT count(*) FROM chat.settings WHERE user_id = ?")) {
@@ -429,7 +435,8 @@ class ChatPresenceSpecTest extends PostgresTest {
                 p.setObject(1, b);
                 try (ResultSet rs = p.executeQuery()) {
                     rs.next();
-                    assertEquals(0, rs.getLong(1), "Dritter ohne Unterhaltung");
+                    // geänderter Vertrag: auch ein Dritter bekommt die Flags; die Aufrufer in chat prüfen die Verbindung
+                    assertEquals(1, rs.getLong(1), "Dritter: genau eine Zeile Flags, sonst nichts");
                 }
             }
         }
@@ -698,10 +705,13 @@ class ChatPresenceSpecTest extends PostgresTest {
         ping(wb);
         assertEquals(List.of(b.toString()), online(presence(wa, List.of(b))));
         chat.presence().forget(b); // Ablauf der 70 s simuliert
+        chat.presence().resetPresence(a); // Rate-Limit 1 pro 3 s (Review) zurücksetzen, sonst wäre [] trivial
         assertEquals(List.of(), online(presence(wa, List.of(b))));
         ping(wb);
+        chat.presence().resetPresence(a);
         assertEquals(List.of(b.toString()), online(presence(wa, List.of(b))));
         block(a, b);
+        chat.presence().resetPresence(a);
         assertEquals(List.of(), online(presence(wa, List.of(b))));
         assertEquals(List.of(), online(presence(wb, List.of(a))));
     }
