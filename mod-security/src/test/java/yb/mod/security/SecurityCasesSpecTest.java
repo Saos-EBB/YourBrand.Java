@@ -144,7 +144,7 @@ class SecurityCasesSpecTest extends PostgresTest {
     }
 
     private int count(String sql, Object... args) throws Exception {
-        return scalar(Integer.class, sql, args);
+        return Math.toIntExact(scalar(Long.class, sql, args));
     }
 
     private <T> T scalar(Class<T> type, String sql, Object... args) throws Exception {
