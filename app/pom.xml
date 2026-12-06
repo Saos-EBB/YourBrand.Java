@@ -31,6 +31,10 @@
         </dependency>
         <dependency>
             <groupId>yb</groupId>
+            <artifactId>mod-security</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>yb</groupId>
             <artifactId>mod-media</artifactId>
         </dependency>
         <dependency>
