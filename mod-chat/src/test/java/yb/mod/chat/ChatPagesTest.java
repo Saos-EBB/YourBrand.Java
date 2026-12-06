@@ -155,7 +155,9 @@ class ChatPagesTest extends PostgresTest {
             rs.next();
             last = rs.getString(1);
         }
-        exec("UPDATE chat.conversations SET " + (alice.compareTo(bob) < 0 ? "b" : "a") + "_read_upto = '" + last + "'");
+        exec("UPDATE chat.conversations SET a_read_upto = CASE WHEN a_id = '" + bob + "' THEN '" + last
+                + "'::uuid ELSE a_read_upto END, b_read_upto = CASE WHEN b_id = '" + bob + "' THEN '" + last
+                + "'::uuid ELSE b_read_upto END");
         assertFalse(get(bob, "/chat").body().contains("data-nav-badge"));
     }
 
