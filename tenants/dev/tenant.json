@@ -9,7 +9,7 @@
   "mail": { "type": "log", "from": "noreply@localhost" },
   "storage": { "type": "local", "path": "data/storage" },
   "theme": { "primary": "#0b5cad", "bg": "#ffffff", "text": "#1a1a1a" },
-  "modules": ["demo", "legal", "auth", "security", "media", "profile", "connections", "chat"],
+  "modules": ["demo", "legal", "auth", "security", "media", "profile", "connections", "discover", "chat"],
   "config": {
     "demo": { "greeting": "servus" },
     "auth": { "leakCheck": true, "devTrustNewDevices": true },

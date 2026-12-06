@@ -676,4 +676,41 @@ class ConnectionsTest extends PostgresTest {
         assertEquals(0, count("SELECT count(*) FROM connections.connections WHERE a_id = ? OR b_id = ?", alice, alice));
         assertEquals(0, count("SELECT count(*) FROM connections.cooldowns"));
     }
+
+    /** related_ids als Rolle connections mit app.user_id = caller: alle Ids des Users, die discover ausschließen soll. */
+    private List<UUID> relatedIds(UUID caller, UUID of) throws SQLException {
+        try (Connection c = module("connections")) {
+            c.setAutoCommit(false);
+            as(c, caller);
+            try (PreparedStatement p = c.prepareStatement("SELECT connections.related_ids(?) ORDER BY 1")) {
+                p.setObject(1, of);
+                List<UUID> out = new ArrayList<>();
+                try (ResultSet rs = p.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(rs.getObject(1, UUID.class));
+                    }
+                }
+                c.commit();
+                return out;
+            }
+        }
+    }
+
+    @Test
+    void relatedIdsListsAcceptedAndOwnOutgoingOnlyForTheCaller() throws Exception {
+        start(false);
+        UUID dave = user("dave");
+        UUID erin = user("erin");
+        request(alice, alice, bob);
+        request(bob, bob, alice);              // alice-bob: accepted
+        request(alice, alice, carol);          // alice -> carol: ausgehend, offen
+        request(dave, dave, alice);            // dave -> alice: eingehend, offen (zählt nicht)
+        request(erin, erin, bob);              // erin -> bob: fremd
+        assertEquals(Set.of(bob, carol), Set.copyOf(relatedIds(alice, alice)));
+        assertEquals(List.of(alice), relatedIds(bob, bob));   // erin -> bob ist für bob eingehend
+        assertEquals(List.of(), relatedIds(erin, alice));    // fremder User der tx: leer
+        assertEquals(List.of(), relatedIds(alice, bob));
+        assertEquals(List.of(), relatedIds(null, alice));    // ohne User der tx: leer
+        assertEquals(List.of(bob), relatedIds(erin, erin));
+    }
 }

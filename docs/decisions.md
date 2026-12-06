@@ -556,3 +556,18 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **DSGVO-Löschen über `forget(user)`** statt DELETE-Recht mit RLS: gleiche Prüfung wie bei den anderen internen Funktionen (User der tx), und die Rolle bleibt ohne Schreibrecht auf `cooldowns`. Abgelaufene Zeilen räumt außerdem der tägliche Job `connections.purge_cooldowns`.
 
 **Eine Abkühlzeit verrät dem Anfragenden die Ablehnung** (429 `connections.cooldown` statt Anfrage). Akzeptiert: dass die Anfrage verschwunden ist, deutet es ohnehin an, und der Anfragende erfährt nichts über Blockierungen (die bleiben 404).
+
+## 2026-12-06 — discover: Ranking und Privatsphäre
+**Ranking in einer INVOKER-Funktion.** `discover.rank` läuft mit den Rechten der Rolle `discover`, die RLS auf `preferences` und `skips` gilt also auch dort. Sie ist kein Port (nur discover ruft sie), `viewer` muss der User der tx sein (`YB040`). Die DEFINER-Funktionen `purge_skips` (Job ohne User) und `forget` (DSGVO, Zeilen anderer Viewer) sind intern, nur für `discover` ausführbar, `forget` prüft den User der tx. Der Eigentümer `yb_migrator` hat wegen `FORCE` eigene Policies nur für SELECT und DELETE auf `skips`.
+
+**Kein Orakel für Standorte.** discover bekommt nie Koordinaten. Die Entfernung ist die gestufte (5 km) aus `profile.nearby`, dessen Positionen auf ein Raster gelegt sind. Der Radius filtert dort auf der Stufe. Likes auf unbekannte, nicht veröffentlichte und blockierte Ziele sind nicht zu unterscheiden (404), damit weder Blockierungen noch Profil-Status durch Raten von Ids sichtbar werden. Der Unterschied `pending`/`accepted` bei einem Like verrät nur, dass die Person schon angefragt hat, und das sieht der Empfänger ohnehin unter `/connections`.
+
+**Neuprüfung beim Abholen statt Invalidierung.** Der Cache (2 min) ist nur eine Vorauswahl. Ein Block, eine Verbindung, ein Skip oder eine verschwundene Karte wirken sofort, weil jeder Eintrag beim Abholen in einer Abfrage gegen die Quellen geprüft wird. Kosten: eine Abfrage mit höchstens 100 Ids pro `next`. Leere Ranglisten werden 10 s gemerkt (sonst rankt ein User ohne Treffer bei jedem Request neu), `save` der Präferenzen hebt das auf. Veröffentlicht der Viewer erst danach sein Profil, bleibt die leere Liste trotzdem bis zu 10 s gemerkt. Wird eine gecachte Liste ganz ungültig, rankt `next` einmal frisch.
+
+**Skip prüft wie Like.** Ohne Sichtbarkeitsprüfung wäre Skip ein Block-Orakel (200 bei blockiert, 404 bei unbekannt). Beide nutzen `visible`: Karte des Ziels, nicht blockiert. Der Viewer braucht selbst eine Karte (409 `discover.no_profile`, nur er erfährt das), sonst gäbe es Skips und Likes ohne Profil.
+
+**Offen: `wants` wird nicht gefiltert.** Bis profile ein Geschlecht (und eine Regel, wer es sehen darf) hat, wird die Angabe nur gespeichert. Sie ist sensibel (Art. 9, sexuelle Orientierung kann daraus folgen) und liegt deshalb nur in der RLS-geschützten Tabelle, wird exportiert und bei der DSGVO-Löschung entfernt. Beim Einbau des Filters in `rank` darf das Ergebnis den Wunsch eines Users nie an andere verraten.
+
+**Offen: Interessen-Slugs.** discover darf `profile.interests` nicht lesen und trägt die Slugs fest in `Interests` (gleiche Reihenfolge wie die Seed-Zeilen). Wird in profile eine Interesse eingefügt oder umsortiert, stimmt die Liste nicht mehr. Sauber wäre ein Port `profile.interest_slugs` (Folge-PR in profile).
+
+**Rate-Limit pro JVM.** `actionsPerHour` zählt in Caffeine (höchstens 100000 User, ein Fenster pro User ab der ersten Aktion). Bei mehreren Instanzen gilt es pro Instanz, bei Verdrängung beginnt das Fenster neu. Das harte Limit gegen Anfrage-Spam bleibt `connections` (200 offene, Abkühlzeit).

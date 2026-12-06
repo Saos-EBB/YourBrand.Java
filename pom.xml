@@ -19,6 +19,7 @@
         <module>mod-media</module>
         <module>mod-profile</module>
         <module>mod-connections</module>
+        <module>mod-discover</module>
         <module>mod-chat</module>
         <module>app</module>
     </modules>
@@ -92,6 +93,11 @@
             <dependency>
                 <groupId>yb</groupId>
                 <artifactId>mod-connections</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>yb</groupId>
+                <artifactId>mod-discover</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

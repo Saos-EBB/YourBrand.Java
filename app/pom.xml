@@ -47,6 +47,10 @@
         </dependency>
         <dependency>
             <groupId>yb</groupId>
+            <artifactId>mod-discover</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>yb</groupId>
             <artifactId>mod-chat</artifactId>
         </dependency>
         <dependency>
