@@ -155,6 +155,17 @@ class SmokeTest extends PostgresTest {
             return null;
         }
 
+        /** Kein Frame vom Typ {@code type} innerhalb von {@code millis}. */
+        void expectNone(String type, long millis) throws Exception {
+            long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+            while (System.nanoTime() < end) {
+                String f = frames.poll(100, TimeUnit.MILLISECONDS);
+                if (f != null) {
+                    assertFalse(type.equals(JSON.readTree(f).path("type").asText()), "unerwarteter Frame: " + f);
+                }
+            }
+        }
+
         /** Wartet auf einen Frame vom Typ {@code type}, andere (z. B. Präsenz) werden übersprungen. */
         JsonNode await(String type) throws Exception {
             long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
@@ -178,6 +189,7 @@ class SmokeTest extends PostgresTest {
         mails = new ListAppender<>();
         mails.start();
         Logger mailLog = (Logger) LoggerFactory.getLogger("yb.mail.dev");
+        ch.qos.logback.classic.Level oldLevel = mailLog.getLevel();
         mailLog.setLevel(ch.qos.logback.classic.Level.INFO);
         mailLog.addAppender(mails);
         try {
@@ -185,6 +197,7 @@ class SmokeTest extends PostgresTest {
             flow();
         } finally {
             mailLog.detachAppender(mails);
+            mailLog.setLevel(oldLevel);
             if (kernel != null) {
                 kernel.stop();
             }
@@ -244,17 +257,27 @@ class SmokeTest extends PostgresTest {
         try (Connection c = superuser(); Statement s = c.createStatement();
              ResultSet rs = s.executeQuery("SELECT body_enc FROM chat.messages WHERE id = '" + msgId + "'")) {
             assertTrue(rs.next());
-            byte[] enc = rs.getBytes(1);
-            assertNotNull(enc);
-            assertFalse(new String(enc, StandardCharsets.ISO_8859_1).contains("geheimer-klartext"));
+            assertNotNull(rs.getBytes(1));
         }
+        assertNoPlaintext(text);
+
+        // B antwortet (Text der Gegenseite, darf nie im Export von A stehen)
+        String reply = "Antwort von Bob, bob-geheim-9";
+        b.expect(200, b.post("/chat/" + ida + "/send", Map.of("text", reply)));
+        assertEquals(reply, wsA.await("chat.message.new").path("text").asText());
+        assertNoPlaintext(reply);
 
         // 5. B blockiert A
+        String pair = "((a_id = '" + ida + "' AND b_id = '" + idb + "') OR (a_id = '" + idb + "' AND b_id = '" + ida + "'))";
+        assertEquals(1, count("SELECT count(*) FROM connections.connections WHERE " + pair));
+        long messagesBefore = count("SELECT count(*) FROM chat.messages WHERE sender_id = '" + ida + "'");
         assertEquals(303, b.post("/security/block/" + ida, Map.of()).statusCode());
         HttpResponse<byte[]> denied = a.post("/chat/" + idb + "/send", Map.of("text", "noch da?"));
         a.expect(403, denied);
         assertEquals("chat.not_connected", JSON.readTree(denied.body()).path("code").asText());
-        await("Verbindung weg", () -> count("SELECT count(*) FROM connections.connections") == 0);
+        assertEquals(messagesBefore, count("SELECT count(*) FROM chat.messages WHERE sender_id = '" + ida + "'"));
+        wsB.expectNone("chat.message.new", 1000);
+        await("Verbindung weg", () -> count("SELECT count(*) FROM connections.connections WHERE " + pair) == 0);
 
         // 6. Export, Löschen
         HttpResponse<byte[]> export = a.get("/account/export");
@@ -269,11 +292,52 @@ class SmokeTest extends PostgresTest {
                 "chat.json", "security.json", "discover.json")) {
             assertTrue(names.contains(n), n + " fehlt im Export: " + names);
         }
+        JsonNode chatJson = JSON.readTree(zipEntry(export.body(), "chat.json"));
+        String chatText = chatJson.toString();
+        assertTrue(chatText.contains(text), chatText);
+        assertFalse(chatText.contains("bob-geheim-9"), chatText);
+        assertTrue(JSON.readTree(zipEntry(export.body(), "auth.json")).toString().contains("alice_e2e"));
         a.expect(200, a.post("/account/delete", Map.of("password", PW, "delete_content", "on")));
         await("Grabstein", () -> count("SELECT count(*) FROM auth.users WHERE id = '" + ida
                 + "' AND handle LIKE 'deleted\\_%' AND deleted_at IS NOT NULL") == 1);
         await("Nachrichten gelöscht", () -> count("SELECT count(*) FROM chat.messages WHERE sender_id = '" + ida
                 + "' AND deleted_at IS NOT NULL AND body_enc IS NULL") == 1);
+    }
+
+    private static String zipEntry(byte[] zip, String name) throws Exception {
+        try (ZipInputStream z = new ZipInputStream(new ByteArrayInputStream(zip))) {
+            for (ZipEntry e = z.getNextEntry(); e != null; e = z.getNextEntry()) {
+                if (e.getName().equals(name)) {
+                    return new String(z.readAllBytes(), StandardCharsets.UTF_8);
+                }
+            }
+        }
+        throw new AssertionError(name + " fehlt im Export");
+    }
+
+    /** Der Text steht in keiner Spalte der Tabellen von chat (als Text oder als UTF-8-Hex, auch in bytea). */
+    private void assertNoPlaintext(String text) throws Exception {
+        StringBuilder hex = new StringBuilder();
+        for (byte x : text.getBytes(StandardCharsets.UTF_8)) {
+            hex.append("%02x".formatted(x));
+        }
+        try (Connection c = superuser(); Statement s = c.createStatement();
+             ResultSet cols = s.executeQuery("SELECT table_name, column_name FROM information_schema.columns "
+                     + "WHERE table_schema = 'chat'")) {
+            List<String[]> all = new ArrayList<>();
+            while (cols.next()) {
+                all.add(new String[]{cols.getString(1), cols.getString(2)});
+            }
+            assertFalse(all.isEmpty());
+            for (String[] col : all) {
+                String ref = "chat.\"" + col[0] + "\".\"" + col[1] + "\"::text";
+                try (ResultSet rs = s.executeQuery("SELECT count(*) FROM chat.\"" + col[0] + "\" WHERE strpos(" + ref
+                        + ", '" + text.replace("'", "''") + "') > 0 OR strpos(lower(" + ref + "), '" + hex + "') > 0")) {
+                    rs.next();
+                    assertEquals(0, rs.getLong(1), "Klartext in " + col[0] + "." + col[1]);
+                }
+            }
+        }
     }
 
     private UUID signUp(Browser br, String handle, String email) throws Exception {
