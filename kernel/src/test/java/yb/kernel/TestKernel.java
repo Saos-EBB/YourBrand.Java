@@ -3,6 +3,7 @@ package yb.kernel;
 import yb.kernel.config.DbSecrets;
 import yb.kernel.config.TenantConfig;
 import yb.kernel.crypto.Crypto;
+import yb.kernel.jobs.JobSettings;
 import yb.kernel.module.Module;
 
 import java.nio.file.Path;
@@ -17,5 +18,13 @@ public final class TestKernel {
     public static Kernel start(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir,
                                Iterable<Module> modules) {
         return Kernel.start(cfg, secrets, crypto, tenantDir, modules);
+    }
+
+    /** Wie oben, mit kurzem Polling-Intervall des Schedulers: Tests warten nicht 10 s auf jeden Job. */
+    public static Kernel startFastJobs(TenantConfig cfg, DbSecrets secrets, Crypto crypto, Path tenantDir,
+                                       Iterable<Module> modules) {
+        return Kernel.start(cfg, secrets, crypto, tenantDir, modules, new JobSettings(
+                java.time.Duration.ofMillis(200), JobSettings.DEFAULT.retryInterval(),
+                JobSettings.DEFAULT.shutdownMaxWait()));
     }
 }

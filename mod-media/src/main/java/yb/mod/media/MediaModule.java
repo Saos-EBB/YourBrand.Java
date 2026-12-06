@@ -6,23 +6,30 @@ import yb.kernel.http.RouteClass;
 import yb.kernel.jobs.OneTimeJob;
 import yb.kernel.module.Module;
 import yb.kernel.module.ModuleContext;
+import yb.kernel.module.ModuleException;
+import yb.ports.security.MediaReviewed;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Objects;
 import java.util.Set;
 
 /**
  * Fotos, Audio und Video: Upload (Magic Bytes, Budget, Tageslimit), Auslieferung mit Freigabe-Prüfung und Range,
- * Löschen. Die Transkodierung ({@link Transcoder}) kommt mit dem nächsten PR, bis dahin bleibt jede Datei
- * {@code pending}.
+ * Löschen. Die Transkodierung ({@link MediaTranscoder}, Job {@code media.transcode}) läuft über externe Programme.
  */
 public final class MediaModule implements Module {
 
+    private static final Logger LOG = LoggerFactory.getLogger(MediaModule.class);
+
+    /** {@code null}: der echte {@link MediaTranscoder}, gebaut in {@code start(ctx)}. */
     private final Transcoder transcoder;
 
     public MediaModule() {
-        this(Transcoder.NOOP);
+        this.transcoder = null;
     }
 
+    /** Für Tests: ein eigener Transcoder (z. B. {@link Transcoder#NOOP}, dann braucht es keine externen Programme). */
     public MediaModule(Transcoder transcoder) {
         this.transcoder = Objects.requireNonNull(transcoder, "transcoder");
     }
@@ -43,6 +50,11 @@ public final class MediaModule implements Module {
     }
 
     @Override
+    public Set<String> uses() {
+        return Set.of("security");
+    }
+
+    @Override
     public void start(ModuleContext ctx) {
         MediaConfig cfg = MediaConfig.parse(ctx.config());
         // Ohne storage soll der Start scheitern, nicht der erste Upload.
@@ -51,7 +63,22 @@ public final class MediaModule implements Module {
         MediaUploads uploads = new MediaUploads(ctx, cfg);
         MediaServing serving = new MediaServing(ctx);
 
-        ctx.job(new OneTimeJob<>("media.transcode", Transcode.class, (d, c) -> transcoder.process(d.fileId(), c)));
+        if (cfg.autoApprove() && !"dev".equals(ctx.tenant().slug())) {
+            throw new ModuleException("media.autoApprove ist nur im Mandanten dev erlaubt");
+        }
+        Transcoder tc = transcoder;
+        if (tc == null) {
+            MediaTranscoder real = new MediaTranscoder(ctx, cfg);
+            real.checkTools();
+            tc = real;
+        }
+        if (cfg.autoApprove()) {
+            LOG.warn("media.autoApprove ist an: Dateien werden ohne Prüfung freigegeben");
+        }
+        Transcoder use = tc;
+        ctx.job(new OneTimeJob<>("media.transcode", Transcode.class, (d, c) -> use.process(d.fileId(), c)));
+        // Nur security darf MediaReviewed auslösen (Review-Regel, siehe AGENTS.md).
+        ctx.events().on(MediaReviewed.class, new MediaReviews(ctx.storage())::handle);
         ctx.gdpr(new MediaGdpr(ctx.storage()));
 
         ctx.upload("/media/upload", RouteClass.HEAVY, Access.USER, cfg.maxUploadBytes(), uploads::upload);
