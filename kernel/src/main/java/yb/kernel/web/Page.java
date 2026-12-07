@@ -15,6 +15,38 @@ public final class Page {
         public NavLink(String text, String path) {
             this(text, path, null);
         }
+
+        /**
+         * Icon-Schlüssel nach dem Pfad (für {@code kernel/icon.jte}): bekannte Pfade bekommen ein eigenes Icon,
+         * alles andere {@code dot}. Rein Darstellung, ändert keine API der Module.
+         */
+        public String icon() {
+            String p = path == null ? "" : path;
+            if (p.equals("/")) return "home";
+            if (p.startsWith("/discover")) return "compass";
+            if (p.startsWith("/connections")) return "heart";
+            if (p.startsWith("/chat")) return "message";
+            if (p.startsWith("/profile") || p.startsWith("/u/")) return "user";
+            if (p.startsWith("/account")) return "settings";
+            if (p.startsWith("/logout")) return "logout";
+            if (p.startsWith("/login")) return "login";
+            if (p.startsWith("/register")) return "userplus";
+            if (p.startsWith("/admin")) return "shield";
+            if (p.startsWith("/security")) return "ban";
+            return "dot";
+        }
+
+        /** Eintrag der mobilen Tab-Leiste (zusammen mit Start höchstens 5 Plätze). */
+        public boolean tab() {
+            String i = icon();
+            return i.equals("compass") || i.equals("heart") || i.equals("message") || i.equals("user");
+        }
+
+        /** Eintrag im unteren Bereich der Seitenleiste: Konto und Abmelden. */
+        public boolean bottom() {
+            String i = icon();
+            return i.equals("settings") || i.equals("logout");
+        }
     }
 
     private final Texts texts;
@@ -23,8 +55,14 @@ public final class Page {
     private final String title;
     private final StaticAssets assets;
     private final List<NavLink> nav;
+    private final String currentPath;
 
     Page(Texts texts, String tenantName, String title, StaticAssets assets, List<NavLink> nav) {
+        this(texts, tenantName, title, assets, nav, "");
+    }
+
+    Page(Texts texts, String tenantName, String title, StaticAssets assets, List<NavLink> nav, String currentPath) {
+        this.currentPath = currentPath == null ? "" : currentPath;
         this.texts = texts;
         this.lang = texts.defaultLanguage();
         this.tenantName = tenantName;
@@ -69,5 +107,24 @@ public final class Page {
     /** Die Navigationseinträge, die der aktuelle User sehen darf, in Reihenfolge. */
     public List<NavLink> nav() {
         return nav;
+    }
+
+    private static final java.util.Set<String> AUTH_PATHS =
+            java.util.Set.of("/login", "/register", "/reset", "/reset/confirm", "/verify", "/device/confirm");
+
+    /**
+     * Ob die Seite im zentrierten Anmelde-Layout (ohne Seitenleiste) erscheint: nur auf den Anmelde-Pfaden und nur
+     * für Gäste (die Navigation enthält dann "Anmelden", einen Eintrag nur für Gäste).
+     */
+    public boolean authLayout() {
+        return AUTH_PATHS.contains(currentPath) && nav.stream().anyMatch(l -> "/login".equals(l.path()));
+    }
+
+    /** Ob {@code path} der aktuelle Pfad ist oder ein Oberpfad davon ({@code /} nur bei genau {@code /}). */
+    public boolean active(String path) {
+        if (path == null || path.isEmpty()) {
+            return false;
+        }
+        return path.equals("/") ? currentPath.equals("/") : currentPath.equals(path) || currentPath.startsWith(path + "/");
     }
 }

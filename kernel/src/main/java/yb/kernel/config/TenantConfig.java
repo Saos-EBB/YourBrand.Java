@@ -40,9 +40,9 @@ public record TenantConfig(
 
     /** Farben der Seiten als Hex ({@code #rgb} oder {@code #rrggbb}). Fehlende Werte nimmt {@link #withDefaults()}. */
     public record Theme(String primary, String bg, String text) {
-        public static final String DEFAULT_PRIMARY = "#0b5cad";
-        public static final String DEFAULT_BG = "#ffffff";
-        public static final String DEFAULT_TEXT = "#1a1a1a";
+        public static final String DEFAULT_PRIMARY = "#FF5FC8";
+        public static final String DEFAULT_BG = "#141218";
+        public static final String DEFAULT_TEXT = "#F3EBF6";
 
         public Theme withDefaults() {
             return new Theme(primary == null ? DEFAULT_PRIMARY : primary, bg == null ? DEFAULT_BG : bg,

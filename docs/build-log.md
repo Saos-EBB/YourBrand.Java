@@ -313,3 +313,6 @@ Nach dem Review: alle ISO-Steuerzeichen (außer Tab im Betreff) und U+2028/2029 
 
 ## 2026-12-07 — fix(http): Origin null wie fehlender Origin
 Beim ersten Test im Browser (Brave) war jedes Formular 403 `http.csrf`: `Referrer-Policy: no-referrer` lässt Chromium `Origin: null` senden. Fix in `HttpServer.csrf`, Test `WebPagesTest.originNullCountsAsMissing`.
+
+## 2026-12-07 — feat(web): Look der OG
+Drei Runden Umbau nach Screenshots der Original-UI (`~/YourBrand`, Next.js): Runde 1 Tokens, Schrift, Shell (Seitenleiste, Tab-Leiste), Bausteine, Startseite; Runde 2 Chat und Discover; Runde 3 Auth (zentriert), Verbindungen, Konto, Profil, Admin, Rest. Bewertung gegen die OG pro Seite von 1/10 auf 7–8/10. Nur Templates, CSS, JS-Markup und `Page`/Nav-Helfer, keine Routen, Felder oder Rechte geändert. Theme-Defaults jetzt dunkel. Lizenztexte unter `LICENSES/`.

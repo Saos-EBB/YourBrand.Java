@@ -14,7 +14,7 @@
         <label for="auth-password">${page.t("auth.register.password")}</label>
         <input id="auth-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
     </p>
-    <p>
+    <p class="auth-consent">
         <input id="auth-consent" name="consent" type="checkbox" value="on" required>
         <label for="auth-consent">${page.t("auth.register.consent")} <a href="/legal/terms">${page.t("auth.register.terms")}</a>, <a href="/legal/privacy">${page.t("auth.register.privacy")}</a></label>
     </p>
@@ -23,3 +23,4 @@
     @endif
     <button type="submit">${page.t("auth.register.submit")}</button>
 </form>
+<p class="auth-switch">${page.t("auth.register.haveaccount")} <a href="/login">${page.t("auth.register.login")}</a></p>
