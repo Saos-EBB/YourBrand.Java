@@ -75,7 +75,7 @@ public final class WebRuntime {
     /** Die HTML-Fehlerseite für {@code HttpServer}: immer im Layout, Status und Titel aus den Texten. */
     public ErrorPages errorPages() {
         return (ctx, status, title, logId) -> {
-            Page page = page(ctx, status + " – " + title + " – " + tenantName);
+            Page page = page(ctx, status + " – " + title + " – " + tenantName, false);
             return layout(page, templates.render("kernel/error.jte",
                     params(page, new ErrorView(status, title, logId))));
         };
@@ -91,7 +91,7 @@ public final class WebRuntime {
     }
 
     private void respond(Context ctx, String template, Object model) {
-        Page page = page(ctx, null);
+        Page page = page(ctx, null, !Negotiation.isFetch(ctx));
         String body = templates.render(template, params(page, model));
         // Ein fetch von app.js will nur das Fragment, ein normaler Aufruf die ganze Seite.
         String html = Negotiation.isFetch(ctx) ? body : layout(page, body);
@@ -120,13 +120,27 @@ public final class WebRuntime {
      * hier nie: Fehlerseiten für 404 (unbekannter Pfad), 429 und 503 zeigen nur die öffentliche Navigation, so erreichen
      * unangemeldete Fluten die DB nicht.
      */
-    private Page page(Context ctx, String title) {
+    private Page page(Context ctx, String title, boolean badges) {
         Optional<Principal> user = Http.principal(ctx);
         List<Page.NavLink> links = nav.stream()
                 .filter(e -> visible(e.access(), user))
-                .map(e -> new Page.NavLink(texts.get(texts.defaultLanguage(), e.textKey()), e.path()))
+                .map(e -> new Page.NavLink(texts.get(texts.defaultLanguage(), e.textKey()), e.path(),
+                        badges && user.isPresent() ? badge(e, user.get()) : null))
                 .toList();
         return new Page(texts, tenantName, title == null ? tenantName : title, assets, links);
+    }
+
+    private static String badge(NavEntry e, Principal user) {
+        if (e.badge() == null) {
+            return null;
+        }
+        try {
+            int n = e.badge().count(user.userId());
+            return n <= 0 ? null : n > 99 ? "99+" : Integer.toString(n);
+        } catch (Exception ex) {
+            LOG.warn("Nav-Badge von Modul {} ({}) geworfen: {}", e.module(), e.path(), ex.getClass().getName());
+            return null;
+        }
     }
 
     /** Dieselbe Regel wie beim Zugriff auf die Route: PUBLIC immer, USER mit Principal, Rolle mit der Rolle, GUEST nur ohne Principal (nur für nav). */

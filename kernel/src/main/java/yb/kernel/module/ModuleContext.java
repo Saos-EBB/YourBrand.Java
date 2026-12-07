@@ -144,6 +144,16 @@ public final class ModuleContext {
         routes.nav(moduleName, textKey, path, access, order);
     }
 
+    /**
+     * Wie {@link #nav(String, String, String, Access, int)}, mit einer Zahl hinter dem Text (z. B. ungelesene
+     * Nachrichten). Der Kernel ruft {@code badge} nur für angemeldete User und sichtbare Einträge, nie auf
+     * Fehlerseiten. Ab 1 erscheint {@code <span class="nav-badge" data-nav-badge>N</span>}, ab 100 {@code 99+}.
+     * Wirft {@code badge}, fehlt nur die Zahl (WARN).
+     */
+    public void nav(String textKey, String path, Access access, int order, yb.kernel.web.NavBadge badge) {
+        routes.nav(moduleName, textKey, path, access, order, badge);
+    }
+
     /** Setzt den einen PrincipalResolver. Setzt ihn ein zweites Modul, ist das ein Startfehler. */
     public void principalResolver(PrincipalResolver resolver) {
         routes.principalResolver(moduleName, resolver);

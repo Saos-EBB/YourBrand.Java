@@ -9,14 +9,15 @@ public final class ChatViews {
     }
 
     /**
-     * Eine Nachricht. {@code text} ist null, wenn sie gelöscht oder nicht lesbar ist, {@code mediaKind} null ohne Datei.
+     * Eine Nachricht. {@code text} ist null, wenn sie gelöscht oder nicht lesbar ist, {@code mediaKind} null ohne Datei,
+     * {@code mediaExpired}, wenn die Datei abgelaufen ist oder {@code file_info} sie nicht kennt.
      */
     public record Message(String id, boolean mine, String text, boolean deleted, boolean unreadable, boolean edited,
-                          String mediaId, String mediaKind, String at) {
+                          String mediaId, String mediaKind, String at, boolean mediaExpired) {
     }
 
     /** Eine Unterhaltung: älteste Nachricht der Seite zuerst, {@code olderBefore} ist die Id für "ältere" (sonst null). */
-    public record Conversation(String otherId, String name, List<Message> messages, String olderBefore,
+    public record Conversation(String me, String otherId, String name, List<Message> messages, String olderBefore,
                                String readUpto) {
     }
 

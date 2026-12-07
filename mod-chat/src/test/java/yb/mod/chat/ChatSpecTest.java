@@ -1268,7 +1268,7 @@ class ChatSpecTest extends PostgresTest {
         UUID b = user();
         connect(a, b);
         UUID file = addMediaFile(a, "chat", "approved", false);
-        assertEquals(303, sendMedia(a, b, "a-text", file).statusCode());
+        assertEquals(303, sendMedia(a, b, "a-body", file).statusCode());
         assertEquals(303, send(b, a, "b-text").statusCode());
         UUID mb = lastMessage(a, b);
         UUID ma = messageIds(a, b).get(0);
@@ -1292,7 +1292,7 @@ class ChatSpecTest extends PostgresTest {
         HttpResponse<String> hr = history(b, a);
         String html = hr.body();
         assertTrue(html.contains("Nachricht gelöscht"), hr.statusCode() + " " + html);
-        assertFalse(html.contains("a-text"));
+        assertFalse(html.contains("a-body"));
     }
 
     @Test
