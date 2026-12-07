@@ -82,7 +82,7 @@ Tipp: `java -jar app/target/app.jar 2>&1 | tee /tmp/yb.log` und `grep -E 'setup=
 ## 9. Entdecken, Match, Chat
 
 1. `/discover`: Karte nach rechts wischen (oder Pfeil rechts, Button "Like"), nach links = Skip. Alternativ `/discover/grid` (Kacheln mit Filtern) und `/discover/preferences` (Radius, Alter).
-2. Bei gegenseitigem Like erscheint "Match!" (mit JS zusätzlich ein Live-Hinweis über WebSocket, `discover.match`). Die Verbindungen stehen unter `/connections`.
+2. Bei gegenseitigem Like erscheint "Match!" (der Server schickt zusätzlich das WebSocket-Event `discover.match` an beide, eine Seite zeigt es noch nicht an). Die Verbindungen stehen unter `/connections`.
 3. `/chat` listet die Unterhaltungen, `/chat/<id>` öffnet eine. Schreiben, bearbeiten (15 min), löschen (für mich oder für alle), Foto oder Audio mitschicken (Upload mit `purpose=chat`).
 
 ## 10. Zweiter Browser: live chatten
