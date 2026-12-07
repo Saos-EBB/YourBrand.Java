@@ -332,9 +332,9 @@ class WebPagesTest extends PostgresTest {
 
         assertEquals(200, res.statusCode());
         assertEquals("text/css; charset=utf-8", res.headers().firstValue("Content-Type").orElse(""));
-        assertTrue(res.body().contains("--primary: #0b5cad;"), res.body());
-        assertTrue(res.body().contains("--bg: #ffffff;"), res.body());
-        assertTrue(res.body().contains("--text: #1a1a1a;"), res.body());
+        assertTrue(res.body().contains("--primary: #FF5FC8;"), res.body());
+        assertTrue(res.body().contains("--bg: #141218;"), res.body());
+        assertTrue(res.body().contains("--text: #F3EBF6;"), res.body());
     }
 
     @Test

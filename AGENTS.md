@@ -23,7 +23,7 @@ kernel/                yb.kernel – Bibliothek
   ws/                  WebSockets (/ws: Origin, Principal, Limits, Nachrichten nach type, Räume), WsHandler, WsCall, WsHub
   storage/             Storage (Port), LocalDiskStorage (Pfad-Schutz, atomar, ohne Symlinks)
 kernel/src/main/jte/kernel/            Templates des Kernels (layout, start, error)
-kernel/src/main/resources/static/kernel/ app.js, base.css (theme.css wird erzeugt)
+kernel/src/main/resources/static/kernel/ app.js, base.css (Tokens, Shell, Bausteine), Schrift (theme.css wird erzeugt)
 kernel/src/main/resources/db/kernel/   Migrationen des Kernels
 kernel/src/main/resources/texts/kernel/ Texte des Kernels (http.*, ws.*), de + en
 mod-demo/              yb.mod.demo – Vorlage-Modul "demo" (inkl. db/demo/001.sql)
@@ -240,6 +240,7 @@ ctx.route(HandlerType.POST, "/demo/greet", RouteClass.NORMAL, Access.PUBLIC, c -
 - Prod nutzt vorübersetzte Templates (`jte-maven-plugin`, im Modul-POM `<plugin>` ohne Version eintragen). Dev: `"http": {"devTemplates": true}` lädt `kernel/src/main/jte` und `mod-<name>/src/main/jte` aus dem Arbeitsordner (Repo-Root) neu, braucht das JDK und ist **nur im Mandanten `dev` erlaubt** (jeder andere Slug ist ein Startfehler der Config). Die übersetzten Klassen liegen in einem Temp-Ordner des Systems, den ein Shutdown-Hook rekursiv löscht.
 - `/` (Startseite) und `/static/…` gehören dem Kernel und sind für Module reserviert. Die Startseite läuft wie eine Modul-Route durch den LoadGuard (LIGHT) und den Resolver. Fehlerseiten rufen den Resolver nie auf (unbekannte Pfade, 429, 503 zeigen nur die öffentliche Navigation), sie nutzen nur einen schon gesetzten Principal.
 - `ctx.nav`-Pfade: `^/([A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*)?$`, ohne `//`, `.` und `..`.
+- **Layout (Look der OG):** Dunkles Theme aus `theme` in `tenant.json` (Default `#FF5FC8` / `#141218` / `#F3EBF6`), Tokens als CSS-Variablen in `kernel/base.css` (`--accent`, `--on-accent`, Flächen, Rahmen, Radien), Schrift Plus Jakarta Sans selbst gehostet. Desktop: Seitenleiste 224 px; mobil: obere Leiste plus Tab-Leiste unten (`NavLink.tab()`), Rest im Menü. Das Icon eines Nav-Eintrags wählt `NavLink.icon()` nach Pfad-Präfix aus dem Sprite in `kernel/icon.jte` (Lucide), unbekannt ergibt ein neutrales Icon; Kurztext auf der Startseite aus `kernel.web.desc.<icon>`. `Page.authLayout()` ist für Gäste auf `/login`, `/register`, `/reset`, `/reset/confirm`, `/verify`, `/device/confirm` wahr: zentriertes Formular ohne Seitenleiste. **Bausteine statt eigener Stile:** `.btn` (primär), `.btn-sm`, `.btn-ghost`, `.btn-outline-danger`, `.round-btn`, `.icon-btn`, `.card`, `.group`, `.row`, `.chip`, `.chip-check`, `.badge`, `.avatar`; Aktionen in Listen immer klein (`.btn-sm`/`.btn-ghost`), nie gestapelte volle Buttons. Icon-only-Buttons brauchen `aria-label` aus `page.t`.
 
 ## Modul auth
 

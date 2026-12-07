@@ -127,7 +127,7 @@ public final class WebRuntime {
                 .map(e -> new Page.NavLink(texts.get(texts.defaultLanguage(), e.textKey()), e.path(),
                         badges && user.isPresent() ? badge(e, user.get()) : null))
                 .toList();
-        return new Page(texts, tenantName, title == null ? tenantName : title, assets, links);
+        return new Page(texts, tenantName, title == null ? tenantName : title, assets, links, ctx.path());
     }
 
     private static String badge(NavEntry e, Principal user) {

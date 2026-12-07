@@ -8,7 +8,7 @@
   "texts": { "default": "de", "languages": ["de", "en"] },
   "mail": { "type": "log", "from": "noreply@localhost" },
   "storage": { "type": "local", "path": "data/storage" },
-  "theme": { "primary": "#0b5cad", "bg": "#ffffff", "text": "#1a1a1a" },
+  "theme": { "primary": "#FF5FC8", "bg": "#141218", "text": "#F3EBF6" },
   "modules": ["demo", "legal", "auth", "security", "media", "profile", "connections", "discover", "chat", "devseed"],
   "config": {
     "demo": { "greeting": "servus" },

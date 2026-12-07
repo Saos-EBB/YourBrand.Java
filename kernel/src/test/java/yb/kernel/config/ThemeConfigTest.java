@@ -32,7 +32,7 @@ class ThemeConfigTest {
         TenantConfig cfg = ConfigLoader.load(VALID);
 
         assertNull(cfg.theme());
-        assertEquals(new TenantConfig.Theme("#0b5cad", "#ffffff", "#1a1a1a"), cfg.themeOrDefault());
+        assertEquals(new TenantConfig.Theme("#FF5FC8", "#141218", "#F3EBF6"), cfg.themeOrDefault());
         assertFalse(cfg.http().devTemplates());
     }
 
@@ -40,7 +40,7 @@ class ThemeConfigTest {
     void acceptsThreeAndSixDigitHexAndFillsMissingWithDefaults() throws IOException {
         TenantConfig cfg = load("\"theme\": { \"primary\": \"#AbC\", \"bg\": \"#112233\" }");
 
-        assertEquals(new TenantConfig.Theme("#AbC", "#112233", "#1a1a1a"), cfg.themeOrDefault());
+        assertEquals(new TenantConfig.Theme("#AbC", "#112233", "#F3EBF6"), cfg.themeOrDefault());
     }
 
     @Test

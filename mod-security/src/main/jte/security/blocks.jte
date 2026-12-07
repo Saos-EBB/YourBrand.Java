@@ -1,17 +1,19 @@
 @param yb.kernel.web.Page page
 @param yb.mod.security.SecurityViews.Blocks model
-<h1>${page.t("security.blocks.title")}</h1>
+<div class="page-head"><h1>${page.t("security.blocks.title")}</h1></div>
 @if(model.blocked().isEmpty())
-<p>${page.t("security.blocks.empty")}</p>
+<div class="empty-card"><p>${page.t("security.blocks.empty")}</p></div>
 @else
-<ul>
+<div class="group">
+<ul class="row-list">
 @for(String id : model.blocked())
-    <li data-blocked="${id}">
-        <span>${id}</span>
-        <form method="post" action="/security/unblock/${id}">
-            <button type="submit">${page.t("security.blocks.unblock")}</button>
+    <li class="row" data-blocked="${id}">
+        <div class="row-main"><span class="row-title">${id}</span></div>
+        <form class="row-actions" method="post" action="/security/unblock/${id}">
+            <button type="submit" class="btn-sm secondary">${page.t("security.blocks.unblock")}</button>
         </form>
     </li>
 @endfor
 </ul>
+</div>
 @endif

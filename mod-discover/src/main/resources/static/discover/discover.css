@@ -1,7 +1,51 @@
-.discover-card { max-width: 24rem; margin: 0 auto; touch-action: pan-y; user-select: none; }
-.discover-card img { width: 100%; height: auto; border-radius: 0.5rem; -webkit-user-drag: none; user-drag: none; }
-.discover-actions { display: flex; gap: 1rem; justify-content: space-between; }
-.discover-interests { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.discover-grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1rem; }
-.discover-grid img { width: 100%; height: auto; }
-.discover-match { font-weight: bold; }
+/* Entdecken: Deck, Grid, Einstellungen (OG-Look). Tokens aus kernel/base.css. */
+.discover-deck { max-width: 24rem; margin: 0 auto; }
+.discover-card { touch-action: pan-y; user-select: none; }
+.discover-photo, .tile {
+  position: relative; display: block; aspect-ratio: 3 / 4; overflow: hidden; background: var(--surface-high);
+  border: 1px solid var(--border); border-radius: var(--radius-card);
+}
+.discover-photo img, .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; user-drag: none; }
+.discover-nophoto { position: absolute; inset: 0; margin: auto; width: 4rem; height: 4rem; color: var(--outline); }
+.discover-info {
+  position: absolute; left: 0; right: 0; bottom: 0; display: block; padding: 3rem 1rem 1rem; color: #fff;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.85), rgb(0 0 0 / 0));
+}
+.discover-info h2 { margin: 0; font-size: 1.375rem; color: #fff; }
+.discover-age { font-weight: 400; opacity: 0.85; }
+.discover-where { display: flex; align-items: center; gap: 0.3rem; margin: 0; font-size: 0.8125rem; opacity: 0.85; }
+.discover-where .icon { width: 0.9rem; height: 0.9rem; }
+.discover-interests { list-style: none; padding: 0; margin: 0.75rem 0 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.discover-interests > li { margin: 0; }
+.discover-actions { display: flex; gap: 2rem; justify-content: center; margin-top: 1rem; }
+.discover-actions form { margin: 0; }
+.round-btn { width: 4rem; height: 4rem; min-height: 0; padding: 0; border-radius: 999px; }
+.round-btn .icon { width: 1.6rem; height: 1.6rem; }
+.round-skip { background: var(--surface); color: var(--text-variant); border: 1px solid var(--border); }
+.round-skip:hover { background: var(--surface-high); }
+.round-like { background: var(--accent); color: var(--on-accent); }
+.round-like .icon { fill: currentColor; }
+.discover-match { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; padding: 0.75rem 1rem; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-input); }
+.discover-match .icon { color: var(--accent); fill: var(--accent); }
+.discover-match a { margin-left: auto; }
+
+/* Grid */
+.filter-bar { padding: 1rem; margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); max-width: none; }
+.filter-bar label { margin: 0; }
+.filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; margin-bottom: 0.75rem !important; }
+.filter-row label { flex: 1 1 7rem; font-size: 0.75rem; }
+.filter-row input { margin-top: 0.25rem; }
+.filter-row button { flex: none; }
+.filter-chips { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.filter-chips > li { margin: 0; }
+.filter-chip { display: inline-flex !important; padding: 0.25rem 0.75rem; border-radius: 999px; background: var(--surface-high); color: var(--text-variant) !important; font-size: 0.75rem; cursor: pointer; border: 1px solid transparent; }
+.filter-chip input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+.filter-chip:has(input:checked) { background: color-mix(in srgb, var(--accent), transparent 80%); color: var(--accent) !important; border-color: var(--accent); }
+.filter-chip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.discover-grid { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.75rem; }
+.discover-grid > li { margin: 0; }
+.tile { color: #fff; }
+.tile:hover { text-decoration: none; }
+.tile-name { display: block; font-weight: 700; }
+@media (min-width: 640px) { .discover-grid { grid-template-columns: repeat(3, 1fr); gap: 1rem; } }
+@media (min-width: 1024px) { .discover-grid { grid-template-columns: repeat(4, 1fr); } }

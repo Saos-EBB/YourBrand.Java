@@ -90,19 +90,50 @@
   // ---------------------------------------------------------------- Nachrichten
   const find = (id) => (list && UUID.test(id) ? list.querySelector('li[data-message="' + id + '"]') : null);
 
+  const el = (tag, cls) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    return n;
+  };
+  const formatTime = (iso) => {
+    const t = new Date(iso);
+    return isNaN(t.getTime()) ? '' : t.toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  };
+  const scrollDown = () => window.scrollTo(0, document.body.scrollHeight);
+
+  // Gleiche Struktur wie in conversation.jte: li.msg > (Avatar) + div.msg-col > div.bubble + div.msg-foot.
   const addMessage = (d) => {
     if (!list || !UUID.test(d.id) || find(d.id)) return;
-    const li = document.createElement('li');
+    const at = typeof d.at === 'string' ? d.at : new Date().toISOString();
+    const mine = d.from === me;
+    const li = el('li', 'msg');
     li.setAttribute('data-message', d.id);
-    li.setAttribute('data-at', typeof d.at === 'string' ? d.at : new Date().toISOString());
-    if (d.from === me) li.setAttribute('data-mine', '1');
-    const span = document.createElement('span');
-    span.className = 'chat-text';
+    li.setAttribute('data-at', at);
+    if (mine) li.setAttribute('data-mine', '1');
+    const head = document.querySelector('[data-chat-initial]');
+    if (!mine && head) {
+      const av = el('span', 'avatar chat-avatar chat-avatar-sm');
+      av.setAttribute('aria-hidden', 'true');
+      av.textContent = head.textContent;
+      li.appendChild(av);
+    }
+    const col = el('div', 'msg-col');
+    const bubble = el('div', 'bubble');
+    const span = el('span', 'chat-text');
     span.textContent = typeof d.text === 'string' ? d.text : '';
-    li.appendChild(span);
-    const el = typeof d.mediaId === 'string' && UUID.test(d.mediaId) ? mediaElement(d.mediaKind, d.mediaId) : null;
-    if (el) li.appendChild(el);
+    bubble.appendChild(span);
+    const media = typeof d.mediaId === 'string' && UUID.test(d.mediaId) ? mediaElement(d.mediaKind, d.mediaId) : null;
+    if (media) bubble.appendChild(media);
+    col.appendChild(bubble);
+    const foot = el('div', 'msg-foot');
+    const time = el('time', 'chat-time');
+    time.setAttribute('datetime', at);
+    time.textContent = formatTime(at);
+    foot.appendChild(time);
+    col.appendChild(foot);
+    li.appendChild(col);
     list.appendChild(li);
+    scrollDown();
   };
 
   // Genau ein Element nach der Art im Frame (photo|audio|video), alles andere wird ignoriert.
@@ -129,10 +160,15 @@
   const deleteMessage = (d) => {
     const li = find(d.id);
     if (!li) return;
-    while (li.firstChild) li.removeChild(li.firstChild);
-    const em = document.createElement('em');
-    em.textContent = text('data-text-deleted');
-    li.appendChild(em);
+    const bubble = li.querySelector('.bubble');
+    if (bubble) {
+      while (bubble.firstChild) bubble.removeChild(bubble.firstChild);
+      const em = el('em', 'chat-deleted');
+      em.textContent = text('data-text-deleted');
+      bubble.appendChild(em);
+    }
+    const menu = li.querySelector('.msg-menu');
+    if (menu) menu.remove();
   };
 
   const inThisChat = (d) => (d.from === me && d.to === other) || (d.from === other && d.to === me);
@@ -286,6 +322,13 @@
     });
   }
 
-  if (list && other) sendRead();
+  document.querySelectorAll('time.chat-time[datetime]').forEach((t) => {
+    const f = formatTime(t.getAttribute('datetime'));
+    if (f) t.textContent = f;
+  });
+  if (list && other) {
+    scrollDown();
+    sendRead();
+  }
   connect();
 })();
