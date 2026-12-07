@@ -270,6 +270,7 @@ class SmokeTest extends PostgresTest {
             got = wsA.await("chat.message.new");
         }
         assertEquals(reply, got.path("text").asText());
+        assertEquals(reply, wsB.await("chat.message.new").path("text").asText());   // Echo an B: Warteschlange leeren
         assertNoPlaintext(reply);
 
         // 5. B blockiert A
