@@ -304,18 +304,40 @@ final class Discovery {
      * Blockierungen). Rückgabe {@code pending} oder {@code accepted}.
      */
     String like(UUID me, UUID target) {
+        return likeOutcome(me, target).result();
+    }
+
+    /** Ergebnis eines Likes. {@code freshMatch}: {@code accepted} und die beiden waren vorher nicht verbunden. */
+    record Liked(String result, boolean freshMatch) {
+    }
+
+    /**
+     * Wie {@link #like}, sagt aber, ob das Match neu ist. War das Ziel schon in {@code related_ids(me)} (angenommen
+     * oder von mir offen angefragt), ist ein {@code accepted} nur eine Wiederholung.
+     */
+    Liked likeOutcome(UUID me, UUID target) {
         limit(me);
         if (me.equals(target)) {
             throw new ApiError(400, "discover.self");
         }
-        String result = db.tx(me, c -> {
+        Liked out = db.tx(me, c -> {
             visible(c, me, target);
+            boolean known;
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT 1 FROM connections.related_ids(?) AS r(id) WHERE r.id = ?")) {
+                p.setObject(1, me);
+                p.setObject(2, target);
+                try (ResultSet rs = p.executeQuery()) {
+                    known = rs.next();
+                }
+            }
             try (PreparedStatement p = c.prepareStatement("SELECT connections.request(?, ?)")) {
                 p.setObject(1, me);
                 p.setObject(2, target);
                 try (ResultSet rs = p.executeQuery()) {
                     rs.next();
-                    return rs.getString(1);
+                    String result = rs.getString(1);
+                    return new Liked(result, "accepted".equals(result) && !known);
                 }
             } catch (SQLException e) {
                 String state = e.getSQLState();
@@ -328,14 +350,14 @@ final class Discovery {
                 throw new DbException("connections.request fehlgeschlagen (SQLState " + state + ")", e);
             }
         });
-        if (!"pending".equals(result) && !"accepted".equals(result)) {
+        if (!"pending".equals(out.result()) && !"accepted".equals(out.result())) {
             throw new ApiError(404, "discover.not_found");   // blocked
         }
         forget(me, target);
-        if ("accepted".equals(result)) {
+        if ("accepted".equals(out.result())) {
             matches.put(me + ">" + target, Boolean.TRUE);
         }
-        return result;
+        return out;
     }
 
     /** Skip: Zeile mit {@code skipped_at = now()} (Upsert), die Person verschwindet 30 Tage. */

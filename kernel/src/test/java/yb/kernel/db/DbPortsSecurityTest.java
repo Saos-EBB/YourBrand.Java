@@ -230,6 +230,34 @@ class DbPortsSecurityTest extends PostgresTest {
         rejects("prov.leak()", cons(FN), prov(FN));
     }
 
+    private static final String INTERNAL = "CREATE FUNCTION prov.internal() RETURNS integer LANGUAGE sql SECURITY DEFINER "
+            + "SET search_path = pg_catalog, pg_temp AS 'SELECT 1';\n"
+            + "REVOKE EXECUTE ON FUNCTION prov.internal() FROM PUBLIC;\n";
+
+    @Test
+    void undeclaredDefinerFunctionGrantedOnlyToOwnRoleIsAccepted() throws Exception {
+        sql(fn("sql", "pg_catalog, pg_temp", "SELECT 1"), INTERNAL + "GRANT EXECUTE ON FUNCTION prov.internal() TO prov;");
+        assertDoesNotThrow(() -> run(prov(FN), cons(FN)));
+    }
+
+    @Test
+    void undeclaredDefinerFunctionGrantedToThirdRoleIsRejected() throws Exception {
+        sql(fn("sql", "pg_catalog, pg_temp", "SELECT 1"),
+                INTERNAL + "GRANT EXECUTE ON FUNCTION prov.internal() TO prov;\n"
+                        + "GRANT EXECUTE ON FUNCTION prov.internal() TO third;");
+        Mod third = new Mod("third", Set.of(), Set.of(), Set.of());
+        rejects("prov.internal()", third, prov(FN), cons(FN));
+    }
+
+    @Test
+    void undeclaredDefinerFunctionGrantedToPublicIsRejectedEvenWithOwnGrant() throws Exception {
+        sql(fn("sql", "pg_catalog, pg_temp", "SELECT 1"),
+                "CREATE FUNCTION prov.internal() RETURNS integer LANGUAGE sql SECURITY DEFINER "
+                        + "SET search_path = pg_catalog, pg_temp AS 'SELECT 1';\n"
+                        + "GRANT EXECUTE ON FUNCTION prov.internal() TO prov;");
+        rejects("prov.internal()", prov(FN), cons(FN));
+    }
+
     @Test
     void privilegedExistingRoleIsRefused() throws Exception {
         sql("SELECT 1;");
