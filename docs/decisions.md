@@ -618,3 +618,6 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 
 **`data-text-*` und alte Tests.** Die Attribute der Unterhaltungsseite enthalten die Zeichenfolge `a-text` (`dat`**`a-text`**); `ChatSpecTest.gdprDeleteOwnContentTrue` prüfte per `contains("a-text")` und nutzt jetzt `a-body`.
 
+
+## 2026-12-07 — CSRF: `Origin: null` zählt wie ein fehlender Origin
+Chromium (Chrome, Brave, Edge) schickt bei `Referrer-Policy: no-referrer` für Formular-POSTs `Origin: null`. Die CSRF-Prüfung hat das als fremden Origin abgelehnt, im Browser ging deshalb kein Formular (Login, Registrierung, alles). Die Tests liefen nur mit HTTP-Clients, die einen echten Origin setzen. Jetzt gilt `null` wie ein fehlender Origin: dann genügt `Sec-Fetch-Site: same-origin`. Den Header setzt nur der Browser, eine fremde Seite kann ihn nicht fälschen. `null` ohne `same-origin` bleibt 403. `no-referrer` bleibt, damit Token-URLs (`/verify?token=…`) nie als Referrer rausgehen.
