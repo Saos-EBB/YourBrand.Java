@@ -109,6 +109,17 @@ public final class Page {
         return nav;
     }
 
+    private static final java.util.Set<String> AUTH_PATHS =
+            java.util.Set.of("/login", "/register", "/reset", "/reset/confirm", "/verify", "/device/confirm");
+
+    /**
+     * Ob die Seite im zentrierten Anmelde-Layout (ohne Seitenleiste) erscheint: nur auf den Anmelde-Pfaden und nur
+     * für Gäste (die Navigation enthält dann "Anmelden", einen Eintrag nur für Gäste).
+     */
+    public boolean authLayout() {
+        return AUTH_PATHS.contains(currentPath) && nav.stream().anyMatch(l -> "/login".equals(l.path()));
+    }
+
     /** Ob {@code path} der aktuelle Pfad ist oder ein Oberpfad davon ({@code /} nur bei genau {@code /}). */
     public boolean active(String path) {
         if (path == null || path.isEmpty()) {

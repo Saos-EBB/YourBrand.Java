@@ -17,4 +17,15 @@ class NavLinkTest {
         assertTrue(new Page.NavLink("x", "/logout").bottom());
         assertFalse(new Page.NavLink("x", "/chat").bottom());
     }
+
+    @Test
+    void authLayoutOnlyForGuestsOnAuthPaths() {
+        var texts = yb.kernel.texts.Texts.load(java.util.Map.of(), new yb.kernel.config.TenantConfig.Texts("de", java.util.List.of("de")), null);
+        var guest = java.util.List.of(new Page.NavLink("Anmelden", "/login"));
+        var user = java.util.List.of(new Page.NavLink("Chat", "/chat"));
+        assertTrue(new Page(texts, "t", "t", null, guest, "/login").authLayout());
+        assertTrue(new Page(texts, "t", "t", null, guest, "/reset/confirm").authLayout());
+        assertFalse(new Page(texts, "t", "t", null, guest, "/").authLayout());
+        assertFalse(new Page(texts, "t", "t", null, user, "/login").authLayout());
+    }
 }

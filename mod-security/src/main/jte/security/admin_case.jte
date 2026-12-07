@@ -1,8 +1,8 @@
 @param yb.kernel.web.Page page
 @param yb.mod.security.SecurityViews.CaseDetail model
-<h1>${page.t("security.admin.case")}</h1>
-<p><a href="/admin/cases">${page.t("security.admin.back")}</a></p>
-<dl>
+<div class="page-head"><h1>${page.t("security.admin.case")}</h1><a class="btn btn-secondary btn-sm" href="/admin/cases">${page.t("security.admin.back")}</a></div>
+<section class="group">
+<dl class="kv kv-wide">
     <dt>${page.t("security.admin.f.kind")}</dt><dd>${model.kind()}</dd>
     <dt>${page.t("security.admin.f.category")}</dt><dd>${model.category()}</dd>
     <dt>${page.t("security.admin.f.source")}</dt><dd>${model.source()}</dd>
@@ -16,25 +16,27 @@
     <dt>${page.t("security.admin.f.note")}</dt><dd>${model.note()}</dd>
     @endif
 </dl>
+</section>
 @if("photo".equals(model.mediaKind()))
-<img data-media="${model.refId()}" src="/media/${model.refId()}" alt="">
+<div class="group media-preview"><img data-media="${model.refId()}" src="/media/${model.refId()}" alt=""></div>
 @elseif("audio".equals(model.mediaKind()))
-<audio data-media="${model.refId()}" controls src="/media/${model.refId()}"></audio>
+<div class="group media-preview"><audio data-media="${model.refId()}" controls src="/media/${model.refId()}"></audio></div>
 @elseif("video".equals(model.mediaKind()))
-<video data-media="${model.refId()}" controls src="/media/${model.refId()}"></video>
+<div class="group media-preview"><video data-media="${model.refId()}" controls src="/media/${model.refId()}"></video></div>
 @endif
+<section class="group">
 <h2>${page.t("security.admin.events")}</h2>
-<ul>
+<ul class="row-list">
 @for(yb.mod.security.SecurityViews.Event e : model.events())
-    <li data-event="${e.action()}">
-        <span>${e.action()}</span>
-        <span>${e.actorId()}</span>
-        <span>${e.reason()}</span>
-        <time>${e.at()}</time>
+    <li class="row" data-event="${e.action()}">
+        <div class="row-main"><span class="row-title">${e.action()}</span><span class="row-sub">${e.actorId()}</span><span>${e.reason()}</span></div>
+        <time class="row-sub">${e.at()}</time>
     </li>
 @endfor
 </ul>
+</section>
 @if(model.open())
+<section class="group">
 <form method="post" action="/admin/cases/${model.id()}/action">
     <label for="admin-action">${page.t("security.admin.action")}</label>
     <select id="admin-action" name="action">
@@ -53,4 +55,5 @@
     <textarea id="admin-reason" name="reason" maxlength="1000" required></textarea>
     <button type="submit">${page.t("security.admin.submit")}</button>
 </form>
+</section>
 @endif

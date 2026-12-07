@@ -28,6 +28,19 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
     <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.9 4.2A10 10 0 0 1 12 4c7 0 10 8 10 8a13 13 0 0 1-1.7 2.7M6.6 6.6A13 13 0 0 0 2 12s3 8 10 8a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20"/></symbol>
 </defs></svg>
+@if(page.authLayout())
+<div class="auth-shell">
+    <main id="main" class="auth-main">
+        <a class="brand auth-brand" href="/"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><use href="#yb-logo"/></svg><span>${page.tenantName()}</span></a>
+        ${content}
+    </main>
+    <footer class="site-footer">
+        <a href="/legal/imprint">${page.t("kernel.web.imprint")}</a>
+        <a href="/legal/privacy">${page.t("kernel.web.privacy")}</a>
+        <a href="/legal/terms">${page.t("kernel.web.terms")}</a>
+    </footer>
+</div>
+@else
 <div class="shell">
     <aside class="sidebar">
         <a class="brand" href="/"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><use href="#yb-logo"/></svg><span>${page.tenantName()}</span></a>
@@ -88,5 +101,6 @@
         @endfor
     </nav>
 </div>
+@endif
 </body>
 </html>

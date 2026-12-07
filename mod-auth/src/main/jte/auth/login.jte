@@ -6,9 +6,9 @@
         <input id="auth-login" name="login" type="text" autocomplete="username" maxlength="254" required>
     </p>
     <p>
-        <label for="auth-password">${page.t("auth.login.password")}</label>
+        <span class="label-row"><label for="auth-password">${page.t("auth.login.password")}</label><a href="/reset">${page.t("auth.login.forgot")}</a></span>
         <input id="auth-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
     </p>
     <button type="submit">${page.t("auth.login.submit")}</button>
 </form>
-<p><a href="/reset">${page.t("auth.login.forgot")}</a></p>
+<p class="auth-switch">${page.t("auth.login.noaccount")} <a href="/register">${page.t("auth.login.register")}</a></p>
