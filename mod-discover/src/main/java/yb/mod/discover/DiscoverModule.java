@@ -20,7 +20,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 /**
- * Entdecken: Präferenzen, Skips und Ranking (Deck und Grid kommen mit dem nächsten PR). Das Ranking läuft in der DB
+ * Entdecken: Präferenzen, Skips, Ranking, Deck, Grid und Präferenzen-Seite. Das Ranking läuft in der DB
  * ({@code discover.rank}, INVOKER, mit RLS), Java cacht pro Viewer und prüft jeden Eintrag beim Abholen neu. Dieses
  * Modul sieht nie Koordinaten, nur die gestufte Entfernung aus {@code profile.nearby}.
  */
@@ -66,6 +66,7 @@ public final class DiscoverModule implements Module {
             }
         }));
         // Formular-POST: ohne fetch-Header 303 auf /discover, mit X-Requested-With: fetch JSON.
+        new DiscoverPages(ctx, d).register();
         ctx.route(HandlerType.POST, "/discover/like/{userId}", RouteClass.NORMAL, Access.USER, c -> {
             UUID me = Http.requirePrincipal(c).userId();
             UUID other = target(c);
@@ -80,12 +81,13 @@ public final class DiscoverModule implements Module {
                     LOG.warn("discover: WebSocket-Hinweis fehlgeschlagen ({})", e.getClass().getSimpleName());
                 }
             }
-            answer(c, result);
+            // Gegenseitiges Like: ohne JS zeigt /discover?match=<id> den Treffer (die Seite prüft ihn erneut).
+            answer(c, result, "accepted".equals(result) ? "/discover?match=" + other.toString() : "/discover");
         });
         ctx.route(HandlerType.POST, "/discover/skip/{userId}", RouteClass.NORMAL, Access.USER, c -> {
             UUID me = Http.requirePrincipal(c).userId();
             d.skip(me, target(c));
-            answer(c, "skipped");
+            answer(c, "skipped", "/discover");
         });
     }
 
@@ -98,12 +100,12 @@ public final class DiscoverModule implements Module {
         return UUID.fromString(raw);
     }
 
-    private static void answer(Context c, String result) {
+    private static void answer(Context c, String result, String location) {
         if (Negotiation.isFetch(c)) {
             c.header("Cache-Control", "no-store");
             c.json(Map.of("result", result));
         } else {
-            c.redirect("/discover", HttpStatus.SEE_OTHER);
+            c.redirect(location, HttpStatus.SEE_OTHER);
         }
     }
 

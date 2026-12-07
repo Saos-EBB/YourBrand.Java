@@ -9,11 +9,12 @@
   "mail": { "type": "log", "from": "noreply@localhost" },
   "storage": { "type": "local", "path": "data/storage" },
   "theme": { "primary": "#0b5cad", "bg": "#ffffff", "text": "#1a1a1a" },
-  "modules": ["demo", "legal", "auth", "security", "media", "profile", "connections", "discover", "chat"],
+  "modules": ["demo", "legal", "auth", "security", "media", "profile", "connections", "discover", "chat", "devseed"],
   "config": {
     "demo": { "greeting": "servus" },
     "auth": { "leakCheck": true, "devTrustNewDevices": true },
     "media": { "autoApprove": true },
+    "devseed": { "users": 30, "center": [48.2082, 16.3738], "radiusKm": 30 },
     "security": { "filters": [ { "name": "beispiel", "mode": "flag", "words": ["gratis coins"] } ] }
   }
 }

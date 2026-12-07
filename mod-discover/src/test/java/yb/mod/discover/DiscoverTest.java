@@ -336,10 +336,10 @@ class DiscoverTest extends PostgresTest {
         HttpResponse<String> r = post(alice, "/discover/like/" + bob, true);
         assertEquals(200, r.statusCode());
         assertEquals("pending", JSON.readTree(r.body()).get("result").asText());
-        // ohne fetch-Header: 303 auf /discover
+        // ohne fetch-Header: 303 auf /discover (bei Match mit ?match=<id>)
         r = post(bob, "/discover/like/" + alice, false);
         assertEquals(303, r.statusCode());
-        assertEquals("/discover", r.headers().firstValue("Location").orElse(null));
+        assertEquals("/discover?match=" + alice, r.headers().firstValue("Location").orElse(null));   // Match: Hinweis auf der Seite
         assertEquals("accepted", status());
         r = post(bob, "/discover/like/" + alice, true);
         assertEquals("accepted", JSON.readTree(r.body()).get("result").asText());
@@ -555,7 +555,7 @@ class DiscoverTest extends PostgresTest {
             assertFalse(body.toLowerCase().matches(".*(lat|lon|coord).*"), body);
         }
         // rank liefert genau diese Spalten, die Tabellen und der Vorschlag haben keine Standortfelder
-        assertEquals(List.of("user_id", "distance_km", "age", "shared", "score"), asDiscover(alice, c -> {
+        assertEquals(List.of("user_id", "distance_km", "age", "shared", "score", "interests"), asDiscover(alice, c -> {
             try (PreparedStatement p = c.prepareStatement("SELECT * FROM discover.rank(?, 1, 10, 1)")) {
                 p.setObject(1, alice);
                 try (ResultSet rs = p.executeQuery()) {

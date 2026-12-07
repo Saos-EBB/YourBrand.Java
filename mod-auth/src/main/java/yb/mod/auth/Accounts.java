@@ -112,33 +112,7 @@ final class Accounts {
                     }
                     role = "owner";
                 }
-                UUID id;
-                try (PreparedStatement p = c.prepareStatement("SELECT uuidv7()"); ResultSet rs = p.executeQuery()) {
-                    rs.next();
-                    id = rs.getObject(1, UUID.class);
-                }
-                byte[] emailEnc = ctx.crypto().fields().encrypt(email.getBytes(StandardCharsets.UTF_8),
-                        "auth.users.email_enc:" + id);
-                try (PreparedStatement p = c.prepareStatement(
-                        "INSERT INTO auth.users (id, handle, email_enc, email_hash, role) VALUES (?, ?, ?, ?, ?)")) {
-                    p.setObject(1, id);
-                    p.setString(2, handle);
-                    p.setBytes(3, emailEnc);
-                    p.setBytes(4, emailHash);
-                    p.setString(5, role);
-                    p.executeUpdate();
-                }
-                try (PreparedStatement p = c.prepareStatement(
-                        "INSERT INTO auth.credentials (user_id, kind, secret) VALUES (?, 'password', ?)")) {
-                    p.setObject(1, id);
-                    p.setBytes(2, passwordHash);
-                    p.executeUpdate();
-                }
-                try (PreparedStatement p = c.prepareStatement("SELECT legal.record_consent(?, ?)")) {
-                    p.setObject(1, id);
-                    p.setArray(2, c.createArrayOf("text", new String[]{"terms", "privacy"}));
-                    p.execute();
-                }
+                UUID id = insertUser(c, handle, email, emailHash, passwordHash, role, false);
                 String token = Tokens.generate();
                 try (PreparedStatement p = c.prepareStatement(
                         "INSERT INTO auth.tokens (token_hash, user_id, purpose, expires_at) "
@@ -172,6 +146,65 @@ final class Accounts {
                     scheduleMail(MailJob.EXISTS, email, "");
                     return null;
                 });
+            }
+        }
+    }
+
+    /** Legt User, Passwort und Einwilligung an (gemeinsam für Registrierung und Dev-Seed). Gibt die Id zurück. */
+    private UUID insertUser(Connection c, String handle, String email, byte[] emailHash, byte[] passwordHash,
+                            String role, boolean verified) throws SQLException {
+        UUID id;
+        try (PreparedStatement p = c.prepareStatement("SELECT uuidv7()"); ResultSet rs = p.executeQuery()) {
+            rs.next();
+            id = rs.getObject(1, UUID.class);
+        }
+        byte[] emailEnc = ctx.crypto().fields().encrypt(email.getBytes(StandardCharsets.UTF_8),
+                "auth.users.email_enc:" + id);
+        try (PreparedStatement p = c.prepareStatement(
+                "INSERT INTO auth.users (id, handle, email_enc, email_hash, role, verified_at) "
+                        + "VALUES (?, ?, ?, ?, ?, CASE WHEN ? THEN now() END)")) {
+            p.setObject(1, id);
+            p.setString(2, handle);
+            p.setBytes(3, emailEnc);
+            p.setBytes(4, emailHash);
+            p.setString(5, role);
+            p.setBoolean(6, verified);
+            p.executeUpdate();
+        }
+        try (PreparedStatement p = c.prepareStatement(
+                "INSERT INTO auth.credentials (user_id, kind, secret) VALUES (?, 'password', ?)")) {
+            p.setObject(1, id);
+            p.setBytes(2, passwordHash);
+            p.executeUpdate();
+        }
+        try (PreparedStatement p = c.prepareStatement("SELECT legal.record_consent(?, ?)")) {
+            p.setObject(1, id);
+            p.setArray(2, c.createArrayOf("text", new String[]{"terms", "privacy"}));
+            p.execute();
+        }
+        return id;
+    }
+
+    /** Dev-Seed: verifiziertes Konto ohne Mail. Gibt es den Handle (ohne Groß/Klein) schon, dessen Id, sonst die neue. */
+    UUID createVerified(String handle, String email, byte[] passwordHash) {
+        byte[] emailHash = ctx.crypto().search().hash(AuthModule.EMAIL_CONTEXT, email.strip().toLowerCase(java.util.Locale.ROOT));
+        return ctx.db().tx(null, c -> {
+            Optional<UUID> existing = findByHandle(c, handle);
+            return existing.isPresent() ? existing.get()
+                    : insertUser(c, handle, email, emailHash, passwordHash, "user", true);
+        });
+    }
+
+    Optional<UUID> findByHandle(String handle) {
+        return ctx.db().tx(null, c -> findByHandle(c, handle));
+    }
+
+    private static Optional<UUID> findByHandle(Connection c, String handle) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT id FROM auth.users WHERE lower(handle) = lower(?) AND deleted_at IS NULL")) {
+            p.setString(1, handle);
+            try (ResultSet rs = p.executeQuery()) {
+                return rs.next() ? Optional.of(rs.getObject(1, UUID.class)) : Optional.empty();
             }
         }
     }

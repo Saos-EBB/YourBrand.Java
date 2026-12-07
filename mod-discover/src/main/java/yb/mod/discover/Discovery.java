@@ -32,7 +32,7 @@ final class Discovery {
     static final int MAX_NEXT = 100;
 
     /** Ein Eintrag der gecachten Rangliste: Entfernung in Stufen und die gemeinsamen Interessen-Ids. */
-    record Ranked(UUID userId, int distanceKm, int[] shared) {
+    record Ranked(UUID userId, int distanceKm, int[] shared, int[] all) {
     }
 
     private final ModuleDb db;
@@ -46,6 +46,10 @@ final class Discovery {
     /** Aktionen pro User und Stunde, pro JVM. Caffeine kann bei Last verdrängen (dann beginnt das Fenster neu). */
     private final Cache<UUID, AtomicInteger> actions = Caffeine.newBuilder()
             .expireAfterWrite(Duration.ofHours(1)).maximumSize(100_000).build();
+
+    /** Treffer-Marker (me > other) nach einem Like mit Ergebnis accepted, 10 min. */
+    private final Cache<String, Boolean> matches = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofMinutes(10)).maximumSize(100_000).build();
 
     Discovery(ModuleDb db, DiscoverConfig cfg, boolean security) {
         this.db = db;
@@ -89,7 +93,7 @@ final class Discovery {
                 Card card = valid.get(r.userId());
                 if (card != null && out.size() < want) {
                     out.add(new Candidate(r.userId(), card.name(), card.age(), r.distanceKm(), card.photo(),
-                            Interests.slugs(r.shared())));
+                            Interests.slugs(r.shared()), Interests.slugs(r.all())));
                 }
             }
             if (valid.size() < cached.size()) {
@@ -118,14 +122,15 @@ final class Discovery {
                 return List.<Ranked>of();
             }
             try (PreparedStatement p = c.prepareStatement(
-                    "SELECT user_id, distance_km, shared FROM discover.rank(?, ?, ?, ?)")) {
+                    "SELECT user_id, distance_km, shared, interests FROM discover.rank(?, ?, ?, ?)")) {
                 p.setObject(1, viewer);
                 p.setInt(2, LIST_SIZE);
                 p.setInt(3, cfg.wInterest());
                 p.setInt(4, cfg.wDistance());
                 try (ResultSet rs = p.executeQuery()) {
                     while (rs.next()) {
-                        out.add(new Ranked(rs.getObject(1, UUID.class), rs.getInt(2), ids(rs.getArray(3))));
+                        out.add(new Ranked(rs.getObject(1, UUID.class), rs.getInt(2), ids(rs.getArray(3)),
+                                ids(rs.getArray(4))));
                     }
                 }
             }
@@ -183,6 +188,24 @@ final class Discovery {
             List<Ranked> keep = l.stream().filter(r -> !r.userId().equals(target)).toList();
             return keep.isEmpty() ? null : keep;
         });
+    }
+
+    /** Hat der Viewer eine veröffentlichte Karte? Ohne sie gibt es kein Deck (Hinweis auf /profile/edit). */
+    boolean hasProfile(UUID viewer) {
+        return db.tx(viewer, c -> hasCard(c, viewer));
+    }
+
+    /**
+     * Einmaliger Treffer-Hinweis: nur wenn {@code like} für genau dieses Paar {@code accepted} lieferte (10 min), und er
+     * wird beim ersten Abfragen verbraucht. Eine gefälschte oder fremde Id findet nichts. Pro JVM (Caffeine).
+     */
+    boolean consumeMatch(UUID me, UUID other) {
+        return matches.asMap().remove(me + ">" + other) != null;
+    }
+
+    /** Zählt eine Aktion ins Stundenlimit (auch für das Speichern der Präferenzen). */
+    void countAction(UUID user) {
+        limit(user);
     }
 
     // ---- Präferenzen ----
@@ -331,6 +354,9 @@ final class Discovery {
             throw new ApiError(404, "discover.not_found");   // blocked
         }
         forget(me, target);
+        if ("accepted".equals(out.result())) {
+            matches.put(me + ">" + target, Boolean.TRUE);
+        }
         return out;
     }
 
