@@ -46,6 +46,7 @@ Vor dem ersten Start `.env` anlegen und die Keys erzeugen, siehe [README → Sta
 - **Nach Änderungen an Rollen oder `ext`** die Dev-DB neu aufsetzen: `docker compose -f compose.dev.yml down -v && … up -d`
 
 ## Wo steht was
+- Alles lokal durchklicken (Seed, Match, Chat, Admin) → [testen.md](testen.md)
 - Regeln und Anleitungen für Module → [AGENTS.md](../AGENTS.md)
 - Entscheidungen mit Begründung → [decisions.md](decisions.md)
 - Was gebaut wurde und was bewusst nicht → [build-log.md](build-log.md)

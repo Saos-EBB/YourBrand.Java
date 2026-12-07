@@ -31,6 +31,7 @@ Aktiv ist ein Modul, wenn es in `modules` der `tenant.json` steht.
 ## Dokumentation
 
 - [docs/overview.md](docs/overview.md) — Kurzüberblick mit Fallen und Links
+- [docs/testen.md](docs/testen.md) — Schritt für Schritt alles lokal durchklicken (Seed, Match, Chat, Admin)
 - [AGENTS.md](AGENTS.md) — Regeln und Anleitungen für Module (Routen, Jobs, DB-Ports, Seiten …)
 - [docs/decisions.md](docs/decisions.md) — Entscheidungen mit Begründung
 - [docs/build-log.md](docs/build-log.md) — was wann gebaut wurde und was bewusst nicht
