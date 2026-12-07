@@ -136,7 +136,9 @@ public final class HttpServer {
 
     /**
      * CSRF-Schutz für jeden schreibenden Request (POST, PUT, PATCH, DELETE): {@code Origin} muss exakt in
-     * {@code http.allowedOrigins} stehen. Fehlt {@code Origin}, genügt {@code Sec-Fetch-Site: same-origin}.
+     * {@code http.allowedOrigins} stehen. Fehlt {@code Origin} oder ist er {@code null}, genügt
+     * {@code Sec-Fetch-Site: same-origin}: Chromium schickt bei {@code Referrer-Policy: no-referrer} für Formulare
+     * {@code Origin: null}, und {@code Sec-Fetch-Site} kann eine Seite nicht setzen.
      * Sonst 403 {@code http.csrf}. Setzt voraus, dass Session-Cookies {@code SameSite=Lax} (oder strenger) sind.
      */
     private static void csrf(Context ctx, Set<String> allowedOrigins) {
@@ -144,7 +146,7 @@ public final class HttpServer {
             return;
         }
         String origin = ctx.header("Origin");
-        boolean ok = origin != null
+        boolean ok = origin != null && !"null".equals(origin)
                 ? allowedOrigins.contains(origin)
                 : "same-origin".equals(ctx.header("Sec-Fetch-Site"));
         if (!ok) {

@@ -607,7 +607,7 @@ byte[] h = ctx.crypto().search().hash("auth.user.email", email.strip().toLowerCa
 
 ## Regeln
 
-- **CSRF:** Jeder POST, PUT, PATCH und DELETE (auch Modul-APIs und Uploads) braucht einen `Origin` aus `http.allowedOrigins`. Fehlt `Origin`, genügt `Sec-Fetch-Site: same-origin`, sonst 403 `http.csrf`. Der Kernel prüft das global. **Clients außerhalb des Browsers (curl, Apps) müssen bei jedem schreibenden Request einen passenden `Origin` mitsenden**, sonst 403. Session-Cookies (Modul auth) müssen `SameSite=Lax` oder strenger sein. **Keine Zustandsänderung über GET**, denn GET wird nicht geprüft.
+- **CSRF:** Jeder POST, PUT, PATCH und DELETE (auch Modul-APIs und Uploads) braucht einen `Origin` aus `http.allowedOrigins`. Fehlt `Origin` oder ist er `null` (Chromium schickt bei `Referrer-Policy: no-referrer` für Formulare `Origin: null`), genügt `Sec-Fetch-Site: same-origin`, sonst 403 `http.csrf`. Der Kernel prüft das global. **Clients außerhalb des Browsers (curl, Apps) müssen bei jedem schreibenden Request einen passenden `Origin` mitsenden**, sonst 403. Session-Cookies (Modul auth) müssen `SameSite=Lax` oder strenger sein. **Keine Zustandsänderung über GET**, denn GET wird nicht geprüft.
 - **CSP:** Jede Antwort trägt eine strenge `Content-Security-Policy` (`default-src 'self'`, `script-src 'self'`, `style-src 'self'`, …). Also kein Inline-JS, kein `style=` und kein Inline-`<style>` in Templates, Farben über CSS-Variablen.
 - Jede Route braucht eine explizite `Access`-Angabe, es gibt keinen Default.
 - Fehler aus Handlern immer als `throw new ApiError(status, "modul.grund")`, nie selbst einen Fehler-Body bauen. Der Kernel macht daraus `application/problem+json`.
