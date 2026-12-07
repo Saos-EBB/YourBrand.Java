@@ -610,6 +610,9 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 
 **Tippen prüft vor dem Limit.** Ist das 2-s-Fenster noch zu, wird ohne DB verworfen (nicht verbrauchende Vorprüfung). Ein abgelehntes Signal (nicht verbunden, aus, blockiert) verbraucht das 2-Sekunden-Fenster nicht; jedes Signal kostet aber eine kurze Lese-tx (begrenzt durch `ws.maxMessagesPerSecond`).
 
+## 2026-12-07 — DbPorts: eigene Modulrolle darf interne Definer-Funktionen halten
+`checkUndeclared` verlangte, dass eine undeklarierte SECURITY-DEFINER-Funktion im freigegebenen Schema an niemanden außer den Owner vergeben ist. Das scheiterte an legitimen internen Funktionen (z. B. `connections.decline`), die der Anbieter nur seiner **eigenen** Rolle gibt. Jetzt ist zusätzlich die Rolle gleichen Namens wie das Schema erlaubt, jede andere Rolle und PUBLIC bleiben Startfehler (Tests: `DbPortsSecurityTest`, auch eine existierende fremde Rolle). **Folge:** Solche Funktionen laufen als `yb_migrator`, und das Anbieter-Modul darf sie mit seiner Rolle aufrufen, ohne dass sie in `dbPorts` stehen. Der Kernel prüft ihren Inhalt nicht. Sie gehören in den Code-Review wie die Funktionen in `dbPorts` (Eigentümer, `search_path`, Prüfung des Users der tx).
+
 
 **Nav-Badge läuft auf dem Request-Thread.** Eine mengenbasierte Abfrage (höchstens 200 Unterhaltungen) pro vollständiger Seite für jeden eingeloggten User, ohne Cache; fetch-Fragmente rechnen keinen Badge. Bei Last wäre ein kurzer Cache pro User der nächste Schritt; bewusst nicht gebaut.
 

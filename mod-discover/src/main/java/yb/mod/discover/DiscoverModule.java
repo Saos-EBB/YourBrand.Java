@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
  */
 public final class DiscoverModule implements Module {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(DiscoverModule.class);
+
     private static final Pattern UUID_FORM =
             Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
@@ -67,9 +69,20 @@ public final class DiscoverModule implements Module {
         new DiscoverPages(ctx, d).register();
         ctx.route(HandlerType.POST, "/discover/like/{userId}", RouteClass.NORMAL, Access.USER, c -> {
             UUID me = Http.requirePrincipal(c).userId();
-            String result = d.like(me, target(c));
+            UUID other = target(c);
+            Discovery.Liked liked = d.likeOutcome(me, other);
+            String result = liked.result();
+            if (liked.freshMatch()) {   // nur ein neues Match, eine Wiederholung schickt nichts
+                // Nach dem Commit: ein Fehler beim Benachrichtigen darf das erfolgreiche Like nicht zum Fehler machen.
+                try {
+                    ctx.wsHub().publish("user:" + me, "discover.match", Map.of("with", other.toString()));
+                    ctx.wsHub().publish("user:" + other, "discover.match", Map.of("with", me.toString()));
+                } catch (RuntimeException e) {
+                    LOG.warn("discover: WebSocket-Hinweis fehlgeschlagen ({})", e.getClass().getSimpleName());
+                }
+            }
             // Gegenseitiges Like: ohne JS zeigt /discover?match=<id> den Treffer (die Seite prüft ihn erneut).
-            answer(c, result, "accepted".equals(result) ? "/discover?match=" + target(c).toString() : "/discover");
+            answer(c, result, "accepted".equals(result) ? "/discover?match=" + other.toString() : "/discover");
         });
         ctx.route(HandlerType.POST, "/discover/skip/{userId}", RouteClass.NORMAL, Access.USER, c -> {
             UUID me = Http.requirePrincipal(c).userId();
