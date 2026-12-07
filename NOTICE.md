@@ -21,3 +21,11 @@ Dieses Repo enthält keinen Code von libvips, FFmpeg, libvpx oder libopus und li
 - libvpx: BSD-3-Clause plus Patentlizenz ("Additional IP Rights Grant"). Quelle: https://chromium.googlesource.com/webm/libvpx
 - libopus: BSD-3-Clause. Quelle: https://opus-codec.org
 - **Offen:** ob die Patentlizenz für VP9 für den kommerziellen Betrieb reicht, ist nicht geklärt (siehe `docs/decisions.md`, "Offen: VP9-Patentfrage").
+
+## Plus Jakarta Sans (Schrift)
+
+- Lizenz: SIL Open Font License 1.1, Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans). Datei: `kernel/src/main/resources/static/kernel/plus-jakarta-sans-latin.woff2`, selbst gehostet (die CSP erlaubt keine externen Schriften). Lizenztext: https://openfontlicense.org
+
+## Lucide (Icons)
+
+- Lizenz: ISC, Copyright (c) Lucide Contributors (https://lucide.dev). Die Icon-Pfade in `kernel/src/main/jte/kernel/icon.jte` sind daraus kopiert.
