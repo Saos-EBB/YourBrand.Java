@@ -310,3 +310,6 @@ Nach dem Review: alle ISO-Steuerzeichen (außer Tab im Betreff) und U+2028/2029 
 ## 2026-12-04 — chore(repo): Repo-Basis
 **Was:** git init, `.gitignore` (Java, Maven, IntelliJ, VS Code, Emacs, `.env`), `.editorconfig`.
 **Nicht gebaut:** keine Lizenz, kein `.gitattributes`.
+
+## 2026-12-07 — fix(http): Origin null wie fehlender Origin
+Beim ersten Test im Browser (Brave) war jedes Formular 403 `http.csrf`: `Referrer-Policy: no-referrer` lässt Chromium `Origin: null` senden. Fix in `HttpServer.csrf`, Test `WebPagesTest.originNullCountsAsMissing`.

@@ -456,6 +456,16 @@ class WebPagesTest extends PostgresTest {
     }
 
     @Test
+    void originNullCountsAsMissing() throws Exception {
+        // Chromium sendet bei Referrer-Policy no-referrer für Formulare Origin: null
+        assertEquals("posted", send(write("POST", "null", "same-origin")).body());
+        for (String site : List.of("cross-site", "same-site", "none")) {
+            assertProblem(send(write("POST", "null", site)), 403, "http.csrf", site);
+        }
+        assertProblem(send(write("POST", "null", null)), 403, "http.csrf", "null ohne Sec-Fetch-Site");
+    }
+
+    @Test
     void secFetchSiteSameOriginWithoutOriginPasses() throws Exception {
         assertEquals("posted", send(write("POST", null, "same-origin")).body());
         assertProblem(send(write("POST", null, "cross-site")), 403, "http.csrf", "cross-site");
