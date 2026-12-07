@@ -103,6 +103,12 @@ public final class ModuleRoutes {
 
     /** Meldet einen Navigationseintrag an. Der Text-Key gehört dem Modul, der Pfad ist ein einfacher absoluter Pfad. */
     public synchronized void nav(String module, String textKey, String path, Access access, int order) {
+        nav(module, textKey, path, access, order, null);
+    }
+
+    /** Wie {@link #nav(String, String, String, Access, int)}, mit einer Zahl hinter dem Text ({@code badge} darf null sein). */
+    public synchronized void nav(String module, String textKey, String path, Access access, int order,
+                                 yb.kernel.web.NavBadge badge) {
         requireNotInstalled(module, "nav()");
         Objects.requireNonNull(access, "access");
         if (textKey == null || !textKey.startsWith(module + ".")) {
@@ -114,7 +120,7 @@ public final class ModuleRoutes {
             throw new ModuleException("Modul '" + module + "': nav-Pfad muss auf " + NAV_PATH.pattern()
                     + " passen, ist '" + path + "'");
         }
-        navEntries.add(new NavEntry(module, textKey, path, access, order));
+        navEntries.add(new NavEntry(module, textKey, path, access, order, badge));
     }
 
     /** Die angemeldeten Navigationseinträge, nach {@code order} und dann Anmeldereihenfolge sortiert. */

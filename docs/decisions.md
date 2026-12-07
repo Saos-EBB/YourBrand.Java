@@ -609,3 +609,9 @@ Javalin 7.2.4 nutzt als Default-JSON-Mapper `io.javalin.json.JavalinJackson` (Ja
 **Lesemarke bei ausgeschalteten Gelesen-Marken (angenommen):** `chat.read` rückt die eigene Marke auch weiter, wenn `read_receipts` aus ist (der Ungelesen-Zähler braucht sie). Schaltet der User es später ein, sieht die Gegenseite die bis dahin erreichte Position (`data-read-upto`). Das Verhalten bleibt so.
 
 **Tippen prüft vor dem Limit.** Ist das 2-s-Fenster noch zu, wird ohne DB verworfen (nicht verbrauchende Vorprüfung). Ein abgelehntes Signal (nicht verbunden, aus, blockiert) verbraucht das 2-Sekunden-Fenster nicht; jedes Signal kostet aber eine kurze Lese-tx (begrenzt durch `ws.maxMessagesPerSecond`).
+
+
+**Nav-Badge läuft auf dem Request-Thread.** Eine mengenbasierte Abfrage (höchstens 200 Unterhaltungen) pro vollständiger Seite für jeden eingeloggten User, ohne Cache; fetch-Fragmente rechnen keinen Badge. Bei Last wäre ein kurzer Cache pro User der nächste Schritt; bewusst nicht gebaut.
+
+**`data-text-*` und alte Tests.** Die Attribute der Unterhaltungsseite enthalten die Zeichenfolge `a-text` (`dat`**`a-text`**); `ChatSpecTest.gdprDeleteOwnContentTrue` prüfte per `contains("a-text")` und nutzt jetzt `a-body`.
+

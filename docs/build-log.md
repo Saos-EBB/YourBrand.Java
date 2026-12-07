@@ -1,5 +1,9 @@
 # Build-Log
 
+## 2026-12-06 — feat(chat): pages and client
+**Was:** Kernel: `ctx.nav(..., NavBadge)` (Zahl hinter dem Nav-Text, nur für User, nie auf Fehlerseiten, `99+`, wirft der Badge nur WARN). chat: Übersicht und Unterhaltung mit Container, Upload, Presence und Tipp-Anzeige, abgelaufene Medien (`chat.media.expired`), Nav-Badge mit Ungelesen-Summe, `static/chat/chat.js` (WebSocket mit Backoff, Senden per fetch, Gelesen, Tippen, Ping, Presence, Upload), Texte de/en. Tests: `ChatPagesTest` 5, `WebPagesTest` +2.
+**Nicht gebaut:** Live-Update des Nav-Badges, Bearbeiten/Löschen-Knöpfe an per JS angehängten Nachrichten.
+
 ## 2026-12-06 — feat(devseed): seed test users for dev
 **Was:** Neues Modul `mod-devseed` (nur Mandant dev, sonst Startfehler): Job `devseed.seed` legt `seed_01`… mit verifiziertem Konto, veröffentlichtem Profil (Alter 20 bis 45, Standort im Kreis, 3 bis 6 Interessen) und generiertem Foto an, `devseed.attach_photos` setzt das Foto nach der Freigabe. Seite `/devseed` (Owner): alle Seed-User liken mich, 3 Matches mit Nachricht. Neue Seed-Ports in `ports/yb.ports.devseed` (`SeedAccounts`, `SeedProfiles`, `SeedMedia`, `SeedChat`), von auth, profile, media und chat nur im Mandanten dev registriert. Dafür gekapselt: `Accounts.insertUser`, `MediaUploads.store`, `ChatRoutes.deliver` (Routen nutzen denselben Code). `tenants/dev` aktiviert `devseed`.
 **Tests:** `DevseedTest` 7, `AuthSeedTest` 3, `ProfileSeedTest` 2, `MediaSeedTest` 3, `ChatTest` +2.
