@@ -142,7 +142,8 @@ class ProfileSchemaTest extends PostgresTest {
     }
 
     private static LocalDate TODAY() {
-        return LocalDate.now(java.time.ZoneOffset.UTC);
+        // pgjdbc setzt die Session-Zeitzone aus der JVM-Zone: current_date der DB ist das lokale Datum, nicht UTC.
+        return LocalDate.now();
     }
 
     private static ApiError api(Runnable r) {

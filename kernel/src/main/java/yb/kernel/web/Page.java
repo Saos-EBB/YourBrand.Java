@@ -10,8 +10,11 @@ import java.util.List;
  */
 public final class Page {
 
-    /** Ein sichtbarer Navigationseintrag: fertiger Text und Pfad. */
-    public record NavLink(String text, String path) {
+    /** Ein sichtbarer Navigationseintrag: fertiger Text, Pfad und die Zahl dahinter ({@code badge}, null = keine). */
+    public record NavLink(String text, String path, String badge) {
+        public NavLink(String text, String path) {
+            this(text, path, null);
+        }
     }
 
     private final Texts texts;

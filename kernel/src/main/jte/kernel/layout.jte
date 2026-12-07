@@ -16,7 +16,7 @@
     <nav aria-label="${page.t("kernel.web.menu")}">
         <ul>
             @for(var link : page.nav())
-                <li><a href="${link.path()}">${link.text()}</a></li>
+                <li><a href="${link.path()}">${link.text()}</a>@if(link.badge() != null) <span class="nav-badge" data-nav-badge>${link.badge()}</span>@endif</li>
             @endfor
         </ul>
     </nav>
