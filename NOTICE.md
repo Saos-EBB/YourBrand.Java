@@ -24,8 +24,8 @@ Dieses Repo enthält keinen Code von libvips, FFmpeg, libvpx oder libopus und li
 
 ## Plus Jakarta Sans (Schrift)
 
-- Lizenz: SIL Open Font License 1.1, Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans). Datei: `kernel/src/main/resources/static/kernel/plus-jakarta-sans-latin.woff2`, selbst gehostet (die CSP erlaubt keine externen Schriften). Lizenztext: https://openfontlicense.org
+- Lizenz: SIL Open Font License 1.1, Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans). Datei: `kernel/src/main/resources/static/kernel/plus-jakarta-sans-latin.woff2`, selbst gehostet (die CSP erlaubt keine externen Schriften). Lizenztext: [`LICENSES/OFL-1.1-PlusJakartaSans.txt`](LICENSES/OFL-1.1-PlusJakartaSans.txt)
 
 ## Lucide (Icons)
 
-- Lizenz: ISC, Copyright (c) Lucide Contributors (https://lucide.dev). Die Icon-Pfade in `kernel/src/main/jte/kernel/icon.jte` sind daraus kopiert.
+- Lizenz: ISC, Copyright (c) Lucide Contributors (https://lucide.dev). Die Icon-Pfade in `kernel/src/main/jte/kernel/icon.jte` sind daraus kopiert. Lizenztext: [`LICENSES/ISC-Lucide.txt`](LICENSES/ISC-Lucide.txt)

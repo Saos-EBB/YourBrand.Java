@@ -55,6 +55,7 @@
 .composer { position: sticky; bottom: var(--bar-h); z-index: 20; display: flex; align-items: flex-end; gap: 0.5rem; margin: 0 -1rem; padding: 0.6rem 1rem; background: color-mix(in srgb, var(--bg), transparent 5%); backdrop-filter: blur(12px); border-top: 1px solid var(--border); }
 .composer textarea { flex: 1; min-height: 44px; max-height: 8rem; height: 44px; padding: 0.7rem 1.1rem; resize: none; border-radius: 999px; }
 .composer .chat-clip { cursor: pointer; margin: 0; flex: none; }
+.composer .chat-clip:focus-within { outline: 2px solid var(--accent, #FF5FC8); outline-offset: 2px; border-radius: 999px; }
 .send-btn { flex: none; width: 2.75rem; height: 2.75rem; min-height: 0; padding: 0; border-radius: 999px; }
 .send-btn .icon { width: 1.2rem; height: 1.2rem; }
 .chat-note { margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--text-variant); }
