@@ -1,101 +1,69 @@
+🇬🇧 English · [🇩🇪 Deutsch](README.de.md)
+
 [![CI](https://github.com/Saos-EBB/YourBrand.Java/actions/workflows/ci.yml/badge.svg)](https://github.com/Saos-EBB/YourBrand.Java/actions/workflows/ci.yml)
 
-# yb-java
+# YourBrand.Java
 
-Java-Neubau von YourBrand: ein schlanker Kernel, der pro Mandant in einer eigenen JVM läuft, Module per `ServiceLoader` lädt und jedem Modul ein eigenes Postgres-Schema mit eigener Rolle gibt. Jeder Mandant wählt Module, Texte und Theme in seiner [`tenant.json`](tenants/dev/tenant.json).
+A modular, multi-tenant community platform in Java 25: a small kernel starts one JVM per tenant, loads modules via `ServiceLoader`, and gives each module its own Postgres schema and database role. It is the Java rebuild of my TypeScript platform [YourBrand](https://github.com/Saos-EBB/YourBrand.TS), written to show the same product in a second language and a stricter architecture.
 
-**Stack:** Java 25 · Maven · Javalin 7 (Jetty 12, Virtual Threads) · jte · Postgres 19 · HikariCP · db-scheduler · Testcontainers
+## In four lines
 
-**Kurzüberblick in 5 Minuten:** [docs/overview.md](docs/overview.md)
+- **Why:** I wanted to build the same platform in Java to show that I am not tied to one language, and to separate the modules strictly: each module gets its own database role and schema.
+- **What I built:** A kernel (HTTP, DB roles and migrations, jobs, events, WebSocket, pages, texts, settings, GDPR, mail, storage, field encryption) and ten modules on top: legal, auth, security, media, profile, connections, discover, chat, devseed, plus a demo template. A tenant picks its modules, texts and theme in one `tenant.json`.
+- **The hard part:** Flaky CI. HTTP and WebSocket tests failed sporadically ("header parser received no bytes", "Broken pipe"), almost never locally. Root cause: the server rejects early (413, 403, WS close) without reading the body, and closes the connection. That gives a RST to a client still writing, a dead keep-alive connection reused by the JDK `HttpClient` (which only retries idempotent methods), and writes after the close frame. I fixed the tests (raw-socket header-only requests, paced WS flood, retry for POST on dead pooled connections) and left the server behaviour unchanged. The write-up is in [`docs/errors.md`](docs/errors.md).
+- **Next:** Once myWebLib is done, I'll build three full clients with it and run the YourBrand load test against them for rate and performance tuning. Also open: cluster-wide presence and rate limits (both are per JVM today) and the open points in [`docs/decisions.md`](docs/decisions.md) (for example moderator access to flagged chat content).
 
-## Module
+Built with Claude Code as a helper. I decide, review and test.
 
-| Modul | Was es macht | Code | Doku |
-|---|---|---|---|
-| `ports` | nur Interfaces und Records (Ports, Event-Typen) | [`ports/`](ports/) | [AGENTS.md → Struktur](AGENTS.md#struktur) |
-| `kernel` | Start, HTTP, DB-Rollen und Migrationen, Jobs, Events, WebSocket, Seiten, Texte, Settings, DSGVO, Mail, Storage, Crypto | [`kernel/`](kernel/src/main/java/yb/kernel/) | [AGENTS.md](AGENTS.md#neues-modul-anlegen) |
-| `demo` | Vorlage für neue Module (Route, Seite, Job, WebSocket) | [`mod-demo/`](mod-demo/) | [AGENTS.md → Seiten anlegen](AGENTS.md#seiten-anlegen) |
-| `legal` | AGB, Datenschutz, Impressum versioniert, Einwilligungen nur anhängen | [`mod-legal/`](mod-legal/) | [AGENTS.md → Rechtliches](AGENTS.md#rechtliches-modul-legal) |
-| `auth` | Registrierung, Mail-Bestätigung, Login, Geräte, Sessions, Passwort-Reset, Konto-Seite (Export, Löschen), Admin-Rolle | [`mod-auth/`](mod-auth/) | [AGENTS.md → Modul auth](AGENTS.md#modul-auth) |
-| `security` | Blockieren, Wortfilter, Meldungen, Fälle, Strikes, Sperren, Admin-Warteschlange | [`mod-security/`](mod-security/) | [AGENTS.md → Modul security](AGENTS.md#modul-security) |
-| `connections` | Verbindungen: Anfrage, Match bei gegenseitigem Like, Lösen, Seite `/connections` (Ports `request`, `is_accepted`, `remove`, `related_ids`) | [`mod-connections/`](mod-connections/) | [AGENTS.md → Modul connections](AGENTS.md#modul-connections) |
-| `media` | Fotos, Audio, Video: Upload mit Magic Bytes, Budget, Transkodierung (WebP, VP9/Opus ohne Metadaten), Auslieferung mit Range, stündliches Aufräumen, DSGVO | [`mod-media/`](mod-media/) | [AGENTS.md → Modul media](AGENTS.md#modul-media) |
-| `profile` | Profile: Texte, Interessen, sensible Angaben mit RLS (Geburtsdatum, Standort, verschlüsselte Art.-9-Felder `art9_orientation`, `art9_religion`, `art9_health`), Seiten `/profile/edit` und `/u/{id}`, Ports card, nearby, interests_of, distance_between | [`mod-profile/`](mod-profile/) | [AGENTS.md → Modul profile](AGENTS.md#modul-profile) |
-| `discover` | Entdecken: Präferenzen, Skips, Ranking nach Interessen und Entfernung, Like und Skip, Deck (Wischen), Grid, Präferenzen-Seite | [`mod-discover/`](mod-discover/) | [AGENTS.md → Modul discover](AGENTS.md#modul-discover) |
-| `chat` | 1:1-Chat nur mit Verbindung und ohne Block: verschlüsselte Nachrichten (AES-GCM, AAD mit Id), Bearbeiten, Löschen, Wortfilter, Gelesen/Tippen/Online (WebSocket, Schalter `/chat/settings`), Seiten `/chat` mit Client-JS und Nav-Badge | [`mod-chat/`](mod-chat/) | [AGENTS.md → Modul chat](AGENTS.md#modul-chat) |
-| `devseed` | nur Mandant dev: Seed-User `seed_01`… mit Profil und Foto, Seite `/devseed` (alle liken mich, 3 Matches mit Nachricht) | [`mod-devseed/`](mod-devseed/) | [AGENTS.md → Modul devseed](AGENTS.md#modul-devseed) |
-| `app` | nur `Main`: Config laden, Kernel starten, baut `app.jar` | [`Main.java`](app/src/main/java/yb/app/Main.java) | – |
+## Features
 
-Aktiv ist ein Modul, wenn es in `modules` der `tenant.json` steht.
+- **Module isolation in the database:** every module gets its own schema and DB role with narrow column grants; sensitive tables use row-level security. An architecture test (`ModuleDependencyRulesTest`) fails the build if one `mod-*` depends on another. Modules talk through interfaces in `ports/` only.
+- **Multi-tenancy by config:** one JVM per tenant, module list, texts (de/en), theme and limits in `tenants/<slug>/tenant.json`; an invalid file stops the start with exit code 1.
+- **Security basics:** CSRF check via `Origin`, CSP, per-route body limits, rate limits, trusted-proxy aware client IP, no state change on GET, secrets only from environment variables (a startup error names the variable, never the value).
+- **Field encryption** (AES-GCM with key rotation, row-bound AAD) and a keyed search hash; sensitive profile fields are stored encrypted with consent.
+- **GDPR:** export and idempotent delete via hooks that every module registers.
+- **Modules:** registration with mail verification and device confirmation, sessions, password reset; blocks, word filter, reports, cases, strikes and admin queue; photo/audio/video upload with magic-byte checks and transcoding (WebP, VP9/Opus, metadata stripped); profiles with distance buckets on a grid (never raw coordinates); discover (preferences, skips, ranking, swipe deck, grid); connections and matches; 1:1 chat with encrypted messages, read receipts, typing and presence over WebSocket.
+- **Tests:** unit and integration tests against a real Postgres via Testcontainers; an end-to-end smoke test runs the whole core with all real modules.
 
-## Dokumentation
+## Tech stack
 
-- [docs/overview.md](docs/overview.md) — Kurzüberblick mit Fallen und Links
-- [docs/testen.md](docs/testen.md) — Schritt für Schritt alles lokal durchklicken (Seed, Match, Chat, Admin)
-- [AGENTS.md](AGENTS.md) — Regeln und Anleitungen für Module (Routen, Jobs, DB-Ports, Seiten …)
-- [docs/decisions.md](docs/decisions.md) — Entscheidungen mit Begründung
-- [docs/build-log.md](docs/build-log.md) — was wann gebaut wurde und was bewusst nicht
-- [docs/errors.md](docs/errors.md) — Fehler, die mehr als einen Versuch gekostet haben
+Java 25 · Maven (multi-module) · Javalin 7 (Jetty 12, virtual threads) · jte templates · PostgreSQL 19 · HikariCP · db-scheduler · Testcontainers · GitHub Actions
 
-## Voraussetzungen
+## Architecture
 
-- JDK 25 (ein vollständiges JDK mit `javac`, keine reine JRE)
-- Maven 3.9+
-- `libvips-tools` (`vipsthumbnail`, `vipsheader`) und `ffmpeg` (mit `ffprobe`, libvpx-vp9, libopus) für das Modul media, z. B. `sudo apt-get install libvips-tools ffmpeg`. Ohne sie startet media nicht. Lizenzhinweise (LGPL, welches ffmpeg-Build) in [`NOTICE.md`](NOTICE.md).
-- Docker, **ohne `sudo` nutzbar** (`docker ps` als normaler User). Die Tests starten Postgres 19 über Testcontainers.
+    app  (Main: load tenant.json, start kernel)
+     └─ kernel  (HTTP, DB roles + migrations, jobs, events, WS, pages, GDPR, mail, storage, crypto)
+         └─ mod-*  (legal, auth, security, media, profile, connections, discover, chat, devseed, demo)
+              ↕ only via interfaces in ports/
+         └─ one Postgres schema + one role per module
 
-## Bauen
+## Quick start
+
+Requirements: JDK 25 (full JDK with `javac`), Maven 3.9+, Docker usable without `sudo` (tests start Postgres via Testcontainers), `libvips-tools` and `ffmpeg` for the media module.
 
 ```sh
-mvn verify
-```
-
-## Starten (Dev)
-
-1. Secrets anlegen:
-   ```sh
-   cp .env.example .env    # dann die Passwörter und YB_DB_MODULE_SECRET in .env setzen
-   ```
-   Die beiden Keys erzeugt `openssl rand -base64 32`, je Key ein eigener Aufruf. Direkt in `.env` schreiben, nicht im Terminal ausgeben (die Platzhalter-Zeilen vorher löschen):
-   ```sh
-   echo "YB_CRYPTO_KEYS=1:$(openssl rand -base64 32)" >> .env
-   echo "YB_SEARCH_KEY=$(openssl rand -base64 32)" >> .env
-   ```
-2. DB starten (legt beim ersten Start die Rollen `yb_migrator` und `yb_kernel` an):
-   ```sh
-   docker compose -f compose.dev.yml up -d
-   ```
-3. Env laden und starten:
-   ```sh
-   set -a; . ./.env; set +a
-   java -jar app/target/app.jar
-   ```
-
-## Health prüfen
-
-```sh
+mvn -B verify                              # build + all tests
+cp .env.example .env                       # then set passwords, keys (see README.de / docs)
+docker compose -f compose.dev.yml up -d    # dev database
+set -a; . ./.env; set +a
+java -jar app/target/app.jar               # tenant from YB_TENANT, default tenants/dev/tenant.json
 curl localhost:7070/health
-# {"status":"ok","tenant":"dev","version":"0.1.0-SNAPSHOT","modules":["demo","legal","auth","security"],"db":"ok"}
 ```
 
-Ist die DB nicht erreichbar, antwortet `/health` mit 503 und `"db":"down"`.
+Keys are generated with `openssl rand -base64 32` (one call per key, written straight into `.env`). The dev tenant `dev` has seed users with a known password and logs mail tokens. Never use it as a real environment. Step-by-step click-through: [`docs/testen.md`](docs/testen.md).
 
-## Mandant wählen: `YB_TENANT`
+## Known limits
 
-`YB_TENANT` enthält den Pfad zur `tenant.json` des Mandanten. Ohne die Variable gilt `tenants/dev/tenant.json`.
+The media module calls `ffmpeg` as a separate process; common distribution builds (including the one used for development) are GPL builds, and whether the VP9 patent licence covers commercial use is still open; details in [`NOTICE.md`](NOTICE.md).
 
-```sh
-YB_TENANT=tenants/dev/tenant.json java -jar app/target/app.jar
-```
+## Documentation
 
-Ist die Datei ungültig, etwa durch ein unbekanntes Feld, einen falschen Slug oder ein doppeltes Modul, beendet sich der Prozess mit Exit-Code 1 und einer Zeile auf stderr.
+Documentation is in German: [overview](docs/overview.md) · [decisions](docs/decisions.md) · [build log](docs/build-log.md) · [errors](docs/errors.md) · [AGENTS.md](AGENTS.md) (rules for contributors and coding agents).
 
-Secrets stehen nie in `tenant.json`, nur in Env-Variablen: `YB_DB_MIGRATOR_PASSWORD`, `YB_DB_KERNEL_PASSWORD` und `YB_DB_MODULE_SECRET` (mindestens 32 Zeichen, daraus entstehen die Passwörter der Modul-Rollen), `YB_CRYPTO_KEYS`, `YB_CRYPTO_ACTIVE` und `YB_SEARCH_KEY`. Fehlt eine oder ist ein Wert falsch (zu kurz, kein base64, Key nicht 32 Bytes), bricht der Start mit Exit-Code 1 ab. Die Meldung nennt die Variable, nie den Wert.
+## Compared to YourBrand (TypeScript)
 
-Key-Rotation: neuen Key mit neuer ID an `YB_CRYPTO_KEYS` anhängen (`1:…,2:…`) und `YB_CRYPTO_ACTIVE=2` setzen. Neue Daten bekommen Key 2, alte bleiben mit Key 1 lesbar. Einen alten Key erst entfernen, wenn keine Daten mehr damit verschlüsselt sind. `YB_SEARCH_KEY` lässt sich nicht rotieren, ohne alle Such-Hashes neu zu berechnen.
+Same product, different bet. The TypeScript version is a Next.js frontend with a NestJS backend. This one is server-rendered (jte), runs one JVM per tenant, and enforces module boundaries in the database and in a build-time architecture test instead of by convention. The UI was rebuilt from screenshots of the Next.js original.
 
-Nach dem Umstieg von `yb_app` auf `yb_kernel` muss die Dev-DB neu aufgesetzt werden: `docker compose -f compose.dev.yml down -v`, dann `up -d`.
+## License
 
-## Lizenz
-
-Copyright (c) 2026 Saos-EBB. Alle Rechte vorbehalten. Der Code ist öffentlich lesbar, aber nicht frei verwendbar, siehe [`LICENSE`](LICENSE). Drittkomponenten behalten ihre eigenen Lizenzen ([`NOTICE.md`](NOTICE.md)).
+All rights reserved. The code is public so it can be read and reviewed; no permission is granted to use, copy, modify or distribute it. See [`LICENSE`](LICENSE). Third-party components keep their own licenses ([`NOTICE.md`](NOTICE.md)).
